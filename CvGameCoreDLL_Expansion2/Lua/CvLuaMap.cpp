@@ -18,6 +18,7 @@
 
 #include "../CvFractal.h"
 #include "../CvMap.h"
+#include "../CvGlobeTopology.h"
 #include "../CvGameCoreUtils.h"
 
 #pragma warning(disable:4800 ) //forcing value to bool 'true' or 'false'
@@ -38,6 +39,12 @@ void CvLuaMap::CreateFunctable(lua_State* L)
 	Method(GetClimate);
 	Method(GetFractalFlags);
 	Method(GetGridSize);
+	Method(SetGlobe);
+	Method(IsGlobe);
+	Method(GetGlobeSize);
+	Method(IsVoidPlot);
+	Method(GetGlobeCellPosition);
+	Method(GetGlobeLatLon);
 	Method(GetNumPlots);
 	Method(GetNumResources);
 	Method(GetNumResourcesOnLand);
@@ -317,6 +324,69 @@ int CvLuaMap::lIsPlot(lua_State* L)
 
 	lua_pushboolean(L, bResult);
 	return 1;
+}
+//------------------------------------------------------------------------------
+//------------------------------------------------------------------------------
+// Map.SetGlobe(N): a map script's GetMapInitData asks for a GP(N,0) globe; it must return Width 5N, Height 2N+1,
+// WrapX false. Map.SetGlobe(0) cancels.
+int CvLuaMap::lSetGlobe(lua_State* L)
+{
+	const int iN = luaL_checkint(L, 1);
+	CvMap::SetPendingGlobe(iN >= CvGlobeTopology::MIN_N && iN <= CvGlobeTopology::MAX_N ? iN : 0);
+	lua_pushboolean(L, iN == 0 || (iN >= CvGlobeTopology::MIN_N && iN <= CvGlobeTopology::MAX_N));
+	return 1;
+}
+//------------------------------------------------------------------------------
+int CvLuaMap::lIsGlobe(lua_State* L)
+{
+	lua_pushboolean(L, GC.getMap().isGlobe());
+	return 1;
+}
+//------------------------------------------------------------------------------
+// N of the globe, 0 on a flat map
+int CvLuaMap::lGetGlobeSize(lua_State* L)
+{
+	const CvGlobeTopology* pGlobe = GC.getMap().getGlobe();
+	lua_pushinteger(L, pGlobe ? pGlobe->getN() : 0);
+	return 1;
+}
+//------------------------------------------------------------------------------
+// Map.IsVoidPlot(x, y): a globe's storage plot that is no cell; always false on flat maps
+int CvLuaMap::lIsVoidPlot(lua_State* L)
+{
+	lua_pushboolean(L, GC.getMap().isVoidPlot(luaL_checkint(L, 1), luaL_checkint(L, 2)));
+	return 1;
+}
+//------------------------------------------------------------------------------
+// Map.GetGlobeCellPosition(x, y) -> px, py, pz: the cell's unit vector; nothing for void plots and flat maps
+int CvLuaMap::lGetGlobeCellPosition(lua_State* L)
+{
+	const CvMap& kMap = GC.getMap();
+	if (!kMap.isGlobe())
+		return 0;
+	const int iCell = kMap.plotCell(luaL_checkint(L, 1), luaL_checkint(L, 2));
+	if (iCell < 0)
+		return 0;
+	double x, y, z;
+	kMap.getGlobe()->position(iCell, x, y, z);
+	lua_pushnumber(L, x);
+	lua_pushnumber(L, y);
+	lua_pushnumber(L, z);
+	return 3;
+}
+//------------------------------------------------------------------------------
+// Map.GetGlobeLatLon(x, y) -> latitude (-90..90, north positive), longitude (-180..179), in whole degrees
+int CvLuaMap::lGetGlobeLatLon(lua_State* L)
+{
+	const CvMap& kMap = GC.getMap();
+	if (!kMap.isGlobe())
+		return 0;
+	const int iCell = kMap.plotCell(luaL_checkint(L, 1), luaL_checkint(L, 2));
+	if (iCell < 0)
+		return 0;
+	lua_pushinteger(L, kMap.getGlobe()->latitude(iCell));
+	lua_pushinteger(L, kMap.getGlobe()->longitude(iCell));
+	return 2;
 }
 //------------------------------------------------------------------------------
 int CvLuaMap::lIsWrapX(lua_State* L)

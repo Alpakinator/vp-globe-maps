@@ -18,6 +18,7 @@
 #include "CvRandom.h"
 #include "CvGameCoreUtils.h"
 #include "CvFractal.h"
+#include "CvGlobeTopology.h"
 #include "CvPlot.h"
 #include "CvGameCoreUtils.h"
 #include "CvMap.h"
@@ -926,6 +927,7 @@ CvMap::CvMap()
 	, m_bWrapX(false)
 	, m_bWrapY(false)
 	, m_bMapGenerated(false)
+	, m_pGlobe(NULL)
 	, m_paiNumResource()
 	, m_paiNumResourceOnLand()
 	, m_pMapPlots(NULL)
@@ -1128,6 +1130,28 @@ void CvMap::PrecalcNeighbors()
 	if (!pNeighbors)
 		return;
 
+	if (m_pGlobe)
+	{
+		// the globe's neighbours in DirectionTypes order; NULL at a pentagon's missing direction and for void plots
+		for (int iY = 0; iY < iH; iY++)
+		{
+			for (int iX = 0; iX < iW; iX++)
+			{
+				const int iCell = m_pGlobe->cellAtStorage(iX, iY);
+				for (int iDirection = 0; iDirection < NUM_DIRECTION_TYPES; iDirection++)
+				{
+					const int iNeighbor = (iCell >= 0) ? m_pGlobe->neighbor(iCell, iDirection) : CvGlobeTopology::NO_CELL;
+					pNeighbors[iDirection] = (iNeighbor >= 0) ? cellPlot(iNeighbor) : NULL;
+				}
+				// DUMMY and NO_DIRECTION are the plot itself, as on a flat map
+				pNeighbors[NUM_DIRECTION_TYPES] = m_pMapPlots + plotNum(iX, iY);
+				pNeighbors[NUM_DIRECTION_TYPES + 1] = m_pMapPlots + plotNum(iX, iY);
+				pNeighbors += (NUM_DIRECTION_TYPES + 2);
+			}
+		}
+		return;
+	}
+
 	int iNX = 0;
 	int iNY = 0;
 	int iHX = 0;
@@ -1157,6 +1181,60 @@ void CvMap::PrecalcNeighbors()
 			pNeighbors += (NUM_DIRECTION_TYPES+2);
 		}
 	}
+}
+
+//	--------------------------------------------------------------------------------
+namespace
+{
+	int s_iPendingGlobeN = 0;
+	// The map stream has no version of its own, and the save version is set by the game's header, which the EXE may
+	// read after the map. So a globe marks itself in the stream: the bottom latitude, always -90..90 otherwise, is
+	// written as GLOBE_LATITUDE_MARK - N. Flat maps write exactly what they always did.
+	const int GLOBE_LATITUDE_MARK = -1000;
+}
+
+void CvMap::SetPendingGlobe(int iN)
+{
+	s_iPendingGlobeN = iN;
+}
+
+int CvMap::GetPendingGlobe()
+{
+	return s_iPendingGlobeN;
+}
+
+bool CvMap::initGlobe(int iN)
+{
+	SAFE_DELETE(m_pGlobe);
+	CvGlobeTopology* pGlobe = FNEW(CvGlobeTopology, c_eCiv5GameplayDLL, 0);
+	if (!pGlobe->init(iN))
+	{
+		CUSTOMLOG("Globe GP(%d,0) failed its self-check: flat map", iN);
+		delete pGlobe;
+		return false;
+	}
+	m_pGlobe = pGlobe;
+	m_bWrapX = false;
+	m_bWrapY = false;
+	m_iTopLatitude = 90;
+	m_iBottomLatitude = -90;
+	CUSTOMLOG("Globe GP(%d,0): %d cells on a %d x %d grid, table hash %08x", iN, pGlobe->numCells(), m_iGridWidth, m_iGridHeight, pGlobe->tableHash());
+	return true;
+}
+
+int CvMap::plotCell(int iX, int iY) const
+{
+	return m_pGlobe->cellAtStorage(iX, iY);
+}
+
+CvPlot* CvMap::cellPlot(int iCell) const
+{
+	return m_pMapPlots + plotNum(m_pGlobe->storageX(iCell), m_pGlobe->storageY(iCell));
+}
+
+bool CvMap::isVoidPlot(int iX, int iY) const
+{
+	return m_pGlobe != NULL && m_pGlobe->cellAtStorage(iX, iY) < 0;
 }
 
 //	--------------------------------------------------------------------------------
@@ -1208,6 +1286,7 @@ void CvMap::uninit()
 	SAFE_DELETE_ARRAY(m_pIsImpassable);
 	SAFE_DELETE_ARRAY(m_pPlotNeighbors);
 	SAFE_DELETE_ARRAY(m_pIsStrategic);
+	SAFE_DELETE(m_pGlobe);
 
 	m_iGridWidth = 0;
 	m_iGridHeight = 0;
@@ -1275,6 +1354,17 @@ void CvMap::reset(CvMapInitData* pInitInfo)
 	{
 		m_bWrapX = pInitInfo->m_bWrapX;
 		m_bWrapY = pInitInfo->m_bWrapY;
+	}
+
+	// a globe the map script asked for; the grid must be the globe's storage grid
+	const int iGlobeN = GetPendingGlobe();
+	SetPendingGlobe(0);
+	if (iGlobeN > 0)
+	{
+		if (m_iGridWidth == 5 * iGlobeN && m_iGridHeight == 2 * iGlobeN + 1)
+			initGlobe(iGlobeN);
+		else
+			CUSTOMLOG("Globe GP(%d,0) asked for, but the grid is %d x %d, not %d x %d: flat map", iGlobeN, m_iGridWidth, m_iGridHeight, 5 * iGlobeN, 2 * iGlobeN + 1);
 	}
 
 	PRECONDITION((0 < GC.getNumResourceInfos()), "GC.getNumResourceInfos() is not greater than zero but an array is being allocated in CvMap::reset");
@@ -2201,7 +2291,20 @@ void CvMap::Serialize(Map& map, Visitor& visitor)
 	visitor(map.m_iNumNaturalWonders);
 
 	visitor(map.m_iTopLatitude);
-	visitor(map.m_iBottomLatitude);
+	{
+		int iBottomLatitude = map.m_pGlobe ? GLOBE_LATITUDE_MARK - map.m_pGlobe->getN() : map.m_iBottomLatitude;
+		visitor(iBottomLatitude);
+		if (bLoading)
+		{
+			if (iBottomLatitude < GLOBE_LATITUDE_MARK)
+			{
+				mutMap.m_iBottomLatitude = -90;
+				mutMap.initGlobe(GLOBE_LATITUDE_MARK - iBottomLatitude);
+			}
+			else
+				mutMap.m_iBottomLatitude = iBottomLatitude;
+		}
+	}
 
 	visitor(map.m_bWrapX);
 	visitor(map.m_bWrapY);

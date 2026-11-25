@@ -1,0 +1,319 @@
+-------------------------------------------------------------------------------
+--	FILE:	 Globe.lua
+--	PURPOSE: A Goldberg polyhedron globe (GP(N,0), 10N^2+2 cells, 12 pentagons) for globe maps in Vox Populi.
+--	         First-pass generator for testing the game core on a sphere: 3D value noise for land, hills and mountains,
+--	         climate from latitude, starts spread by true distance. No rivers, lakes or natural wonders yet.
+--	         The plot grid is storage only (see CvGlobeTopology.h): never read geometry from x and y here; ask
+--	         Map.PlotDistance, Map.PlotDirection, Map.GetGlobeCellPosition and Map.GetGlobeLatLon.
+-------------------------------------------------------------------------------
+include("MapGenerator");
+
+-- GP(N,0) per world size: cell counts match the flat sizes' plot counts within 5%
+local GLOBE_N = {
+	WORLDSIZE_DUEL = 10, WORLDSIZE_TINY = 14, WORLDSIZE_SMALL = 17,
+	WORLDSIZE_STANDARD = 20, WORLDSIZE_LARGE = 26, WORLDSIZE_HUGE = 32,
+};
+
+function GetMapScriptInfo()
+	return {
+		Name = "Globe",
+		Description = "A round world: hexagons and 12 pentagons on a sphere, no edges.",
+		IconIndex = 1,
+	}
+end
+
+function GetMapInitData(worldSize)
+	local world = GameInfo.Worlds[worldSize];
+	local N = (world and GLOBE_N[world.Type]) or 20;
+	Map.SetGlobe(N);
+	return { Width = 5 * N, Height = 2 * N + 1, WrapX = false, WrapY = false };
+end
+
+-------------------------------------------------------------------------------
+-- cells: every non-void plot with its unit vector and latitude
+local g_cells = nil;
+local function Cells()
+	if g_cells then return g_cells; end
+	g_cells = {};
+	local W, H = Map.GetGridSize();
+	for y = 0, H - 1 do
+		for x = 0, W - 1 do
+			if not Map.IsVoidPlot(x, y) then
+				local px, py, pz = Map.GetGlobeCellPosition(x, y);
+				local lat, lon = Map.GetGlobeLatLon(x, y);
+				table.insert(g_cells, { plot = Map.GetPlot(x, y), x = x, y = y, px = px, py = py, pz = pz, lat = lat, lon = lon });
+			end
+		end
+	end
+	return g_cells;
+end
+
+-------------------------------------------------------------------------------
+-- 3D value noise on a lattice hashed through a permutation drawn from the map's random stream
+local Noise = {};
+Noise.__index = Noise;
+function Noise.Create(reason)
+	local n = setmetatable({ perm = {} }, Noise);
+	for i = 0, 255 do n.perm[i] = i; end
+	for i = 255, 1, -1 do
+		local j = Map.Rand(i + 1, reason);
+		n.perm[i], n.perm[j] = n.perm[j], n.perm[i];
+	end
+	return n;
+end
+local function smooth(t) return t * t * (3 - 2 * t); end
+function Noise:Lattice(ix, iy, iz)
+	local p = self.perm;
+	return p[(p[(p[ix % 256] + iy) % 256] + iz) % 256] / 255;
+end
+function Noise:Value(x, y, z)
+	local ix, iy, iz = math.floor(x), math.floor(y), math.floor(z);
+	local fx, fy, fz = smooth(x - ix), smooth(y - iy), smooth(z - iz);
+	local function L(a, b, t) return a + (b - a) * t; end
+	local c000, c100 = self:Lattice(ix, iy, iz), self:Lattice(ix + 1, iy, iz);
+	local c010, c110 = self:Lattice(ix, iy + 1, iz), self:Lattice(ix + 1, iy + 1, iz);
+	local c001, c101 = self:Lattice(ix, iy, iz + 1), self:Lattice(ix + 1, iy, iz + 1);
+	local c011, c111 = self:Lattice(ix, iy + 1, iz + 1), self:Lattice(ix + 1, iy + 1, iz + 1);
+	return L(L(L(c000, c100, fx), L(c010, c110, fx), fy), L(L(c001, c101, fx), L(c011, c111, fx), fy), fz);
+end
+-- fractal sum over octaves, about 0..1; freq is lattice cells per unit of sphere radius
+function Noise:Fractal(c, freq, octaves)
+	local sum, amp, norm = 0, 1, 0;
+	local f = freq;
+	for o = 1, octaves do
+		sum = sum + amp * self:Value(c.px * f + 64, c.py * f + 64, c.pz * f + 64);
+		norm = norm + amp;
+		amp = amp * 0.5;
+		f = f * 2;
+	end
+	return sum / norm;
+end
+
+local function Quantile(values, q)
+	local sorted = {};
+	for i, v in ipairs(values) do sorted[i] = v; end
+	table.sort(sorted);
+	return sorted[math.max(1, math.floor(#sorted * q))];
+end
+
+-------------------------------------------------------------------------------
+local g_land = {};  -- noise values, by cell index
+
+function GeneratePlotTypes()
+	print("Globe: plot types");
+	local cells = Cells();
+	-- void plots: deep water with no neighbours, never part of the game
+	local W, H = Map.GetGridSize();
+	for y = 0, H - 1 do
+		for x = 0, W - 1 do
+			if Map.IsVoidPlot(x, y) then
+				Map.GetPlot(x, y):SetPlotType(PlotTypes.PLOT_OCEAN, false, false);
+			end
+		end
+	end
+
+	local landNoise = Noise.Create("Globe land");
+	local hillNoise = Noise.Create("Globe hills");
+	local values = {};
+	for i, c in ipairs(cells) do
+		values[i] = landNoise:Fractal(c, 1.6, 6);
+	end
+	local seaLevel = Quantile(values, 0.68);  -- about 32% land
+	local landValues = {};
+	for i, c in ipairs(cells) do
+		g_land[i] = values[i];
+		if values[i] >= seaLevel then table.insert(landValues, values[i]); end
+	end
+	local mountainLevel = Quantile(landValues, 0.95);
+	for i, c in ipairs(cells) do
+		local v = values[i];
+		local t = PlotTypes.PLOT_OCEAN;
+		if v >= seaLevel then
+			local h = hillNoise:Fractal(c, 5, 3);
+			if v >= mountainLevel and h > 0.45 then
+				t = PlotTypes.PLOT_MOUNTAIN;
+			elseif h > 0.62 then
+				t = PlotTypes.PLOT_HILLS;
+			else
+				t = PlotTypes.PLOT_LAND;
+			end
+		end
+		c.plot:SetPlotType(t, false, false);
+	end
+end
+
+function GenerateTerrain()
+	print("Globe: terrain");
+	local cells = Cells();
+	local tempNoise = Noise.Create("Globe temperature");
+	local wetNoise = Noise.Create("Globe moisture");
+	local T = {
+		grass = GameInfoTypes.TERRAIN_GRASS, plains = GameInfoTypes.TERRAIN_PLAINS, desert = GameInfoTypes.TERRAIN_DESERT,
+		tundra = GameInfoTypes.TERRAIN_TUNDRA, snow = GameInfoTypes.TERRAIN_SNOW,
+		coast = GameInfoTypes.TERRAIN_COAST, ocean = GameInfoTypes.TERRAIN_OCEAN,
+	};
+	local W, H = Map.GetGridSize();
+	for y = 0, H - 1 do
+		for x = 0, W - 1 do
+			if Map.IsVoidPlot(x, y) then
+				Map.GetPlot(x, y):SetTerrainType(T.ocean, false, false);
+			end
+		end
+	end
+	for i, c in ipairs(cells) do
+		local plot = c.plot;
+		if plot:IsWater() then
+			-- coast next to land, ocean elsewhere
+			local coastal = false;
+			for dir = 0, DirectionTypes.NUM_DIRECTION_TYPES - 1 do
+				local n = Map.PlotDirection(c.x, c.y, dir);
+				if n and not n:IsWater() then coastal = true; break; end
+			end
+			plot:SetTerrainType(coastal and T.coast or T.ocean, false, false);
+		else
+			local cold = math.abs(c.lat) + (tempNoise:Fractal(c, 3, 3) - 0.5) * 24;
+			local wet = wetNoise:Fractal(c, 2.5, 4);
+			local t;
+			if cold > 74 then t = T.snow;
+			elseif cold > 60 then t = T.tundra;
+			elseif cold > 14 and cold < 36 and wet < 0.42 then t = T.desert;
+			elseif wet < 0.52 then t = T.plains;
+			else t = T.grass; end
+			plot:SetTerrainType(t, false, false);
+		end
+	end
+end
+
+function AddRivers()
+	-- rivers on a globe are edge masks (PLAN section 4.5); not yet
+end
+
+function AddLakes()
+end
+
+function AddFeatures()
+	print("Globe: features");
+	local cells = Cells();
+	local F = {
+		ice = GameInfoTypes.FEATURE_ICE, forest = GameInfoTypes.FEATURE_FOREST,
+		jungle = GameInfoTypes.FEATURE_JUNGLE, marsh = GameInfoTypes.FEATURE_MARSH,
+	};
+	local woodNoise = Noise.Create("Globe woods");
+	for i, c in ipairs(cells) do
+		local plot = c.plot;
+		local alat = math.abs(c.lat);
+		if plot:IsWater() then
+			if alat > 76 and F.ice and plot:CanHaveFeature(F.ice) then
+				plot:SetFeatureType(F.ice, -1);
+			end
+		elseif not plot:IsMountain() then
+			local w = woodNoise:Fractal(c, 4, 3);
+			if alat < 18 and w > 0.55 and plot:CanHaveFeature(F.jungle) then
+				plot:SetFeatureType(F.jungle, -1);
+			elseif w > 0.6 and plot:CanHaveFeature(F.forest) then
+				plot:SetFeatureType(F.forest, -1);
+			elseif w < 0.2 and alat < 40 and plot:CanHaveFeature(F.marsh) then
+				plot:SetFeatureType(F.marsh, -1);
+			end
+		end
+	end
+end
+
+-------------------------------------------------------------------------------
+-- starts: farthest-point sampling over good land by true distance; majors first, then city-states
+local function StartScore(plot)
+	if plot:IsWater() or plot:IsMountain() or plot:IsImpassable() then return nil; end
+	local t = plot:GetTerrainType();
+	if t == GameInfoTypes.TERRAIN_SNOW or t == GameInfoTypes.TERRAIN_TUNDRA or t == GameInfoTypes.TERRAIN_DESERT then return nil; end
+	local score = 0;
+	local x, y = plot:GetX(), plot:GetY();
+	for dir = 0, DirectionTypes.NUM_DIRECTION_TYPES - 1 do
+		local n = Map.PlotDirection(x, y, dir);
+		if n and not n:IsWater() and not n:IsMountain() then score = score + 1; end
+	end
+	if plot:IsCoastalLand() then score = score + 2; end
+	return score;
+end
+
+local function PlaceStarts(players, candidates, chosen, minDist)
+	for _, pid in ipairs(players) do
+		local best, bestKey = nil, -1;
+		for _, cand in ipairs(candidates) do
+			if not cand.used then
+				local d = 1000;
+				for _, q in ipairs(chosen) do
+					local dq = Map.PlotDistance(cand.x, cand.y, q:GetX(), q:GetY());
+					if dq < d then d = dq; end
+				end
+				if d >= minDist then
+					local key = d * 16 + cand.score;
+					if key > bestKey then best, bestKey = cand, key; end
+				end
+			end
+		end
+		if best then
+			best.used = true;
+			table.insert(chosen, best.plot);
+			Players[pid]:SetStartingPlot(best.plot);
+		else
+			print("Globe: no start left for player " .. pid);
+		end
+	end
+end
+
+local function AddResources(chosen)
+	-- a plain sprinkle: every land or coast cell may take one resource it can have, more often near starts
+	local cells = Cells();
+	local list = {};
+	for row in GameInfo.Resources() do
+		if row.ResourceClassType ~= "RESOURCECLASS_ARTIFACTS" then table.insert(list, row); end
+	end
+	for i, c in ipairs(cells) do
+		local plot = c.plot;
+		if plot:GetResourceType() == -1 and not plot:IsMountain() and plot:GetTerrainType() ~= GameInfoTypes.TERRAIN_OCEAN then
+			local near = 99;
+			for _, q in ipairs(chosen) do
+				local d = Map.PlotDistance(c.x, c.y, q:GetX(), q:GetY());
+				if d < near then near = d; end
+			end
+			local chance = (near <= 3 and near > 0) and 30 or 12;
+			if Map.Rand(100, "Globe resource") < chance then
+				local row = list[Map.Rand(#list, "Globe resource type") + 1];
+				if plot:CanHaveResource(row.ID, false) then
+					local amount = 1;
+					if row.ResourceUsage == 1 then amount = 2 + Map.Rand(4, "Globe strategic amount"); end
+					plot:SetResourceType(row.ID, amount);
+				end
+			end
+		end
+	end
+end
+
+function StartPlotSystem()
+	print("Globe: starts");
+	local cells = Cells();
+	local candidates = {};
+	for _, c in ipairs(cells) do
+		local s = StartScore(c.plot);
+		if s and s >= 3 then table.insert(candidates, { plot = c.plot, x = c.x, y = c.y, score = s }); end
+	end
+	local majors, minors = {}, {};
+	for pid = 0, GameDefines.MAX_MAJOR_CIVS - 1 do
+		if Players[pid]:IsEverAlive() then table.insert(majors, pid); end
+	end
+	for pid = GameDefines.MAX_MAJOR_CIVS, GameDefines.MAX_CIV_PLAYERS - 1 do
+		if Players[pid]:IsEverAlive() then table.insert(minors, pid); end
+	end
+	local chosen = {};
+	PlaceStarts(majors, candidates, chosen, 0);
+	PlaceStarts(minors, candidates, chosen, 4);
+	print(string.format("Globe: %d major and %d minor starts from %d candidates", #majors, #minors, #candidates));
+	AddResources(chosen);
+	Map.RecalculateAreas();
+end
+
+function AddGoodies()
+end
+
+function DetermineContinents()
+end

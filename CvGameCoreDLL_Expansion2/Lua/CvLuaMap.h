@@ -66,6 +66,14 @@ protected:
 	//! (Lua) CvMap::GetGridSize.
 	static int lGetGridSize(lua_State* L);
 
+	// globe maps
+	static int lSetGlobe(lua_State* L);
+	static int lIsGlobe(lua_State* L);
+	static int lGetGlobeSize(lua_State* L);
+	static int lIsVoidPlot(lua_State* L);
+	static int lGetGlobeCellPosition(lua_State* L);
+	static int lGetGlobeLatLon(lua_State* L);
+
 	static int lGetIndexAfterLastArea(lua_State* L);
 
 	static int lGetLandPlots(lua_State* L);

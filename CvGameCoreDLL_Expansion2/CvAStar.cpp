@@ -800,6 +800,19 @@ void CvAStar::PrecalcNeighbors(CvAStarNode* node)
 	static int s_CvAStarChildHexX[6] = { 0, 1,  1,  0, -1, -1, };
 	static int s_CvAStarChildHexY[6] = { 1, 0, -1, -1,  0,  1, };
 
+	// on a globe the map's own neighbour table is the topology (directions in the same order)
+	const CvMap& kMap = GC.getMap();
+	if (kMap.isGlobe())
+	{
+		CvPlot** apNeighbors = kMap.getNeighborsUnchecked(kMap.plotNum(node->m_iX, node->m_iY));
+		for (int i = 0; i < range; i++)
+		{
+			CvPlot* pNeighbor = apNeighbors[i];
+			node->m_apNeighbors[i] = pNeighbor ? GetNodeMutable(pNeighbor->getX(), pNeighbor->getY()) : NULL;
+		}
+		return;
+	}
+
 	for(int i = 0; i < range; i++)
 	{
 		x = node->m_iX - ((node->m_iY >= 0) ? (node->m_iY>>1) : ((node->m_iY - 1)/2));

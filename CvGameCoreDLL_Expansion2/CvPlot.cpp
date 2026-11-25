@@ -14,6 +14,7 @@
 #include "CvArea.h"
 #include "ICvDLLUserInterface.h"
 #include "CvMap.h"
+#include "CvGlobeTopology.h"
 #include "CvPlayerAI.h"
 #include "CvTeam.h"
 #include "CvGameCoreUtils.h"
@@ -5687,6 +5688,13 @@ bool CvPlot::at(int iX, int iY) const
 //	--------------------------------------------------------------------------------
 int CvPlot::getLatitude() const
 {
+	const CvMap& kMap = GC.getMap();
+	if (kMap.isGlobe())
+	{
+		const int iCell = kMap.plotCell(getX(), getY());
+		return iCell >= 0 ? abs(kMap.getGlobe()->latitude(iCell)) : 90;
+	}
+
 	int iLatitude = 0;
 
 	if(GC.getMap().isWrapX() || !(GC.getMap().isWrapY()))

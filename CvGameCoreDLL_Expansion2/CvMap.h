@@ -28,6 +28,8 @@
 #include "CvGameCoreUtils.h"
 #include "CvEnumMap.h"
 
+class CvGlobeTopology;
+
 //////////////////////////////////////////////////////////////////////////
 // CvLandmass is a contiguous set of land (or water) plots
 // CvLandmass can have multiple CvAreas which are separated by isthmuses or mountain ranges
@@ -224,6 +226,7 @@ public:
 	void updateOwningCityForPlots(CvPlot* pPlot = 0, int iRange = 0);
 	void updateYield();
 	void updateAdjacency();
+	bool initGlobe(int iN);
 
 	void verifyUnitValidPlot(PlayerTypes eForSpecificPlayer = NO_PLAYER);
 	void verifyUnitValidPlot(vector<TeamTypes>& vAffectedTeams);
@@ -289,6 +292,25 @@ public:
 	{
 		return m_bWrapY;
 	}
+
+	// Globe maps: a Goldberg polyhedron instead of a flat grid (see CvGlobeTopology.h). NULL on flat maps, which then
+	// run exactly as before. On a globe the plot grid is only storage: plots map one to one onto the globe's cells,
+	// except the void plots, which have no cell, no neighbours and take no part in the game.
+	inline const CvGlobeTopology* getGlobe() const
+	{
+		return m_pGlobe;
+	}
+	inline bool isGlobe() const
+	{
+		return m_pGlobe != NULL;
+	}
+	int plotCell(int iX, int iY) const;     // the globe cell of a plot, -1 for a void plot (globe only)
+	CvPlot* cellPlot(int iCell) const;      // the plot of a globe cell (globe only)
+	bool isVoidPlot(int iX, int iY) const;  // false on flat maps
+	// A map script asks for a globe of GP(iN,0) in its GetMapInitData, which must then return a 5N x (2N+1) grid
+	// without wrap. The request is consumed by the next map reset.
+	static void SetPendingGlobe(int iN);
+	static int GetPendingGlobe();
 
 	WorldSizeTypes getWorldSize();
 	ClimateTypes getClimate();
@@ -470,6 +492,7 @@ protected:
 	CvEnumMap<ResourceTypes, int> m_paiNumResourceOnLand;
 
 	CvPlot* m_pMapPlots;
+	CvGlobeTopology* m_pGlobe;			//globe maps only; owned
 	CvPlot** m_pPlotNeighbors;			//precomputed neighbors for each plot
 	CvPlot* m_apShuffledNeighbors[6];	//scratchpad for shuffled access to neighbors
 	vector<int> m_vVisibilityScratchpad;

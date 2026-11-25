@@ -15,6 +15,7 @@
 #include "CvPlot.h"
 #include "CvRandom.h"
 #include "CvAStar.h"
+#include "CvGlobeTopology.h"
 #include "CvCity.h"
 #include "CvTeam.h"
 #include "CvInfos.h"
@@ -568,11 +569,105 @@ int dyWrap(int iDY)
 	return wrapCoordDifference(iDY, kMap.getGridHeight(), kMap.isWrapY());
 }
 
+// ----------------------------------------------------------------------------
+// Globe maps (CvGlobeTopology). Each geometry function below takes the globe branch first and leaves the flat code
+// as it was. On a globe, offsets are read in the center's local chart, which is exact out to CHART_RADIUS.
+namespace
+{
+	// Center-relative requests past the chart radius find nothing on a globe. Log the first few, so the call sites that
+	// need a topological rewrite show up in test games.
+	void LogGlobeOutOfChart(const char* szWhat, int iDX, int iDY)
+	{
+		static int s_iLogged = 0;
+		if (s_iLogged < 50)
+		{
+			s_iLogged++;
+			CUSTOMLOG("Globe: %s offset (%d,%d) is past the chart radius %d", szWhat, iDX, iDY, (int)CvGlobeTopology::CHART_RADIUS);
+		}
+	}
+
+	CvPlot* GlobePlotXY(const CvMap& kMap, int iX, int iY, int iDX, int iDY, const char* szWhat)
+	{
+		const int iCenter = kMap.plotCell(iX, iY);
+		if (iCenter < 0)
+			return NULL;
+		if (CvGlobeTopology::chartIndex(iDX, iDY) < 0)
+		{
+			LogGlobeOutOfChart(szWhat, iDX, iDY);
+			return NULL;
+		}
+		const int iCell = kMap.getGlobe()->chartCell(iCenter, iDX, iDY);
+		return iCell < 0 ? NULL : kMap.cellPlot(iCell);
+	}
+
+	// The hex-space offset of a target in the start's chart; false if it is farther than the chart radius.
+	bool GlobeOffset(const CvMap& kMap, int iStartX, int iStartY, int iDestX, int iDestY, int& iDX, int& iDY)
+	{
+		const int iStart = kMap.plotCell(iStartX, iStartY);
+		const int iDest = kMap.plotCell(iDestX, iDestY);
+		if (iStart < 0 || iDest < 0)
+			return false;
+		return kMap.getGlobe()->chartOffset(iStart, iDest, iDX, iDY);
+	}
+
+	// The target's direction projected into the start's tangent plane, and the start's own neighbour directions in it.
+	// Used only for soft estimates of far targets, as the flat functions also use floats there.
+	bool GlobeTangent(const CvMap& kMap, int iStartX, int iStartY, int iDestX, int iDestY, double* afOut)
+	{
+		const CvGlobeTopology* pGlobe = kMap.getGlobe();
+		const int iStart = kMap.plotCell(iStartX, iStartY);
+		const int iDest = kMap.plotCell(iDestX, iDestY);
+		if (iStart < 0 || iDest < 0 || iStart == iDest)
+			return false;
+		double px, py, pz, qx, qy, qz;
+		pGlobe->position(iStart, px, py, pz);
+		pGlobe->position(iDest, qx, qy, qz);
+		double vx = qx - px, vy = qy - py, vz = qz - pz;
+		const double fDot = vx * px + vy * py + vz * pz;
+		afOut[0] = vx - fDot * px;
+		afOut[1] = vy - fDot * py;
+		afOut[2] = vz - fDot * pz;
+		return true;
+	}
+
+	DirectionTypes GlobeEstimateDirection(const CvMap& kMap, int iStartX, int iStartY, int iDestX, int iDestY)
+	{
+		double afTarget[3];
+		if (!GlobeTangent(kMap, iStartX, iStartY, iDestX, iDestY, afTarget))
+			return NO_DIRECTION;
+		const CvGlobeTopology* pGlobe = kMap.getGlobe();
+		const int iStart = kMap.plotCell(iStartX, iStartY);
+		double px, py, pz;
+		pGlobe->position(iStart, px, py, pz);
+		double fBest = 0;
+		int iBest = -1;
+		for (int iDir = 0; iDir < NUM_DIRECTION_TYPES; iDir++)
+		{
+			const int iNeighbor = pGlobe->neighbor(iStart, iDir);
+			if (iNeighbor < 0)
+				continue;
+			double qx, qy, qz;
+			pGlobe->position(iNeighbor, qx, qy, qz);
+			const double fDot = (qx - px) * afTarget[0] + (qy - py) * afTarget[1] + (qz - pz) * afTarget[2];
+			if (fDot > fBest)
+			{
+				fBest = fDot;
+				iBest = iDir;
+			}
+		}
+		return (DirectionTypes)iBest;
+	}
+}
+
 CvPlot* plotXY(int iX, int iY, int iDX, int iDY)
 {
 	// Handle invalid coordinates (e.g., units being removed from the map)
 	if (iX == INVALID_PLOT_COORD || iY == INVALID_PLOT_COORD)
 		return NULL;
+
+	const CvMap& kMap = GC.getMap();
+	if (kMap.isGlobe())
+		return GlobePlotXY(kMap, iX, iY, iDX, iDY, "plotXY");
 
 	// convert the start coord to hex-space coordinates
 	int iStartHexX = xToHexspaceX(iX, iY);
@@ -614,6 +709,18 @@ CvPlot* plotXYWithRangeCheck(int iX, int iY, int iDX, int iDY, int iRange)
 
 int plotDistance(int iX1, int iY1, int iX2, int iY2)
 {
+	{
+		const CvMap& kGlobeMap = GC.getMap();
+		if (kGlobeMap.isGlobe())
+		{
+			const int iCellA = kGlobeMap.plotCell(iX1, iY1);
+			const int iCellB = kGlobeMap.plotCell(iX2, iY2);
+			if (iCellA < 0 || iCellB < 0)
+				return MAX_INT / 2;  // a void plot is out of reach of everything
+			return kGlobeMap.getGlobe()->distance(iCellA, iCellB);
+		}
+	}
+
 	int iX1H = xToHexspaceX(iX1,iY1);
 	int iX2H = xToHexspaceX(iX2,iY2);
 
@@ -669,6 +776,31 @@ CvPlot* plotDirection(int iX, int iY, DirectionTypes eDirection)
 
 DirectionTypes directionXY(const CvPlot* pFromPlot, const CvPlot* pToPlot)
 {
+	{
+		const CvMap& kMap = GC.getMap();
+		if (kMap.isGlobe())
+		{
+			const int iFrom = kMap.plotCell(pFromPlot->getX(), pFromPlot->getY());
+			const int iTo = kMap.plotCell(pToPlot->getX(), pToPlot->getY());
+			if (iFrom < 0 || iTo < 0 || iFrom == iTo)
+				return NO_DIRECTION;
+			const int iAdjacent = kMap.getGlobe()->directionTo(iFrom, iTo);
+			if (iAdjacent >= 0)
+				return (DirectionTypes)iAdjacent;
+			int iDX = 0, iDY = 0;
+			if (kMap.getGlobe()->chartOffset(iFrom, iTo, iDX, iDY))
+			{
+				// as the flat code below, on the chart offset
+				if (iDY > 0)
+					return iDX >= 0 ? DIRECTION_NORTHEAST : DIRECTION_NORTHWEST;
+				if (iDY == 0)
+					return iDX > 0 ? DIRECTION_EAST : DIRECTION_WEST;
+				return iDX > 0 ? DIRECTION_SOUTHEAST : DIRECTION_SOUTHWEST;
+			}
+			return GlobeEstimateDirection(kMap, pFromPlot->getX(), pFromPlot->getY(), pToPlot->getX(), pToPlot->getY());
+		}
+	}
+
 	int iSourceX = pFromPlot->getX();
 	int iSourceY = pFromPlot->getY();
 	int iDestX = pToPlot->getX();
@@ -786,6 +918,12 @@ CvPlot* iterateRingPlots(int iX, int iY, int iIndex)
 		}
 
 	}
+	{
+		const CvMap& kMap = GC.getMap();
+		if (kMap.isGlobe())
+			return GlobePlotXY(kMap, iX, iY, iDeltaHexX, iDeltaHexY, "iterateRingPlots");
+	}
+
 	// convert the city coord to hex-space coordinates
 	int iCityHexX = xToHexspaceX(iX, iY);
 
@@ -801,6 +939,19 @@ CvPlot* iterateRingPlots(int iX, int iY, int iIndex)
 
 int getRingIterationIndex(const CvPlot* pCenter, const CvPlot* pPlot)
 {
+	{
+		const CvMap& kMap = GC.getMap();
+		if (kMap.isGlobe())
+		{
+			int iDX = 0, iDY = 0;
+			if (!GlobeOffset(kMap, pCenter->getX(), pCenter->getY(), pPlot->getX(), pPlot->getY(), iDX, iDY))
+				return -1;
+			if (hexDistance(iDX, iDY) > MAX_CITY_RADIUS)
+				return -1;
+			return GC.getRingIterationIndexHex(iDX + MAX_CITY_RADIUS, iDY + MAX_CITY_RADIUS);
+		}
+	}
+
 	int iWrappedDX = dxWrap(pPlot->getX() - pCenter->getX());
 	int iWrappedDY = dyWrap(pPlot->getY() - pCenter->getY());
 
@@ -826,6 +977,32 @@ static float hexspaceDirections[6][3] = {
 
 DirectionTypes estimateDirection(int iStartX, int iStartY, int iDestX, int iDestY)
 {
+	{
+		const CvMap& kMap = GC.getMap();
+		if (kMap.isGlobe())
+		{
+			int iGDX = 0, iGDY = 0;
+			if (!GlobeOffset(kMap, iStartX, iStartY, iDestX, iDestY, iGDX, iGDY))
+				return GlobeEstimateDirection(kMap, iStartX, iStartY, iDestX, iDestY);
+			if (iGDX == 0 && iGDY == 0)
+				return NO_DIRECTION;
+			// as the flat code below, on the chart offset
+			const int iGDZ = -iGDX - iGDY;
+			float fMax = 0;
+			int iMaxIndex = -1;
+			for (int i = 0; i < 6; i++)
+			{
+				float fDot = iGDX * hexspaceDirections[i][0] + iGDY * hexspaceDirections[i][1] + iGDZ * hexspaceDirections[i][2];
+				if (fDot > fMax)
+				{
+					fMax = fDot;
+					iMaxIndex = i;
+				}
+			}
+			return (DirectionTypes)iMaxIndex;
+		}
+	}
+
 	int iStartXHex = xToHexspaceX(iStartX,iStartY);
 	int iDestXHex = xToHexspaceX(iDestX,iDestY);
 
@@ -859,6 +1036,21 @@ DirectionTypes estimateDirection(int iStartX, int iStartY, int iDestX, int iDest
 //compares the vector (start,destA) with (start,destB). returns a value between 0 (perfect agreement) and 60 (polar opposite direction)
 int angularDeviation(int iStartX, int iStartY, int iDestAX, int iDestAY, int iDestBX, int iDestBY)
 {
+	{
+		const CvMap& kMap = GC.getMap();
+		if (kMap.isGlobe())
+		{
+			double afA[3], afB[3];
+			if (!GlobeTangent(kMap, iStartX, iStartY, iDestAX, iDestAY, afA) || !GlobeTangent(kMap, iStartX, iStartY, iDestBX, iDestBY, afB))
+				return 0;
+			const double fDot = afA[0] * afB[0] + afA[1] * afB[1] + afA[2] * afB[2];
+			const double fNorm = sqrt((afA[0] * afA[0] + afA[1] * afA[1] + afA[2] * afA[2]) * (afB[0] * afB[0] + afB[1] * afB[1] + afB[2] * afB[2]));
+			if (fNorm <= 0)
+				return 0;
+			return (int)((fDot / fNorm - 1) * (-30));
+		}
+	}
+
 	//undefined
 	if (iStartX==iDestAX && iStartY==iDestAY)
 		return 0;

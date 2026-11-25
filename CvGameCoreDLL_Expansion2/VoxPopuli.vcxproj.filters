@@ -43,6 +43,7 @@
     <ClCompile Include="CvGameCoreDLL.cpp" />
     <ClCompile Include="CvGameCoreEnumSerialization.cpp" />
     <ClCompile Include="CvGameCoreStructs.cpp" />
+    <ClCompile Include="CvGlobeTopology.cpp" />
     <ClCompile Include="CvGameCoreUtils.cpp" />
     <ClCompile Include="CvGameQueries.cpp" />
     <ClCompile Include="CvGameTextMgr.cpp" />
@@ -376,6 +377,7 @@
     <ClInclude Include="CvGameCoreEnums.h" />
     <ClInclude Include="CvGameCoreEnumSerialization.h" />
     <ClInclude Include="CvGameCoreStructs.h" />
+    <ClInclude Include="CvGlobeTopology.h" />
     <ClInclude Include="CvGameCoreUtils.h" />
     <ClInclude Include="CvGameQueries.h" />
     <ClInclude Include="CvGameTextMgr.h" />
