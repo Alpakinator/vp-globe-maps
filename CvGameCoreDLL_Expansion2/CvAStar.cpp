@@ -3087,8 +3087,8 @@ int StepValidGeneric(const CvAStarNode* parent, const CvAStarNode* node, const S
 		//direction looking backward!
 		DirectionTypes eRear = directionXY(pToPlot,pFromPlot);
 
-		int eRearLeft = (int(eRear) + 5) % 6; 
-		int eRearRight = (int(eRear) + 1) % 6;
+		int eRearLeft = turnDirection(pToPlot, eRear, -1);
+		int eRearRight = turnDirection(pToPlot, eRear, +1);
 		const CvAStarNode* rl = node->m_apNeighbors[eRearLeft];
 		const CvAStarNode* rr = node->m_apNeighbors[eRearRight];
 
@@ -4135,8 +4135,8 @@ int AreaValid(const CvAStarNode* parent, const CvAStarNode* node, const SPathFin
 
 		//but we want compact areas not long and snaky ones, so check neighbors as well
 		DirectionTypes eRear = directionXY(pToPlot, pFromPlot);
-		int eRearLeft = (int(eRear) + 5) % 6;
-		int eRearRight = (int(eRear) + 1) % 6;
+		int eRearLeft = turnDirection(pToPlot, eRear, -1);
+		int eRearRight = turnDirection(pToPlot, eRear, +1);
 		const CvAStarNode* rl = node->m_apNeighbors[eRearLeft];
 		const CvAStarNode* rr = node->m_apNeighbors[eRearRight];
 

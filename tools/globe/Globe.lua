@@ -116,9 +116,9 @@ function GeneratePlotTypes()
 	local hillNoise = Noise.Create("Globe hills");
 	local values = {};
 	for i, c in ipairs(cells) do
-		values[i] = landNoise:Fractal(c, 1.6, 6);
+		values[i] = landNoise:Fractal(c, 1.2, 6);  -- low base frequency: a few large continents
 	end
-	local seaLevel = Quantile(values, 0.68);  -- about 32% land
+	local seaLevel = Quantile(values, 0.62);  -- about 38% land
 	local landValues = {};
 	for i, c in ipairs(cells) do
 		g_land[i] = values[i];
@@ -262,12 +262,18 @@ local function PlaceStarts(players, candidates, chosen, minDist)
 end
 
 local function AddResources(chosen)
-	-- a plain sprinkle: every land or coast cell may take one resource it can have, more often near starts
+	-- each land or coast cell draws a class (bonus, luxury, strategic) and then a resource it can hold;
+	-- about 1 cell in 4 gets one, a little more next to starts
 	local cells = Cells();
-	local list = {};
+	local byClass = { bonus = {}, luxury = {}, strategic = {} };
 	for row in GameInfo.Resources() do
-		if row.ResourceClassType ~= "RESOURCECLASS_ARTIFACTS" then table.insert(list, row); end
+		if row.ResourceClassType ~= "RESOURCECLASS_ARTIFACTS" then
+			if row.ResourceUsage == 1 then table.insert(byClass.strategic, row);
+			elseif row.ResourceUsage == 2 then table.insert(byClass.luxury, row);
+			else table.insert(byClass.bonus, row); end
+		end
 	end
+	local placed = { bonus = 0, luxury = 0, strategic = 0 };
 	for i, c in ipairs(cells) do
 		local plot = c.plot;
 		if plot:GetResourceType() == -1 and not plot:IsMountain() and plot:GetTerrainType() ~= GameInfoTypes.TERRAIN_OCEAN then
@@ -276,26 +282,51 @@ local function AddResources(chosen)
 				local d = Map.PlotDistance(c.x, c.y, q:GetX(), q:GetY());
 				if d < near then near = d; end
 			end
-			local chance = (near <= 3 and near > 0) and 30 or 12;
-			if Map.Rand(100, "Globe resource") < chance then
-				local row = list[Map.Rand(#list, "Globe resource type") + 1];
-				if plot:CanHaveResource(row.ID, false) then
+			local roll = Map.Rand(100, "Globe resource");
+			local class = nil;
+			local boost = (near > 0 and near <= 3) and 6 or 0;
+			if roll < 14 + boost then class = "bonus";
+			elseif roll < 20 + boost then class = "luxury";
+			elseif roll < 25 + boost then class = "strategic"; end
+			if class then
+				local valid = {};
+				for _, row in ipairs(byClass[class]) do
+					if plot:CanHaveResource(row.ID, false) then table.insert(valid, row); end
+				end
+				if #valid > 0 then
+					local row = valid[Map.Rand(#valid, "Globe resource type") + 1];
 					local amount = 1;
-					if row.ResourceUsage == 1 then amount = 2 + Map.Rand(4, "Globe strategic amount"); end
+					if class == "strategic" then amount = 2 + Map.Rand(4, "Globe strategic amount"); end
 					plot:SetResourceType(row.ID, amount);
+					placed[class] = placed[class] + 1;
 				end
 			end
 		end
 	end
+	print(string.format("Globe: resources bonus %d luxury %d strategic %d", placed.bonus, placed.luxury, placed.strategic));
 end
 
 function StartPlotSystem()
 	print("Globe: starts");
 	local cells = Cells();
-	local candidates = {};
+	-- majors start only on big landmasses (an area holding at least 6% of all land); city-states on any with 8 tiles
+	local landTotal, areaSize = 0, {};
+	for _, c in ipairs(cells) do
+		if not c.plot:IsWater() then
+			landTotal = landTotal + 1;
+			local a = c.plot:GetArea();
+			areaSize[a] = (areaSize[a] or 0) + 1;
+		end
+	end
+	local candidates, minorCandidates = {}, {};
 	for _, c in ipairs(cells) do
 		local s = StartScore(c.plot);
-		if s and s >= 3 then table.insert(candidates, { plot = c.plot, x = c.x, y = c.y, score = s }); end
+		if s and s >= 3 then
+			local size = areaSize[c.plot:GetArea()] or 0;
+			local cand = { plot = c.plot, x = c.x, y = c.y, score = s };
+			if size >= 0.06 * landTotal then table.insert(candidates, cand); end
+			if size >= 8 then table.insert(minorCandidates, cand); end
+		end
 	end
 	local majors, minors = {}, {};
 	for pid = 0, GameDefines.MAX_MAJOR_CIVS - 1 do
@@ -306,7 +337,14 @@ function StartPlotSystem()
 	end
 	local chosen = {};
 	PlaceStarts(majors, candidates, chosen, 0);
-	PlaceStarts(minors, candidates, chosen, 4);
+	for _, cand in ipairs(candidates) do
+		if cand.used then
+			for _, m in ipairs(minorCandidates) do
+				if m.plot == cand.plot then m.used = true; end
+			end
+		end
+	end
+	PlaceStarts(minors, minorCandidates, chosen, 4);
 	print(string.format("Globe: %d major and %d minor starts from %d candidates", #majors, #minors, #candidates));
 	AddResources(chosen);
 	Map.RecalculateAreas();

@@ -801,8 +801,8 @@ bool CvUnitMovement::IsSlowedByZOC(const CvUnit* pUnit, const CvPlot* pFromPlot,
 
 	//there are only two plots we need to check
 	DirectionTypes moveDir = directionXY(pFromPlot, pToPlot);
-	int eRight = (int(moveDir) + 1) % 6;
-	int eLeft = (int(moveDir) + 5) % 6;
+	int eRight = turnDirection(pFromPlot, moveDir, +1);
+	int eLeft = turnDirection(pFromPlot, moveDir, -1);
 	CvPlot* aPlotsToCheck[2];
 	aPlotsToCheck[0] = plotDirection(pFromPlot->getX(), pFromPlot->getY(), (DirectionTypes)eRight);
 	aPlotsToCheck[1] = plotDirection(pFromPlot->getX(), pFromPlot->getY(), (DirectionTypes)eLeft);
@@ -906,8 +906,8 @@ bool CvUnitMovement::IsSlowedByZOC(const CvUnit* pUnit, const CvPlot* pFromPlot,
 
 	//there are only two plots we need to check
 	DirectionTypes moveDir = directionXY(pFromPlot, pToPlot);
-	int eRight = (int(moveDir) + 1) % 6;
-	int eLeft = (int(moveDir) + 5) % 6;
+	int eRight = turnDirection(pFromPlot, moveDir, +1);
+	int eLeft = turnDirection(pFromPlot, moveDir, -1);
 	CvPlot* aPlotsToCheck[2];
 	aPlotsToCheck[0] = plotDirection(pFromPlot->getX(), pFromPlot->getY(), (DirectionTypes)eRight);
 	aPlotsToCheck[1] = plotDirection(pFromPlot->getX(), pFromPlot->getY(), (DirectionTypes)eLeft);

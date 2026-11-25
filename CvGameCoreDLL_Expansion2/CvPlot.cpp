@@ -1498,10 +1498,12 @@ bool CvPlot::IsAlongSameRiver(const CvPlot* pToPlot) const
 {
 	ASSERT(pToPlot);
 	DirectionTypes eDirection = directionXY(this, pToPlot);
-	DirectionTypes eNextDirection = static_cast<DirectionTypes>((eDirection + 1) % 6);
-	DirectionTypes ePrevDirection = static_cast<DirectionTypes>((eDirection + 5) % 6);
-	DirectionTypes eAdjNextDirection = static_cast<DirectionTypes>((eDirection + 4) % 6);
-	DirectionTypes eAdjPrevDirection = static_cast<DirectionTypes>((eDirection + 2) % 6);
+	DirectionTypes eNextDirection = turnDirection(this, eDirection, +1);
+	DirectionTypes ePrevDirection = turnDirection(this, eDirection, -1);
+	// the other plot's sides beside the shared edge: around its way back, (d+3)+1 and (d+3)-1 on flat maps
+	DirectionTypes eBackDirection = backDirection(this, eDirection);
+	DirectionTypes eAdjNextDirection = turnDirection(pToPlot, eBackDirection, +1);
+	DirectionTypes eAdjPrevDirection = turnDirection(pToPlot, eBackDirection, -1);
 
 	if (IsRiverSide(eNextDirection) && pToPlot->IsRiverSide(eAdjPrevDirection))
 		return true;

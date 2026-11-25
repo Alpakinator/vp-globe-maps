@@ -3399,12 +3399,12 @@ void CvMap::CreateRiverFrom(CvPlot* pPlot, DirectionTypes eDirection, CvRiver* p
 	bool bIsLake = pPlot->isLake();
 
 	// Propagate river within same plot clockwise
-	DirectionTypes eRightDirection = static_cast<DirectionTypes>((eDirection + 1) % 6);
+	DirectionTypes eRightDirection = turnDirection(pPlot, eDirection, +1);
 	if (bIsLake || pPlot->IsRiverSide(eRightDirection) || pPlot->IsLakeSide(eRightDirection))
 		CreateRiverFrom(pPlot, eRightDirection, pRiver);
 
 	// Propagate river within same plot counter-clockwise
-	DirectionTypes eLeftDirection = static_cast<DirectionTypes>((eDirection + 5) % 6);
+	DirectionTypes eLeftDirection = turnDirection(pPlot, eDirection, -1);
 	if (bIsLake || pPlot->IsRiverSide(eLeftDirection) || pPlot->IsLakeSide(eLeftDirection))
 		CreateRiverFrom(pPlot, eLeftDirection, pRiver);
 
@@ -3412,7 +3412,7 @@ void CvMap::CreateRiverFrom(CvPlot* pPlot, DirectionTypes eDirection, CvRiver* p
 	CvPlot* pOppositePlot = plotDirection(pPlot->getX(), pPlot->getY(), eDirection);
 	if (pOppositePlot)
 	{
-		DirectionTypes eOppositeDirection = static_cast<DirectionTypes>((eDirection + 3) % 6);
+		DirectionTypes eOppositeDirection = backDirection(pPlot, eDirection);
 		CreateRiverFrom(pOppositePlot, eOppositeDirection, pRiver);
 	}
 }

@@ -174,6 +174,11 @@ CvPlot* plotXYWithRangeCheck(int iX, int iY, int iDX, int iDY, int iRange);
 // is the offset in kFrom's local chart, and false if kTo is past the chart radius. Use it instead of subtracting
 // coordinates; and never subtract two displacements (on a globe that is only right from the chart's center).
 bool hexDisplacement(const CvPlot& kFrom, const CvPlot& kTo, int& iDX, int& iDY);
+// Directions across and around an edge. On flat maps these are (d+3)%6 and (d+1)%6 / (d+5)%6. On a globe a seam turns
+// the frame, so the way back is the topology's, and at a pentagon the turn skips its missing direction. Both hold on
+// any map where every corner joins three plots: turnDirection(p, d, +1) and (p, d, -1) are the two plots beside edge d.
+DirectionTypes backDirection(const CvPlot* pPlot, DirectionTypes eDirection);  // NO_DIRECTION if no neighbour (globe)
+DirectionTypes turnDirection(const CvPlot* pPlot, DirectionTypes eDirection, int iTurn);  // +1 clockwise, -1 counter
 
 inline DirectionTypes reorderedDirection(DirectionTypes initialDir, int iIndex)
 {

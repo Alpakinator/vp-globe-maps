@@ -766,6 +766,32 @@ bool hexDisplacement(const CvPlot& kFrom, const CvPlot& kTo, int& iDX, int& iDY)
 	return true;
 }
 
+DirectionTypes backDirection(const CvPlot* pPlot, DirectionTypes eDirection)
+{
+	const CvMap& kMap = GC.getMap();
+	if (kMap.isGlobe())
+	{
+		const int iCell = kMap.plotCell(pPlot->getX(), pPlot->getY());
+		const int iBack = (iCell >= 0) ? kMap.getGlobe()->backDirection(iCell, eDirection) : -1;
+		return iBack >= 0 ? (DirectionTypes)iBack : NO_DIRECTION;
+	}
+	return (DirectionTypes)((eDirection + 3) % 6);
+}
+
+DirectionTypes turnDirection(const CvPlot* pPlot, DirectionTypes eDirection, int iTurn)
+{
+	const int iStep = (iTurn > 0) ? 1 : 5;
+	int iNext = (eDirection + iStep) % 6;
+	const CvMap& kMap = GC.getMap();
+	if (kMap.isGlobe())
+	{
+		const int iCell = kMap.plotCell(pPlot->getX(), pPlot->getY());
+		if (iCell >= 0 && iNext >= 0 && kMap.getGlobe()->neighbor(iCell, iNext) < 0)
+			iNext = (iNext + iStep) % 6;
+	}
+	return (DirectionTypes)iNext;
+}
+
 int plotDistance(const CvPlot& plotA, const CvPlot& plotB)
 {
 	return plotDistance(plotA.getX(),plotA.getY(),plotB.getX(),plotB.getY());
