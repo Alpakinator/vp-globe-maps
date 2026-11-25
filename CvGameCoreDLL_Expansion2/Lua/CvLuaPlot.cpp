@@ -158,6 +158,8 @@ void CvLuaPlot::CreateFunctable(lua_State* L)
 	Method(At);
 	Method(GetPlotIndex);
 	Method(GetLatitude);
+	Method(SetGlobeRiverEdge);
+	Method(IsGlobeRiverEdge);
 	Method(Area);
 	Method(WaterArea);
 	Method(GetArea);
@@ -1229,6 +1231,26 @@ int CvLuaPlot::lGetPlotIndex(lua_State* L)
 int CvLuaPlot::lGetLatitude(lua_State* L)
 {
 	return BasicLuaMethod(L, &CvPlot::getLatitude);
+}
+//------------------------------------------------------------------------------
+// plot:SetGlobeRiverEdge(direction, bRiver, bFlowClockwise): a river on one edge of a globe plot, both sides at once
+int CvLuaPlot::lSetGlobeRiverEdge(lua_State* L)
+{
+	CvPlot* pkPlot = GetInstance(L); CHECK_PLOT_VALID(pkPlot);
+	const int iDirection = luaL_checkint(L, 2);
+	const bool bRiver = lua_toboolean(L, 3) != 0;
+	const bool bClockwise = lua_toboolean(L, 4) != 0;
+	if (iDirection >= 0 && iDirection < NUM_DIRECTION_TYPES)
+		GC.getMap().setGlobeRiverEdge(pkPlot, (DirectionTypes)iDirection, bRiver, bClockwise);
+	return 0;
+}
+//------------------------------------------------------------------------------
+int CvLuaPlot::lIsGlobeRiverEdge(lua_State* L)
+{
+	CvPlot* pkPlot = GetInstance(L); CHECK_PLOT_VALID(pkPlot);
+	const int iDirection = luaL_checkint(L, 2);
+	lua_pushboolean(L, iDirection >= 0 && iDirection < NUM_DIRECTION_TYPES && GC.getMap().isGlobeRiverEdge(pkPlot, (DirectionTypes)iDirection));
+	return 1;
 }
 //------------------------------------------------------------------------------
 //CyArea* area();

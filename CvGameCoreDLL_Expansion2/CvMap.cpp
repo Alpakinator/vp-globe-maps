@@ -1232,6 +1232,54 @@ CvPlot* CvMap::cellPlot(int iCell) const
 	return m_pMapPlots + plotNum(m_pGlobe->storageX(iCell), m_pGlobe->storageY(iCell));
 }
 
+bool CvMap::isGlobeRiverEdge(const CvPlot* pPlot, DirectionTypes eDirection) const
+{
+	if (!pPlot || eDirection < 0 || eDirection >= NUM_DIRECTION_TYPES || pPlot->GetPlotIndex() >= (int)m_vGlobeRiver.size())
+		return false;
+	return (m_vGlobeRiver[pPlot->GetPlotIndex()] & (1 << eDirection)) != 0;
+}
+
+bool CvMap::isGlobeRiverFlowClockwise(const CvPlot* pPlot, DirectionTypes eDirection) const
+{
+	if (!pPlot || eDirection < 0 || eDirection >= NUM_DIRECTION_TYPES || pPlot->GetPlotIndex() >= (int)m_vGlobeRiver.size())
+		return false;
+	return (m_vGlobeRiver[pPlot->GetPlotIndex()] & (1 << (8 + eDirection))) != 0;
+}
+
+void CvMap::setGlobeRiverEdge(CvPlot* pPlot, DirectionTypes eDirection, bool bRiver, bool bFlowClockwise)
+{
+	if (!pPlot || !m_pGlobe || eDirection < 0 || eDirection >= NUM_DIRECTION_TYPES)
+		return;
+	CvPlot* pOther = plotDirection(pPlot->getX(), pPlot->getY(), eDirection);
+	const DirectionTypes eBack = backDirection(pPlot, eDirection);
+	if (!pOther || eBack == NO_DIRECTION)
+		return;
+	if ((int)m_vGlobeRiver.size() != numPlots())
+		m_vGlobeRiver.resize(numPlots(), 0);
+
+	const bool bWasRiver = isGlobeRiverEdge(pPlot, eDirection);
+	unsigned short& uHere = m_vGlobeRiver[pPlot->GetPlotIndex()];
+	unsigned short& uThere = m_vGlobeRiver[pOther->GetPlotIndex()];
+	uHere &= ~((1 << eDirection) | (1 << (8 + eDirection)));
+	uThere &= ~((1 << eBack) | (1 << (8 + eBack)));
+	if (bRiver)
+	{
+		// clockwise around this plot is counterclockwise around the other
+		uHere |= (1 << eDirection) | (bFlowClockwise ? (1 << (8 + eDirection)) : 0);
+		uThere |= (1 << eBack) | (bFlowClockwise ? 0 : (1 << (8 + eBack)));
+	}
+
+	if (bWasRiver != bRiver)
+	{
+		pPlot->updateRiverCrossing(eDirection);
+		pPlot->updateYield();
+		pOther->updateRiverCrossing(eBack);
+		pOther->updateYield();
+		if (pPlot->area())
+			pPlot->area()->changeNumRiverEdges(bRiver ? 1 : -1);
+	}
+}
+
 bool CvMap::isVoidPlot(int iX, int iY) const
 {
 	return m_pGlobe != NULL && m_pGlobe->cellAtStorage(iX, iY) < 0;
@@ -1287,6 +1335,7 @@ void CvMap::uninit()
 	SAFE_DELETE_ARRAY(m_pPlotNeighbors);
 	SAFE_DELETE_ARRAY(m_pIsStrategic);
 	SAFE_DELETE(m_pGlobe);
+	m_vGlobeRiver.clear();
 
 	m_iGridWidth = 0;
 	m_iGridHeight = 0;
@@ -2333,6 +2382,10 @@ void CvMap::Serialize(Map& map, Visitor& visitor)
 			}
 		}
 	}
+
+	// globe saves only (marked in the bottom latitude): the river edges
+	if (map.m_pGlobe)
+		visitor(map.m_vGlobeRiver);
 
 	// call the read of the free list CvArea class allocations
 	visitor(map.m_areas);

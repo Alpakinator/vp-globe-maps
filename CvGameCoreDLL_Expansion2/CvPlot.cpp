@@ -1335,6 +1335,9 @@ void CvPlot::updateWaterFlags() const
 //	--------------------------------------------------------------------------------
 bool CvPlot::isRiverCrossingFlowClockwise(DirectionTypes eDirection) const
 {
+	if (GC.getMap().isGlobe())
+		return GC.getMap().isGlobeRiverFlowClockwise(this, eDirection);
+
 	CvPlot* pPlot = NULL;
 	switch(eDirection)
 	{
@@ -1402,6 +1405,10 @@ bool CvPlot::isRiverSide() const
 //	--------------------------------------------------------------------------------
 bool CvPlot::isRiverConnection(DirectionTypes eDirection) const
 {
+	// a river along either edge beside the step: on a globe, the edges around the plot's own directions
+	if (GC.getMap().isGlobe())
+		return eDirection != NO_DIRECTION && (isRiverCrossing(turnDirection(this, eDirection, -1)) || isRiverCrossing(turnDirection(this, eDirection, +1)));
+
 	switch(eDirection)
 	{
 	case NO_DIRECTION:
@@ -1450,6 +1457,8 @@ CvPlot* CvPlot::getNeighboringPlot(DirectionTypes eDirection) const
 bool CvPlot::IsRiverSide(DirectionTypes eDirection) const
 {
 	PRECONDITION(eDirection != NO_DIRECTION, "eDirection is not assigned a valid value");
+	if (GC.getMap().isGlobe())
+		return GC.getMap().isGlobeRiverEdge(this, eDirection);
 	CvPlot* pAdjacentPlot = plotDirection(getX(), getY(), eDirection);
 	switch (eDirection)
 	{
@@ -12125,7 +12134,12 @@ void CvPlot::updateRiverCrossing(DirectionTypes eIndex)
 	bool bValid = false;
 	CvPlot* pPlot = plotDirection(getX(), getY(), eIndex);
 
-	if (!pPlot || (!pPlot->isWater() && !isWater())) // if there is no plot in that direction or both plots are land
+	if (GC.getMap().isGlobe())
+	{
+		// a globe keeps its river edges in the map (CvMap::setGlobeRiverEdge); only between two land plots
+		bValid = pPlot && !pPlot->isWater() && !isWater() && GC.getMap().isGlobeRiverEdge(this, eIndex);
+	}
+	else if (!pPlot || (!pPlot->isWater() && !isWater())) // if there is no plot in that direction or both plots are land
 	{
 		switch (eIndex)
 		{

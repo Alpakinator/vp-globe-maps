@@ -311,6 +311,12 @@ public:
 	// without wrap. The request is consumed by the next map reset.
 	static void SetPendingGlobe(int iN);
 	static int GetPendingGlobe();
+	// Globe rivers. A flat plot keeps its E, SE and SW edges and reads the others from its neighbours, which a seam's
+	// turned frame breaks, so a globe keeps every river edge on both sides here. The flow is clockwise or not as seen
+	// from each side's own plot. CvPlot's river functions read this on a globe.
+	bool isGlobeRiverEdge(const CvPlot* pPlot, DirectionTypes eDirection) const;
+	bool isGlobeRiverFlowClockwise(const CvPlot* pPlot, DirectionTypes eDirection) const;
+	void setGlobeRiverEdge(CvPlot* pPlot, DirectionTypes eDirection, bool bRiver, bool bFlowClockwise);
 
 	WorldSizeTypes getWorldSize();
 	ClimateTypes getClimate();
@@ -493,6 +499,7 @@ protected:
 
 	CvPlot* m_pMapPlots;
 	CvGlobeTopology* m_pGlobe;			//globe maps only; owned
+	vector<unsigned short> m_vGlobeRiver;	//globe maps only: per plot, bit d a river on edge d, bit 8+d its flow clockwise
 	CvPlot** m_pPlotNeighbors;			//precomputed neighbors for each plot
 	CvPlot* m_apShuffledNeighbors[6];	//scratchpad for shuffled access to neighbors
 	vector<int> m_vVisibilityScratchpad;

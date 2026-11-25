@@ -159,6 +159,8 @@ protected:
 	static int lAt(lua_State* L);
 	static int lGetPlotIndex(lua_State* L);
 	static int lGetLatitude(lua_State* L);
+	static int lSetGlobeRiverEdge(lua_State* L);
+	static int lIsGlobeRiverEdge(lua_State* L);
 	static int lArea(lua_State* L);
 	static int lWaterArea(lua_State* L);
 	static int lGetArea(lua_State* L);
