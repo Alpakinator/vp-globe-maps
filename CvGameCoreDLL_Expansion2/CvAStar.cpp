@@ -24,6 +24,7 @@
 #include "CvDllInterfaces.h"
 #include "cvStopWatch.h"
 #include "CvUnitMovement.h"
+#include "CvGlobeTopology.h"
 #include <numeric>
 #include "LintFree.h"
 #if defined(VP64_SPEED_TRADE)
@@ -800,15 +801,17 @@ void CvAStar::PrecalcNeighbors(CvAStarNode* node)
 	static int s_CvAStarChildHexX[6] = { 0, 1,  1,  0, -1, -1, };
 	static int s_CvAStarChildHexY[6] = { 1, 0, -1, -1,  0,  1, };
 
-	// on a globe the map's own neighbour table is the topology (directions in the same order)
+	// on a globe the neighbours come from the topology (directions in the same order). Not from the map's neighbour
+	// table: a new map builds the pathfinders before its plots.
 	const CvMap& kMap = GC.getMap();
 	if (kMap.isGlobe())
 	{
-		CvPlot** apNeighbors = kMap.getNeighborsUnchecked(kMap.plotNum(node->m_iX, node->m_iY));
+		const CvGlobeTopology* pGlobe = kMap.getGlobe();
+		const int iCell = pGlobe->cellAtStorage(node->m_iX, node->m_iY);
 		for (int i = 0; i < range; i++)
 		{
-			CvPlot* pNeighbor = apNeighbors[i];
-			node->m_apNeighbors[i] = pNeighbor ? GetNodeMutable(pNeighbor->getX(), pNeighbor->getY()) : NULL;
+			const int iNeighbor = (iCell >= 0) ? pGlobe->neighbor(iCell, i) : CvGlobeTopology::NO_CELL;
+			node->m_apNeighbors[i] = (iNeighbor >= 0) ? GetNodeMutable(pGlobe->storageX(iNeighbor), pGlobe->storageY(iNeighbor)) : NULL;
 		}
 		return;
 	}
