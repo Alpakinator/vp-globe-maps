@@ -761,6 +761,25 @@ CvAreaBoundaries CvArea::getAreaBoundaries() const
 /// What are the top and bottom latitudes of this Area (passed by reference)
 void CvArea::GetTopAndBottomLatitudes(int& iTopLatitude, int& iBottomLatitude) const
 {
+	if (GC.getMap().isGlobe())
+	{
+		// rows are not latitudes on a globe: the extremes of the area's plots' latitudes (map generation only)
+		iTopLatitude = 0;
+		iBottomLatitude = 90;
+		for (int iI = 0; iI < GC.getMap().numPlots(); iI++)
+		{
+			const CvPlot* pPlot = GC.getMap().plotByIndexUnchecked(iI);
+			if (pPlot->getArea() != m_iID)
+				continue;
+			const int iLatitude = pPlot->getLatitude();
+			iTopLatitude = max(iTopLatitude, iLatitude);
+			iBottomLatitude = min(iBottomLatitude, iLatitude);
+		}
+		if (iTopLatitude < iBottomLatitude)
+			iTopLatitude = iBottomLatitude = 0;
+		return;
+	}
+
 	int iGridHeight = GC.getMap().getGridHeight();
 	if(GC.getMap().isWrapX() || !(GC.getMap().isWrapY()))
 	{

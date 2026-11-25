@@ -391,12 +391,18 @@ function AddFeatures()
 			end
 		end
 	end
+	-- the DLL's placer uses only the topology's helpers, so it works unchanged
+	local before = Map.GetNumNaturalWonders and Map.GetNumNaturalWonders() or -1;
+	Map.DoPlaceNaturalWonders();
+	local nw = 0;
+	for i, c in ipairs(cells) do if c.plot:IsNaturalWonder() then nw = nw + 1; end end
+	print(string.format("Globe: natural wonder plots %d", nw));
 end
 
 -------------------------------------------------------------------------------
 -- starts: farthest-point sampling over good land by true distance; majors first, then city-states
 local function StartScore(plot)
-	if plot:IsWater() or plot:IsMountain() or plot:IsImpassable() then return nil; end
+	if plot:IsWater() or plot:IsMountain() or plot:IsImpassable() or plot:IsNaturalWonder() then return nil; end
 	local t = plot:GetTerrainType();
 	if t == GameInfoTypes.TERRAIN_SNOW or t == GameInfoTypes.TERRAIN_TUNDRA or t == GameInfoTypes.TERRAIN_DESERT then return nil; end
 	local score = 0;
@@ -406,6 +412,7 @@ local function StartScore(plot)
 		if n and not n:IsWater() and not n:IsMountain() then score = score + 1; end
 	end
 	if plot:IsCoastalLand() then score = score + 2; end
+	if plot:IsFreshWater() then score = score + 2; end
 	return score;
 end
 
