@@ -753,6 +753,19 @@ int plotDistance(int iX1, int iY1, int iX2, int iY2)
 	return (abs(iDX) + abs(iDY) + abs(iDZ)) / 2;
 }
 
+bool hexDisplacement(const CvPlot& kFrom, const CvPlot& kTo, int& iDX, int& iDY)
+{
+	const CvMap& kMap = GC.getMap();
+	if (kMap.isGlobe())
+		return GlobeOffset(kMap, kFrom.getX(), kFrom.getY(), kTo.getX(), kTo.getY(), iDX, iDY);
+
+	iDY = kTo.getY() - kFrom.getY();
+	iDX = xToHexspaceX(kTo.getX(), kTo.getY()) - xToHexspaceX(kFrom.getX(), kFrom.getY());
+	iDX = dxWrap(iDX);
+	iDY = dyWrap(iDY);
+	return true;
+}
+
 int plotDistance(const CvPlot& plotA, const CvPlot& plotB)
 {
 	return plotDistance(plotA.getX(),plotA.getY(),plotB.getX(),plotB.getY());

@@ -170,6 +170,10 @@ int plotDistance(const CvPlot& plotA, const CvPlot& plotB);
 CvPlot* plotDirection(int iX, int iY, DirectionTypes eDirection);
 CvPlot* plotXY(int iX, int iY, int iDX, int iDY);
 CvPlot* plotXYWithRangeCheck(int iX, int iY, int iDX, int iDY, int iRange);
+// The hex-space displacement from one plot to another (iDX along E, iDY along NE), wrapped on flat maps. On a globe it
+// is the offset in kFrom's local chart, and false if kTo is past the chart radius. Use it instead of subtracting
+// coordinates; and never subtract two displacements (on a globe that is only right from the chart's center).
+bool hexDisplacement(const CvPlot& kFrom, const CvPlot& kTo, int& iDX, int& iDY);
 
 inline DirectionTypes reorderedDirection(DirectionTypes initialDir, int iIndex)
 {

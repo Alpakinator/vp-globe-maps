@@ -1626,6 +1626,27 @@ int CvPlot::seeThroughLevel(bool bIncludeShubbery) const
 
 
 //	--------------------------------------------------------------------------------
+//	--------------------------------------------------------------------------------
+// Line of sight walks rings around the viewer in hex-space offsets. On a flat map a plot's inward neighbours are its
+// compass neighbours, and the line geometry uses grid coordinates. On a globe both come from the viewer's local chart
+// instead, where the compass of every plot is the viewer's (across a diamond seam a plot's own compass is turned).
+namespace
+{
+	CvPlot* SightInwardPlot(const CvPlot& kCenter, const CvPlot& kPlot, int iDX, int iDY, DirectionTypes eDirection)
+	{
+		if (GC.getMap().isGlobe())
+			return plotXY(kCenter.getX(), kCenter.getY(), iDX + GC.getPlotDirectionX()[eDirection], iDY + GC.getPlotDirectionY()[eDirection]);
+		return plotDirection(kPlot.getX(), kPlot.getY(), eDirection);
+	}
+
+	// a chart offset as the flat code's coordinates: x shifted half a tile per row, as odd rows are on the grid
+	void SightChartPoint(int iDX, int iDY, double& fX, double& fY)
+	{
+		fX = iDX + 0.5 * iDY;
+		fY = iDY;
+	}
+}
+
 void CvPlot::changeSeeFromSight(TeamTypes eTeam, DirectionTypes eDirection, int iFromLevel, bool bIncrement, InvisibleTypes eSeeInvisible, CvUnit* pUnit)
 {
 	CvPlot* pPlot = NULL;
@@ -1708,36 +1729,40 @@ void CvPlot::changeAdjacentSight(TeamTypes eTeam, int iRange, bool bIncrement, I
 					bool bFirstHalfBlocked = false;
 					bool bSecondHalfBlocked = false;
 
-					// try to look at the two plot inwards
+					// try to look at the two plot inwards (on a globe, in this plot's chart: see SightInwardPlot)
+					DirectionTypes eFirstInward = NO_DIRECTION;
+					DirectionTypes eSecondInward = NO_DIRECTION;
 					switch(eDirectionOfNextTileToCheck)
 					{
 					case NO_DIRECTION:
 						UNREACHABLE();
 					case DIRECTION_NORTHEAST:
-						pFirstInwardPlot = plotDirection(pPlotToCheck->getX(),pPlotToCheck->getY(),DIRECTION_EAST);
-						pSecondInwardPlot = plotDirection(pPlotToCheck->getX(),pPlotToCheck->getY(),DIRECTION_SOUTHEAST);
+						eFirstInward = DIRECTION_EAST;
+						eSecondInward = DIRECTION_SOUTHEAST;
 						break;
 					case DIRECTION_EAST:
-						pFirstInwardPlot = plotDirection(pPlotToCheck->getX(),pPlotToCheck->getY(),DIRECTION_SOUTHWEST);
-						pSecondInwardPlot = plotDirection(pPlotToCheck->getX(),pPlotToCheck->getY(),DIRECTION_SOUTHEAST);
+						eFirstInward = DIRECTION_SOUTHWEST;
+						eSecondInward = DIRECTION_SOUTHEAST;
 						break;
 					case DIRECTION_SOUTHEAST:
-						pFirstInwardPlot = plotDirection(pPlotToCheck->getX(),pPlotToCheck->getY(),DIRECTION_SOUTHWEST);
-						pSecondInwardPlot = plotDirection(pPlotToCheck->getX(),pPlotToCheck->getY(),DIRECTION_WEST);
+						eFirstInward = DIRECTION_SOUTHWEST;
+						eSecondInward = DIRECTION_WEST;
 						break;
 					case DIRECTION_SOUTHWEST:
-						pFirstInwardPlot = plotDirection(pPlotToCheck->getX(),pPlotToCheck->getY(),DIRECTION_WEST);
-						pSecondInwardPlot = plotDirection(pPlotToCheck->getX(),pPlotToCheck->getY(),DIRECTION_NORTHWEST);
+						eFirstInward = DIRECTION_WEST;
+						eSecondInward = DIRECTION_NORTHWEST;
 						break;
 					case DIRECTION_WEST:
-						pFirstInwardPlot = plotDirection(pPlotToCheck->getX(),pPlotToCheck->getY(),DIRECTION_NORTHWEST);
-						pSecondInwardPlot = plotDirection(pPlotToCheck->getX(),pPlotToCheck->getY(),DIRECTION_NORTHEAST);
+						eFirstInward = DIRECTION_NORTHWEST;
+						eSecondInward = DIRECTION_NORTHEAST;
 						break;
 					case DIRECTION_NORTHWEST:
-						pFirstInwardPlot = plotDirection(pPlotToCheck->getX(),pPlotToCheck->getY(),DIRECTION_EAST);
-						pSecondInwardPlot = plotDirection(pPlotToCheck->getX(),pPlotToCheck->getY(),DIRECTION_NORTHEAST);
+						eFirstInward = DIRECTION_EAST;
+						eSecondInward = DIRECTION_NORTHEAST;
 						break;
 					}
+					pFirstInwardPlot = SightInwardPlot(*this, *pPlotToCheck, iDX, iDY, eFirstInward);
+					pSecondInwardPlot = SightInwardPlot(*this, *pPlotToCheck, iDX, iDY, eSecondInward);
 					if(pFirstInwardPlot)
 					{
 						iRingOfFirstInwardPlot = plotDistance(getX(),getY(),pFirstInwardPlot->getX(),pFirstInwardPlot->getY());
@@ -1780,6 +1805,13 @@ void CvPlot::changeAdjacentSight(TeamTypes eTeam, int iRange, bool bIncrement, I
 							fP1X += 0.5;
 						}
 
+						if (GC.getMap().isGlobe())
+						{
+							fP0X = 0;
+							fP0Y = 0;
+							SightChartPoint(iDX, iDY, fP1X, fP1Y);
+						}
+
 						double a = fP1Y - fP0Y;
 						double b = fP0X - fP1X;
 						double c = fP0Y * fP1X - fP1Y * fP0X;
@@ -1790,6 +1822,8 @@ void CvPlot::changeAdjacentSight(TeamTypes eTeam, int iRange, bool bIncrement, I
 						{
 							fFirstInwardX += 0.5;
 						}
+						if (GC.getMap().isGlobe())
+							SightChartPoint(iDX + GC.getPlotDirectionX()[eFirstInward], iDY + GC.getPlotDirectionY()[eFirstInward], fFirstInwardX, fFirstInwardY);
 						double fFirstDist = a * fFirstInwardX + b * fFirstInwardY + c;
 						fFirstDist = abs(fFirstDist);
 						// skip the extra distance since it is the same for both equations
@@ -1800,6 +1834,8 @@ void CvPlot::changeAdjacentSight(TeamTypes eTeam, int iRange, bool bIncrement, I
 						{
 							fSecondInwardX += 0.5;
 						}
+						if (GC.getMap().isGlobe())
+							SightChartPoint(iDX + GC.getPlotDirectionX()[eSecondInward], iDY + GC.getPlotDirectionY()[eSecondInward], fSecondInwardX, fSecondInwardY);
 						double fSecondDist = a * fSecondInwardX + b * fSecondInwardY + c;
 						fSecondDist = abs(fSecondDist);
 						// skip the extra distance since it is the same for both equations
@@ -1978,36 +2014,40 @@ void CvPlot::ChangeKnownAdjacentSight(TeamTypes eTeam, TeamTypes eMinorCivAlly, 
 					bool bFirstHalfBlocked = false;
 					bool bSecondHalfBlocked = false;
 
-					// try to look at the two plot inwards
+					// try to look at the two plot inwards (on a globe, in this plot's chart: see SightInwardPlot)
+					DirectionTypes eFirstInward = NO_DIRECTION;
+					DirectionTypes eSecondInward = NO_DIRECTION;
 					switch (eDirectionOfNextTileToCheck)
 					{
 					case NO_DIRECTION:
 						UNREACHABLE();
 					case DIRECTION_NORTHEAST:
-						pFirstInwardPlot = plotDirection(pPlotToCheck->getX(), pPlotToCheck->getY(), DIRECTION_EAST);
-						pSecondInwardPlot = plotDirection(pPlotToCheck->getX(), pPlotToCheck->getY(), DIRECTION_SOUTHEAST);
+						eFirstInward = DIRECTION_EAST;
+						eSecondInward = DIRECTION_SOUTHEAST;
 						break;
 					case DIRECTION_EAST:
-						pFirstInwardPlot = plotDirection(pPlotToCheck->getX(), pPlotToCheck->getY(), DIRECTION_SOUTHWEST);
-						pSecondInwardPlot = plotDirection(pPlotToCheck->getX(), pPlotToCheck->getY(), DIRECTION_SOUTHEAST);
+						eFirstInward = DIRECTION_SOUTHWEST;
+						eSecondInward = DIRECTION_SOUTHEAST;
 						break;
 					case DIRECTION_SOUTHEAST:
-						pFirstInwardPlot = plotDirection(pPlotToCheck->getX(), pPlotToCheck->getY(), DIRECTION_SOUTHWEST);
-						pSecondInwardPlot = plotDirection(pPlotToCheck->getX(), pPlotToCheck->getY(), DIRECTION_WEST);
+						eFirstInward = DIRECTION_SOUTHWEST;
+						eSecondInward = DIRECTION_WEST;
 						break;
 					case DIRECTION_SOUTHWEST:
-						pFirstInwardPlot = plotDirection(pPlotToCheck->getX(), pPlotToCheck->getY(), DIRECTION_WEST);
-						pSecondInwardPlot = plotDirection(pPlotToCheck->getX(), pPlotToCheck->getY(), DIRECTION_NORTHWEST);
+						eFirstInward = DIRECTION_WEST;
+						eSecondInward = DIRECTION_NORTHWEST;
 						break;
 					case DIRECTION_WEST:
-						pFirstInwardPlot = plotDirection(pPlotToCheck->getX(), pPlotToCheck->getY(), DIRECTION_NORTHWEST);
-						pSecondInwardPlot = plotDirection(pPlotToCheck->getX(), pPlotToCheck->getY(), DIRECTION_NORTHEAST);
+						eFirstInward = DIRECTION_NORTHWEST;
+						eSecondInward = DIRECTION_NORTHEAST;
 						break;
 					case DIRECTION_NORTHWEST:
-						pFirstInwardPlot = plotDirection(pPlotToCheck->getX(), pPlotToCheck->getY(), DIRECTION_EAST);
-						pSecondInwardPlot = plotDirection(pPlotToCheck->getX(), pPlotToCheck->getY(), DIRECTION_NORTHEAST);
+						eFirstInward = DIRECTION_EAST;
+						eSecondInward = DIRECTION_NORTHEAST;
 						break;
 					}
+					pFirstInwardPlot = SightInwardPlot(*this, *pPlotToCheck, iDX, iDY, eFirstInward);
+					pSecondInwardPlot = SightInwardPlot(*this, *pPlotToCheck, iDX, iDY, eSecondInward);
 					if (pFirstInwardPlot)
 					{
 						iRingOfFirstInwardPlot = plotDistance(getX(), getY(), pFirstInwardPlot->getX(), pFirstInwardPlot->getY());
@@ -2050,6 +2090,13 @@ void CvPlot::ChangeKnownAdjacentSight(TeamTypes eTeam, TeamTypes eMinorCivAlly, 
 							fP1X += 0.5;
 						}
 
+						if (GC.getMap().isGlobe())
+						{
+							fP0X = 0;
+							fP0Y = 0;
+							SightChartPoint(iDX, iDY, fP1X, fP1Y);
+						}
+
 						double a = fP1Y - fP0Y;
 						double b = fP0X - fP1X;
 						double c = fP0Y * fP1X - fP1Y * fP0X;
@@ -2060,6 +2107,8 @@ void CvPlot::ChangeKnownAdjacentSight(TeamTypes eTeam, TeamTypes eMinorCivAlly, 
 						{
 							fFirstInwardX += 0.5;
 						}
+						if (GC.getMap().isGlobe())
+							SightChartPoint(iDX + GC.getPlotDirectionX()[eFirstInward], iDY + GC.getPlotDirectionY()[eFirstInward], fFirstInwardX, fFirstInwardY);
 						double fFirstDist = a * fFirstInwardX + b * fFirstInwardY + c;
 						fFirstDist = abs(fFirstDist);
 						// skip the extra distance since it is the same for both equations
@@ -2070,6 +2119,8 @@ void CvPlot::ChangeKnownAdjacentSight(TeamTypes eTeam, TeamTypes eMinorCivAlly, 
 						{
 							fSecondInwardX += 0.5;
 						}
+						if (GC.getMap().isGlobe())
+							SightChartPoint(iDX + GC.getPlotDirectionX()[eSecondInward], iDY + GC.getPlotDirectionY()[eSecondInward], fSecondInwardX, fSecondInwardY);
 						double fSecondDist = a * fSecondInwardX + b * fSecondInwardY + c;
 						fSecondDist = abs(fSecondDist);
 						// skip the extra distance since it is the same for both equations
@@ -2245,16 +2296,11 @@ bool CvPlot::canSeePlot(const CvPlot* pPlot, TeamTypes eTeam, int iRange, Direct
 	int iDistance = plotDistance(startX, startY, destX,  destY);
 	if(iDistance <= iRange)
 	{
-		//find displacement
-		int dy = destY - startY;
-
-		int iX1 = xToHexspaceX(destX,  destY);
-		int iX2 = xToHexspaceX(startX, startY);
-		 
-		int dx = iX1 - iX2;
-
-		dx = dxWrap(dx); //world wrap
-		dy = dyWrap(dy);
+		//find displacement (wrapped; on a globe, in this plot's local chart)
+		int dx = 0;
+		int dy = 0;
+		if (!hexDisplacement(*this, *pPlot, dx, dy))
+			return false;
 
 		//check if in facing direction
 		if(shouldProcessDisplacementPlot(dx, dy, iRange, eFacingDirection))
@@ -2289,19 +2335,12 @@ bool CvPlot::CanMaybeSeePlot(const CvPlot* pPlot, TeamTypes eTeam) const
 
 	int startX = getX();
 	int startY = getY();
-	int destX = pPlot->getX();
-	int destY = pPlot->getY();
 
-	//find displacement
-	int dy = destY - startY;
-
-	int iX1 = xToHexspaceX(destX, destY);
-	int iX2 = xToHexspaceX(startX, startY);
-
-	int dx = iX1 - iX2;
-
-	dx = dxWrap(dx); //world wrap
-	dy = dyWrap(dy);
+	//find displacement (wrapped; on a globe, in this plot's local chart)
+	int dx = 0;
+	int dy = 0;
+	if (!hexDisplacement(*this, *pPlot, dx, dy))
+		return false;
 
 	//check if anything blocking the plot
 	return CvTargeting::CanMaybeSeeDisplacementPlot(startX, startY, dx, dy, seeFromLevel(eTeam), eTeam);

@@ -1,6 +1,6 @@
-#ifndef GLOBE_STANDALONE
+// The precompiled header comes first, unguarded: the DLL build skips everything above it. tools/globe/check.sh
+// compiles a copy of this file next to an empty stub of it.
 #include "CvGameCoreDLLPCH.h"
-#endif
 #include "CvGlobeTopology.h"
 
 #include <cmath>

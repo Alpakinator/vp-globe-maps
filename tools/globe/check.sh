@@ -6,7 +6,11 @@ here=$(cd "$(dirname "$0")" && pwd)
 src=$here/../../CvGameCoreDLL_Expansion2
 out=${GLOBE_BUILD:-$HOME/.cache/vox-alpa/globe-check}
 mkdir -p "$out"
-clang++ -std=c++03 -O2 -Wall -Wextra -DGLOBE_STANDALONE -c "$src/CvGlobeTopology.cpp" -o "$out/topology.o"
-clang++ -std=c++11 -O2 -Wall -DGLOBE_STANDALONE -c "$here/check_topology.cpp" -o "$out/check.o"
+# the DLL file includes the precompiled header first; compile a copy beside an empty stub of it
+mkdir -p "$out/src"
+cp "$src/CvGlobeTopology.cpp" "$src/CvGlobeTopology.h" "$out/src/"
+: > "$out/src/CvGameCoreDLLPCH.h"
+clang++ -std=c++03 -O2 -Wall -Wextra -c "$out/src/CvGlobeTopology.cpp" -o "$out/topology.o"
+clang++ -std=c++11 -O2 -Wall -c "$here/check_topology.cpp" -o "$out/check.o"
 clang++ "$out/topology.o" "$out/check.o" -o "$out/check_topology"
 exec "$out/check_topology" "$@"
