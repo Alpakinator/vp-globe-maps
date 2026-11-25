@@ -15304,12 +15304,18 @@ void CvUnit::DoGroupMovement(CvPlot* pDestPlot)
 		int iXDiff = getX() - pUnit->getX(); // to get the relative position to the central unit
 		int iYDiff = getY() - pUnit->getY();
 		CvPlot* pFirstTargetPlot = GC.getMap().plot(pDestPlot->getX() - iXDiff, pDestPlot->getY() - iYDiff); // ideal plot
+		if (GC.getMap().isGlobe())
+		{
+			// the unit's offset from the central unit, in the central unit's chart, applied at the destination
+			int iGlobeDX = 0, iGlobeDY = 0;
+			pFirstTargetPlot = hexDisplacement(*plot(), *pUnit->plot(), iGlobeDX, iGlobeDY) ? plotXY(pDestPlot->getX(), pDestPlot->getY(), iGlobeDX, iGlobeDY) : NULL;
+		}
 
 		pUnit->SetIsGrouped(true);
 		pUnit->setMoves(iLowestCurrentMoves);
 		pUnit->SetLinkedMaxMoves(iLowestMaxMoves);
 		// first we try to move the unit and keep its relative position, if fails, we try to move the unit to ring1 and then ring2.
-		if (pUnit->canMoveInto(*pFirstTargetPlot, CvUnit::MOVEFLAG_DESTINATION)) {
+		if (pFirstTargetPlot && pUnit->canMoveInto(*pFirstTargetPlot, CvUnit::MOVEFLAG_DESTINATION)) {
 			pUnit->PushMission(CvTypes::getMISSION_MOVE_TO(), pFirstTargetPlot->getX(), pFirstTargetPlot->getY(), CvUnit::MOVEFLAG_DESTINATION | CvUnit::MOVEFLAG_ABORT_IF_NEW_ENEMY_REVEALED);
 		}
 		else if (pUnit->canMoveInto(*pDestPlot, CvUnit::MOVEFLAG_DESTINATION | CvUnit::MOVEFLAG_APPROX_TARGET_RING1)) {
@@ -15397,6 +15403,14 @@ CvPlot* CvUnit::GetSquadCenterOfMass()
 	int iNumUnits = 0;
 
 	CvUnit* pUnit = pPlayer->firstUnitInSquad(&iNumUnits, squadNumber);
+	if (pUnit && GC.getMap().isGlobe())
+	{
+		vector<const CvPlot*> vPlots;
+		int iGlobeCount = 0;
+		for (CvUnit* pLoop = pPlayer->firstUnitInSquad(&iGlobeCount, squadNumber); pLoop; pLoop = pPlayer->nextUnitInSquad(&iGlobeCount, squadNumber))
+			vPlots.push_back(pLoop->plot());
+		return globeCentroid(*vPlots.front(), vPlots);
+	}
 
 	int iTotalX2 = 0;
 	int iTotalY2 = 0;

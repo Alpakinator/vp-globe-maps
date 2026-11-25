@@ -2647,6 +2647,13 @@ bool CvTacticalAI::CheckForEnemiesNearArmy(CvArmyAI* pArmy)
 
 	//now find the closest enemy plot to our center of mass
 	CvPlot* pCoM = GC.getMap().plot(x, y);
+	if (GC.getMap().isGlobe())
+	{
+		vector<const CvPlot*> vPlots;
+		for (set<CvUnit*, PrSortByUnitId>::const_iterator it = ourUnitsInitial.begin(); it != ourUnitsInitial.end(); ++it)
+			vPlots.push_back((*it)->plot());
+		pCoM = globeCentroid(*vPlots.front(), vPlots);
+	}
 	CvPlot* pClosestEnemyPlot = NULL;
 	int iMinDist = INT_MAX;
 	for (set<CvPlot*, PrSortByPlotIndex>::const_iterator it = allEnemyPlots.begin(); it != allEnemyPlots.end(); ++it)
@@ -12586,6 +12593,14 @@ static const CvPlot* CalculateCenterOfMass(const vector<SUnitStats>& positions)
 {
 	if (positions.empty())
 		return NULL;
+
+	if (GC.getMap().isGlobe())
+	{
+		vector<const CvPlot*> vPlots;
+		for (vector<SUnitStats>::const_iterator it = positions.begin(); it != positions.end(); ++it)
+			vPlots.push_back(GC.getMap().plotByIndexUnchecked(it->iPlotIndex));
+		return globeCentroid(*vPlots.front(), vPlots);
+	}
 
 	int iTotalX = 0;
 	int iTotalY = 0;

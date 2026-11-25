@@ -187,6 +187,9 @@ CvPlot* CvArmyAI::GetCenterOfMass(bool bClampToUnit, float* pfVarX, float* pfVar
 	if (!pUnit)
 		return NULL;
 
+	if (GC.getMap().isGlobe())
+		return GetCenterOfMassGlobe(bClampToUnit, pfVarX, pfVarY);
+
 	int iTotalX2 = 0;
 	int iTotalY2 = 0;
 	int iWorldWidth = GC.getMap().getGridWidth();
@@ -276,6 +279,66 @@ CvPlot* CvArmyAI::GetCenterOfMass(bool bClampToUnit, float* pfVarX, float* pfVar
 	}
 	else
 		return pCOM;
+}
+
+
+/// Center of mass on a globe: the mean of the units' hex-space offsets in the first unit's local chart, mapped back
+/// through that chart (exact, since every offset is measured from the chart's center). Units past the chart radius
+/// are left out.
+CvPlot* CvArmyAI::GetCenterOfMassGlobe(bool bClampToUnit, float* pfVarX, float* pfVarY)
+{
+	CvUnit* pRefUnit = GetFirstUnit();
+	if (!pRefUnit)
+		return NULL;
+	const CvPlot* pRef = pRefUnit->plot();
+
+	int iTotalX = 0, iTotalY = 0, iTotalX2 = 0, iTotalY2 = 0, iNumUnits = 0;
+	for (CvUnit* pUnit = pRefUnit; pUnit; pUnit = GetNextUnit(pUnit))
+	{
+		int iDX = 0, iDY = 0;
+		if (!hexDisplacement(*pRef, *pUnit->plot(), iDX, iDY))
+			continue;
+		iTotalX += iDX;
+		iTotalY += iDY;
+		iTotalX2 += iDX * iDX;
+		iTotalY2 += iDY * iDY;
+		iNumUnits++;
+	}
+
+	const float fNUnits = (float)iNumUnits;
+	const float fAvgX = iTotalX / fNUnits;
+	const float fAvgY = iTotalY / fNUnits;
+	const int iAvgX = fAvgX > 0 ? int(fAvgX + 0.5f) : int(fAvgX - 0.5f);
+	const int iAvgY = fAvgY > 0 ? int(fAvgY + 0.5f) : int(fAvgY - 0.5f);
+
+	CvPlot* pCOM = plotXY(pRef->getX(), pRef->getY(), iAvgX, iAvgY);
+	if (!pCOM)
+		pCOM = pRefUnit->plot();  // the mean fell into a pentagon's gap
+
+	if (pfVarX)
+		*pfVarX = (iTotalX2 / fNUnits) - fAvgX * fAvgX;
+	if (pfVarY)
+		*pfVarY = (iTotalY2 / fNUnits) - fAvgY * fAvgY;
+
+	if (bClampToUnit)
+	{
+		//the plot of the unit closest to the center, as the flat version
+		CvPlot* pGoal = GetGoalPlot();
+		CvPlot* pBest = NULL;
+		int iBestScore = INT_MAX;
+		for (CvUnit* pUnit = pRefUnit; pUnit; pUnit = GetNextUnit(pUnit))
+		{
+			int iScore = plotDistance(*pUnit->plot(), *pCOM) * 100 + (pGoal ? plotDistance(*pUnit->plot(), *pGoal) : 0);
+			if (iScore < iBestScore)
+			{
+				iBestScore = iScore;
+				pBest = pUnit->plot();
+			}
+		}
+		return pBest;
+	}
+
+	return pCOM;
 }
 
 /// Return distance from this plot of unit in army farthest away

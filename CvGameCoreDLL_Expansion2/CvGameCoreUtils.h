@@ -177,6 +177,10 @@ bool hexDisplacement(const CvPlot& kFrom, const CvPlot& kTo, int& iDX, int& iDY)
 // Directions across and around an edge. On flat maps these are (d+3)%6 and (d+1)%6 / (d+5)%6. On a globe a seam turns
 // the frame, so the way back is the topology's, and at a pentagon the turn skips its missing direction. Both hold on
 // any map where every corner joins three plots: turnDirection(p, d, +1) and (p, d, -1) are the two plots beside edge d.
+// Globe maps: the plot at the mean of the plots' hex-space offsets from kRef, read in kRef's local chart (exact, as each
+// offset is from the chart's center). Plots past the chart radius are left out; kRef if the mean falls into a pentagon's
+// gap. Flat maps keep their own averaging of grid coordinates, so this is only called on a globe.
+CvPlot* globeCentroid(const CvPlot& kRef, const std::vector<const CvPlot*>& vPlots);
 DirectionTypes backDirection(const CvPlot* pPlot, DirectionTypes eDirection);  // NO_DIRECTION if no neighbour (globe)
 DirectionTypes turnDirection(const CvPlot* pPlot, DirectionTypes eDirection, int iTurn);  // +1 clockwise, -1 counter
 

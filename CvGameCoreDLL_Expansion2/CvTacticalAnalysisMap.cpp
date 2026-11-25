@@ -213,6 +213,24 @@ void CvTacticalDominanceZone::Extend(CvPlot* pPlot)
 		m_iAvgX = pPlot->getX() * 1000;
 		m_iAvgY = pPlot->getY() * 1000;
 	}
+	else if (GC.getMap().isGlobe())
+	{
+		//on a globe the center is a plot: move it toward the new plot by 1/n of its offset in the center's chart
+		m_iPlotCount++;
+		CvPlot* pCenter = GC.getMap().plot(GetCenterX(), GetCenterY());
+		int iDX = 0, iDY = 0;
+		if (pCenter && hexDisplacement(*pCenter, *pPlot, iDX, iDY))
+		{
+			const int iStepX = (iDX >= 0 ? iDX * 2 + m_iPlotCount : iDX * 2 - m_iPlotCount) / (2 * m_iPlotCount);
+			const int iStepY = (iDY >= 0 ? iDY * 2 + m_iPlotCount : iDY * 2 - m_iPlotCount) / (2 * m_iPlotCount);
+			CvPlot* pNewCenter = plotXY(pCenter->getX(), pCenter->getY(), iStepX, iStepY);
+			if (pNewCenter)
+			{
+				m_iAvgX = pNewCenter->getX() * 1000;
+				m_iAvgY = pNewCenter->getY() * 1000;
+			}
+		}
+	}
 	else
 	{
 		//need to take care of wrap-around ... should probably do all this in hex-space
@@ -578,6 +596,31 @@ void CvTacticalAnalysisMap::EstablishZoneNeighborhood()
 		std::map<int, int>::iterator itZone = m_IdLookup.find(m_vPlotZoneID[iPlot]);
 		if (itZone != m_IdLookup.end())
 			vPlotZone[iPlot] = &m_vDominanceZones[itZone->second];
+	}
+
+	if (GC.getMap().isGlobe())
+	{
+		//grid neighbours are not map neighbours on a globe: link the zones across every edge of the topology
+		for (int iA = 0; iA < iNumPlots; iA++)
+		{
+			CvTacticalDominanceZone* pZoneA = vPlotZone[iA];
+			if (!pZoneA)
+				continue;
+			CvPlot* pA = GC.getMap().plotByIndexUnchecked(iA);
+			for (int iDir = 0; iDir < NUM_DIRECTION_TYPES; iDir++)
+			{
+				CvPlot* pB = plotDirection(pA->getX(), pA->getY(), (DirectionTypes)iDir);
+				CvTacticalDominanceZone* pZoneB = pB ? vPlotZone[pB->GetPlotIndex()] : NULL;
+				if (!pZoneB || pZoneB == pZoneA)
+					continue;
+				if (pZoneA->GetTerritoryType() != TACTICAL_TERRITORY_NONE || pZoneB->GetTerritoryType() != TACTICAL_TERRITORY_NONE)
+				{
+					pZoneA->AddNeighboringZone(m_vPlotZoneID[pB->GetPlotIndex()]);
+					pZoneB->AddNeighboringZone(m_vPlotZoneID[iA]);
+				}
+			}
+		}
+		return;
 	}
 
 	for (int i=0; i<iW; i++)

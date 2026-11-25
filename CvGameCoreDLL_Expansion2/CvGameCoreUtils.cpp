@@ -766,6 +766,28 @@ bool hexDisplacement(const CvPlot& kFrom, const CvPlot& kTo, int& iDX, int& iDY)
 	return true;
 }
 
+CvPlot* globeCentroid(const CvPlot& kRef, const std::vector<const CvPlot*>& vPlots)
+{
+	int iTotalX = 0, iTotalY = 0, iCount = 0;
+	for (size_t i = 0; i < vPlots.size(); i++)
+	{
+		int iDX = 0, iDY = 0;
+		if (!vPlots[i] || !hexDisplacement(kRef, *vPlots[i], iDX, iDY))
+			continue;
+		iTotalX += iDX;
+		iTotalY += iDY;
+		iCount++;
+	}
+	if (iCount == 0)
+		return GC.getMap().plot(kRef.getX(), kRef.getY());
+	const float fAvgX = iTotalX / (float)iCount;
+	const float fAvgY = iTotalY / (float)iCount;
+	const int iAvgX = fAvgX > 0 ? int(fAvgX + 0.5f) : int(fAvgX - 0.5f);
+	const int iAvgY = fAvgY > 0 ? int(fAvgY + 0.5f) : int(fAvgY - 0.5f);
+	CvPlot* pCentroid = plotXY(kRef.getX(), kRef.getY(), iAvgX, iAvgY);
+	return pCentroid ? pCentroid : GC.getMap().plot(kRef.getX(), kRef.getY());
+}
+
 DirectionTypes backDirection(const CvPlot* pPlot, DirectionTypes eDirection)
 {
 	const CvMap& kMap = GC.getMap();

@@ -122,6 +122,7 @@ public:
 
 	int GetMovementRate();
 	CvPlot* GetCenterOfMass(bool bClampToUnit=true, float* pfVarX=NULL, float* pfVarY=NULL);
+	CvPlot* GetCenterOfMassGlobe(bool bClampToUnit, float* pfVarX, float* pfVarY);
 	int GetClosestUnitDistance(CvPlot* pPlot);
 	int GetFurthestUnitDistance(CvPlot* pPlot);
 
