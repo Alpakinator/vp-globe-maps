@@ -115,8 +115,24 @@ function GeneratePlotTypes()
 	local landNoise = Noise.Create("Globe land");
 	local hillNoise = Noise.Create("Globe hills");
 	local values = {};
+	-- pentagons lean to sea (user, 2026-11-26): less land on and around the 12 pentagons, a bias and not a rule
+	local pentagons = {};
+	for i, c in ipairs(cells) do
+		local deg = 0;
+		for dir = 0, DirectionTypes.NUM_DIRECTION_TYPES - 1 do
+			if Map.PlotDirection(c.x, c.y, dir) then deg = deg + 1; end
+		end
+		if deg == 5 then table.insert(pentagons, c); end
+	end
+	local PENTAGON_SEA_BIAS = { [0] = 0.12, [1] = 0.08, [2] = 0.04 };
 	for i, c in ipairs(cells) do
 		values[i] = landNoise:Fractal(c, 1.2, 6);  -- low base frequency: a few large continents
+		local near = 99;
+		for _, q in ipairs(pentagons) do
+			local d = Map.PlotDistance(c.x, c.y, q.x, q.y);
+			if d < near then near = d; end
+		end
+		values[i] = values[i] - (PENTAGON_SEA_BIAS[near] or 0);
 	end
 	local seaLevel = Quantile(values, 0.62);  -- about 38% land
 	local landValues = {};
