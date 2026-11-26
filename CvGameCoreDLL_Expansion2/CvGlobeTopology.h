@@ -63,6 +63,8 @@ public:
 
 	// --- exact distance in steps, by the minimum over the icosahedron's face unfoldings
 	int distance(int iCellA, int iCellB) const;
+	// the largest distance from any pentagon to any cell: the map's span, for code that scales by the longest trip
+	int diameter() const { return m_iDiameter; }
 
 	// --- local charts, in hex-space offsets (iDX along E, iDY along NE), out to CHART_RADIUS
 	// NO_CELL if the offset is out of range or falls into the gap a pentagon leaves.
@@ -111,6 +113,7 @@ private:
 	int cellWeight(int iCell, int iVertex) const;
 
 	int m_iN;
+	int m_iDiameter;
 	int m_iNumCells;
 
 	std::vector<int> m_aiNeighbor;   // numCells * 6

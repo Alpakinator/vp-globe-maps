@@ -128,6 +128,7 @@ namespace
 
 CvGlobeTopology::CvGlobeTopology()
 	: m_iN(0)
+	, m_iDiameter(0)
 	, m_iNumCells(0)
 {
 	for (int i = 0; i <= NUM_FACES * NUM_FACES; i++)
@@ -138,6 +139,7 @@ void CvGlobeTopology::clear()
 {
 	m_iN = 0;
 	m_iNumCells = 0;
+	m_iDiameter = 0;
 	m_aiNeighbor.clear(); m_aiBack.clear(); m_aiDegree.clear(); m_aiKey.clear(); m_afPos.clear();
 	m_aiLatitude.clear(); m_aiLongitude.clear(); m_aiStorageX.clear(); m_aiStorageY.clear(); m_aiStorageCell.clear();
 	m_aiCellFaceStart.clear(); m_aiCellFace.clear(); m_aUnfoldings.clear(); m_asChart.clear();
@@ -233,6 +235,13 @@ bool CvGlobeTopology::init(int iN)
 	}
 	buildFaces();
 	buildCharts();
+	for (int iP = 0; iP < m_iNumCells; iP++)
+	{
+		if (!isPentagon(iP))
+			continue;
+		for (int iC = 0; iC < m_iNumCells; iC++)
+			m_iDiameter = std::max(m_iDiameter, distance(iP, iC));
+	}
 	return true;
 }
 

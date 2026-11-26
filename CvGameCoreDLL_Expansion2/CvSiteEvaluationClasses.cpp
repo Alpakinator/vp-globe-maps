@@ -408,8 +408,8 @@ int CvSiteEvaluatorForSettler::PlotFoundValue(CvPlot* pPlot, const CvPlayer* pPl
 		CvPlot* pLoopPlot = iterateRingPlots(pPlot, iI);
 		if (!pLoopPlot)
 		{
-			//AI never settle at the edge of the map
-			if (iI < RING1_PLOTS)
+			//AI never settle at the edge of the map (a globe has none: its only gaps are beside the pentagons)
+			if (iI < RING1_PLOTS && !GC.getMap().isGlobe())
 				return -1;
 			else
 				continue;
@@ -1264,9 +1264,11 @@ int CvCitySiteEvaluator::PlotFoundValue(CvPlot* pPlot, const CvPlayer*, const st
 	{
 		CvPlot* pLoopPlot = iterateRingPlots(pPlot->getX(), pPlot->getY(), iI);
 
-		// Too close to map edge?
+		// Too close to map edge? (a globe has none: its only gaps are beside the pentagons)
 		if(pLoopPlot == NULL)
 		{
+			if (GC.getMap().isGlobe())
+				continue;
 			return 0;
 		}
 		else

@@ -2055,6 +2055,8 @@ int CvMap::plotY(int iIndex) const
 //	--------------------------------------------------------------------------------
 int CvMap::maxPlotDistance()
 {
+	if (m_pGlobe)
+		return std::max(1, m_pGlobe->diameter());
 	return std::max(1, plotDistance(0, 0, ((isWrapX()) ? (getGridWidth() / 2) : (getGridWidth() - 1)), ((isWrapY()) ? (getGridHeight() / 2) : (getGridHeight() - 1))));
 }
 

@@ -786,6 +786,8 @@ bool PlotMeetsFoodRequirement(CvPlot* pPlot, PlayerTypes ePlayer, int iFoodRequi
 		CvPlot* pLoopPlot = plotDirection(pPlot->getX(), pPlot->getY(), ((DirectionTypes)iI));
 		if(pLoopPlot == NULL)
 		{
+			if (GC.getMap().isGlobe())
+				continue;   // a pentagon's missing side, not a map edge
 			return false;   // Right at map edge
 		}
 		else
