@@ -1393,6 +1393,26 @@ void MinimapPass::tick(ID3D11Device* dev, ID3D11DeviceContext* ctx, VPShellHeade
 			in.panel.width = in.panel.drawnWidth = ask.width;
 			in.panel.height = ask.height;
 			in.panel.paddingX = 0;
+			// Every row with an explored plot is in the picture, also when the EXE's box is behind the plots drawn here.
+			const mm::Box exe = in.box;
+			for(size_t i = 0; i < in.plots.size() && in.map.width > 0; ++i)
+				if(in.plots[i].flags & mm::kExplored)
+				{
+					const int row = (int)(i / (size_t)in.map.width);
+					in.box.lowRow = std::min(in.box.lowRow, row);
+					in.box.highRow = std::max(in.box.highRow, row);
+				}
+			static mm::Box s_noted;
+			static int s_notes = 0;
+			if(s_notes < 40 && memcmp(&s_noted, &in.box, sizeof(in.box)) != 0)
+			{
+				s_noted = in.box;
+				++s_notes;
+				const mm::ViewRects r = mm::viewStep(in);
+				RNote("minimap: explored box %d,%d..%d,%d (the EXE's %d,%d..%d,%d), panel %d x %d, view %.0f,%.0f..%.0f,%.0f",
+				      in.box.lowCol, in.box.lowRow, in.box.highCol, in.box.highRow, exe.lowCol, exe.lowRow, exe.highCol, exe.highRow,
+				      in.panel.width, in.panel.height, r.xmin[0], r.ymin[0], r.xmax[0], r.ymax[0]);
+			}
 		}
 		st = s.pass.update(in, &changed);
 		changed = changed || (st.ok() && wasGlobe);
