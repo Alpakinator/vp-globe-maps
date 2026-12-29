@@ -16,9 +16,9 @@ thread_local std::vector<LightConstant> t_rows;
 thread_local bool t_seam = false;
 
 // opcodes and operand types of shader model 5 bytecode (d3d11TokenizedProgramFormat.hpp)
-const uint32_t OP_DP3 = 16, OP_MIN = 51, OP_MOV = 54, OP_MUL = 56, OP_RET = 62, OP_CUSTOM = 53, OP_DCL_FIRST = 88, OP_DCL_LAST = 106, OP_DCL_INPUT_PS = 98, OP_DCL_TEMPS = 104,
-               OP_DCL5_FIRST = 143, OP_DCL5_LAST = 162;
-const uint32_t TYPE_TEMP = 0, TYPE_INPUT = 1, TYPE_OUTPUT = 2, TYPE_IMM32 = 4, TYPE_IMM64 = 5, TYPE_CB = 8;
+const uint32_t OP_ADD = 0, OP_DIV = 14, OP_DP3 = 16, OP_MAD = 50, OP_MIN = 51, OP_MOV = 54, OP_MUL = 56, OP_RET = 62, OP_CUSTOM = 53, OP_DCL_FIRST = 88, OP_DCL_LAST = 106, OP_DCL_INPUT_PS = 98, OP_DCL_TEMPS = 104,
+               OP_SAMPLE_FIRST = 69, OP_SAMPLE_LAST = 74, OP_DCL_RESOURCE = 88, DIM_CUBE = 6, OP_DCL5_FIRST = 143, OP_DCL5_LAST = 162;
+const uint32_t TYPE_TEMP = 0, TYPE_INPUT = 1, TYPE_OUTPUT = 2, TYPE_IMM32 = 4, TYPE_IMM64 = 5, TYPE_RESOURCE = 7, TYPE_CB = 8;
 
 uint32_t rd(const uint8_t* p) {
     uint32_t v;
@@ -120,7 +120,6 @@ Status relight(const uint8_t* code, size_t size, const std::vector<LightConstant
     // the inputs: 24 bytes each (name, index, system value, type, register, masks), then the names
     const uint32_t count = rd(sig->data);
     if (sig->size < 8 + 24 * static_cast<size_t>(count)) return Status::fail(Err::BadLayout, "relight: ISGN too short");
-    reg = 0;
     for (uint32_t i = 0; i < count; ++i) reg = std::max(reg, rd(sig->data + 8 + 24 * i + 16) + 1);
 
     std::vector<uint32_t> t(prog->size / 4);
@@ -149,7 +148,17 @@ Status relight(const uint8_t* code, size_t size, const std::vector<LightConstant
                 if ((t[i] & 0x7ffff000u) == (2u << 20 | TYPE_CB << 12) && t[i + 1] == l.slot && t[i + 2] == l.row) return true;
         return false;
     };
-    lit = !rows.empty() && reads();
+    // the cube maps it looks into: the light from all sides, by a direction
+    std::vector<uint32_t> cubes;
+    for (size_t i = 2; i < t.size();) {
+        const uint32_t op = t[i] & 0x7ff;
+        const size_t n = op == OP_CUSTOM ? (i + 1 < t.size() ? t[i + 1] : 0) : t[i] >> 24 & 0x7f;
+        if (n == 0 || i + n > t.size()) return Status::fail(Err::BadLayout, "relight: instruction length");
+        if (op == OP_DCL_RESOURCE && n >= 3 && (t[i] >> 11 & 31) == DIM_CUBE) cubes.push_back(t[i + 2]);
+        i += n;
+    }
+    const uint32_t looked = static_cast<uint32_t>(rows.size()) + (fade ? 2 : 0);   // of the new temps: the direction, then as in the middle of the view
+    lit = (!rows.empty() && reads()) || !cubes.empty();
     if (!lit && !fade) return Status::fail(Err::NotFound, "relight: none of the rows is read");
     const uint32_t fadeReg = reg + (lit ? 3 : 0);
     size_t tempsAt = 0;
@@ -174,7 +183,13 @@ Status relight(const uint8_t* code, size_t size, const std::vector<LightConstant
         }
         if (op == OP_RET && fade) {
             const uint32_t o = w.temps + static_cast<uint32_t>(rows.size()), f = o + 1;
-            emit(body, {OP_MIN, temp | mask(1), f, input | swz(0, 0, 0, 0), fadeReg, input | swz(1, 1, 1, 1), fadeReg});
+            // x: 1 at the cut, 0 at the strip's far side; y: the way to the middle of the gap. Whole at the cut however
+            // near the pole, nothing at either end: min(x, y / (y + 1 - x))
+            const uint32_t minus = 1u << 31, neg = 0x41, imm = TYPE_IMM32 << 12 | 1, one = 0x3f800347;   // a hair over 1
+            emit(body, {OP_ADD, temp | mask(1), f, input | swz(1, 1, 1, 1), fadeReg, imm, one});
+            emit(body, {OP_ADD, temp | mask(1), f, temp | swz(0, 0, 0, 0), f, input | swz(0, 0, 0, 0) | minus, neg, fadeReg});
+            emit(body, {OP_DIV, temp | mask(1), f, input | swz(1, 1, 1, 1), fadeReg, temp | swz(0, 0, 0, 0), f});
+            emit(body, {OP_MIN, temp | mask(1), f, input | swz(0, 0, 0, 0), fadeReg, temp | swz(0, 0, 0, 0), f});
             emit(body, {OP_MIN | 1u << 13, temp | mask(1), f, temp | swz(0, 0, 0, 0), f, input | swz(2, 2, 2, 2), fadeReg});
             emit(body, {OP_MOV, output | mask(7), 0, temp | swz(0, 1, 2, 2), o});
             emit(body, {OP_MUL, output | mask(8), 0, temp | swz(3, 3, 3, 3), o, temp | swz(0, 0, 0, 0), f});
@@ -188,13 +203,34 @@ Status relight(const uint8_t* code, size_t size, const std::vector<LightConstant
             x = t[p];
             w.out.push_back(t[p++]);
         }
-        while (p < at + n)
+        const bool sample = !cubes.empty() && op >= OP_SAMPLE_FIRST && op <= OP_SAMPLE_LAST;
+        size_t from = 0, to = 0;   // where the place to look at stands: the second operand; the third is the map
+        for (int k = 0; p < at + n; ++k) {
+            if (k == 1) from = w.out.size();
+            if (k == 2) to = w.out.size();
+            if (sample && k == 2 && (t[p] >> 12 & 0xff) == TYPE_RESOURCE) {
+                size_t q = p + 1;
+                for (uint32_t e = t[p]; e >> 31 && q < at + n; ++q) e = t[q];
+                if (q < at + n && std::find(cubes.begin(), cubes.end(), t[q]) != cubes.end()) {
+                    const uint32_t a = w.temps + looked, b = a + 1;
+                    std::vector<uint32_t> mov = {OP_MOV | static_cast<uint32_t>(3 + to - from) << 24, temp | mask(7), a};
+                    mov.insert(mov.end(), w.out.begin() + static_cast<long>(from), w.out.begin() + static_cast<long>(to));
+                    body.insert(body.end(), mov.begin(), mov.end());
+                    emit(body, {OP_MUL, temp | mask(7), b, temp | swz(0, 0, 0, 0), a, input | swz(0, 1, 2, 2), reg});
+                    emit(body, {OP_MAD, temp | mask(7), b, temp | swz(1, 1, 1, 1), a, input | swz(0, 1, 2, 2), reg + 1, temp | swz(0, 1, 2, 2), b});
+                    emit(body, {OP_MAD, temp | mask(7), b, temp | swz(2, 2, 2, 2), a, input | swz(0, 1, 2, 2), reg + 2, temp | swz(0, 1, 2, 2), b});
+                    w.out.resize(from);
+                    w.out.push_back(temp | swz(0, 1, 2, 2));
+                    w.out.push_back(b);
+                }
+            }
             if (!w.operand(t, p, at + n)) return Status::fail(Err::BadLayout, "relight: operand of opcode " + std::to_string(op));
+        }
         w.out[0] = (w.out[0] & ~(0x7fu << 24)) | static_cast<uint32_t>(w.out.size()) << 24;
         body.insert(body.end(), w.out.begin(), w.out.end());
         at += n;
     }
-    bool any = false;
+    bool any = !cubes.empty();
     for (bool u : w.used) any = any || u;
     if (any != lit) return Status::fail(Err::BadLayout, "relight: the rows read are not the rows seen");
     if (!tempsAt) return Status::fail(Err::BadLayout, "relight: no temps");
@@ -216,7 +252,7 @@ Status relight(const uint8_t* code, size_t size, const std::vector<LightConstant
             else
                 ins({OP_DP3, temp | mask(1u << j), r, cb | swz(0, 1, 2, 2), s, k, input | swz(0, 1, 2, 2), reg + j});
     }
-    head[tempsAt] = w.temps + static_cast<uint32_t>(rows.size()) + (fade ? 2 : 0);
+    head[tempsAt] = w.temps + looked + (cubes.empty() ? 0 : 2);
     std::vector<uint32_t> prg = head;
     prg.insert(prg.end(), pre.begin(), pre.end());
     prg.insert(prg.end(), body.begin(), body.end());

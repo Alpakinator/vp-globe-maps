@@ -5,6 +5,7 @@
 #include <d3d11shader.h>
 #include <d3dcompiler.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -41,13 +42,20 @@ struct Stage {   // one output signature with its geometry shaders: whole or cut
 };
 
 struct Lit {     // a pixel shader that takes the light from the bending stage
-    ID3D11PixelShader *ps = nullptr, *seam = nullptr;
-    UINT reg = 0, seamReg = 0;
-    bool seamLit = false;
+    struct Made {
+        UINT after;      // the first register after those of what is drawn
+        bool fade, lit;
+        UINT reg;        // where the light, or without one the fading, comes in
+        ID3D11PixelShader* ps;
+    };
+    std::vector<uint8_t> code;
+    std::vector<LightConstant> rows;
+    bool light = false, seam = false;    // takes light; is drawn in Layer::Seam
+    std::vector<Made> made;
     void release() {
-        if (ps) ps->Release();
-        if (seam) seam->Release();
-        ps = seam = nullptr;
+        for (Made& m : made)
+            if (m.ps) m.ps->Release();
+        made.clear();
     }
 };
 
@@ -211,20 +219,40 @@ struct Bend::Impl {
             lit.erase(old);
         }
         Lit l;
-        for (int fade = 0; fade < 2; ++fade) {
-            if (fade ? !lightSeam() : lightConstants().empty()) continue;
-            std::vector<uint8_t> b;
-            bool has = false;
-            const Status st = relight(static_cast<const uint8_t*>(code), size, lightConstants(), fade != 0, b, fade ? l.seamReg : l.reg, has);
-            if (!st.ok()) {
-                if (st.code != Err::NotFound) say("LOUD: globe: a pixel shader keeps its flat light: %s%s", st.str().c_str());
-                continue;
-            }
-            if (FAILED(dev.r->CreatePixelShader(b.data(), b.size(), nullptr, fade ? &l.seam : &l.ps)))
-                say("LOUD: globe: CreatePixelShader refused a shader made for the globe (%s)%s", fade ? "seam" : "light");
-            if (fade) l.seamLit = has;
+        l.rows = lightConstants();
+        l.seam = lightSeam();
+        std::vector<uint8_t> b;
+        UINT reg = 0;
+        const Status st = relight(static_cast<const uint8_t*>(code), size, l.rows, false, b, reg, l.light);
+        if (!st.ok()) {
+            l.light = false;
+            if (st.code != Err::NotFound) say("LOUD: globe: a pixel shader keeps its flat light: %s%s", st.str().c_str());
         }
-        if (l.ps || l.seam) lit[s] = l;
+        if (!l.light && !l.seam) return;
+        l.code.assign(static_cast<const uint8_t*>(code), static_cast<const uint8_t*>(code) + size);
+        lit[s] = std::move(l);
+    }
+
+    // the pixel shader for what this stage hands on; null: as the game has it
+    const Lit::Made* pixel(ID3D11PixelShader* s, const Stage& st, bool fade) {
+        const auto i = lit.find(s);
+        if (i == lit.end() || !(fade ? i->second.seam : i->second.light)) return nullptr;
+        Lit& l = i->second;
+        UINT after = 0;
+        for (const Element& e : st.out) after = std::max(after, e.reg + 1);
+        for (const Lit::Made& m : l.made)
+            if (m.after == after && m.fade == fade) return m.ps ? &m : nullptr;
+        Lit::Made m = {after, fade, false, after, nullptr};
+        std::vector<uint8_t> b;
+        const Status r = relight(l.code.data(), l.code.size(), l.rows, fade, b, m.reg, m.lit);
+        if (!r.ok()) say("LOUD: globe: a pixel shader keeps its flat light: %s%s", r.str().c_str());
+        else if (m.reg != after) say("LOUD: globe: a pixel shader keeps its flat light: more inputs than [%s]%s", st.key.c_str());
+        else if (FAILED(dev.r->CreatePixelShader(b.data(), b.size(), nullptr, &m.ps))) {
+            m.ps = nullptr;
+            say("LOUD: globe: CreatePixelShader refused a shader made for the globe (%s)%s", fade ? "seam" : "light");
+        }
+        l.made.push_back(m);
+        return m.ps ? &l.made.back() : nullptr;
     }
 
     void target(ID3D11RenderTargetView* v, ID3D11DepthStencilView* d) {
@@ -310,12 +338,12 @@ struct Bend::Impl {
             ID3D11DeviceChild* last = ds ? static_cast<ID3D11DeviceChild*>(ds) : static_cast<ID3D11DeviceChild*>(vs);
             std::lock_guard<std::mutex> g(lock);
             const auto it = stages.find(last);
-            const auto l = lit.find(ps);
-            if (it == stages.end() || l == lit.end() || !l->second.seam) return false;
-            const UINT at = l->second.seamReg;
-            want = shader(*it->second, false, l->second.seamLit ? at : 0, l->second.seamLit ? at + 2 : at);
+            if (it == stages.end()) return false;
+            const Lit::Made* m = pixel(ps, *it->second, true);
+            if (!m) return false;
+            want = shader(*it->second, false, m->lit ? m->reg : 0, m->lit ? m->reg + 3 : m->reg);
             if (!want || !seamState()) return false;
-            wantPs = l->second.seam;
+            wantPs = m->ps;
             ctx.r->OMSetBlendState(over, nullptr, 0xFFFFFFFFu);
         } else if (inShadow) {
             std::lock_guard<std::mutex> g(lock);
@@ -326,9 +354,9 @@ struct Bend::Impl {
             std::lock_guard<std::mutex> g(lock);
             auto it = stages.find(last);
             if (it != stages.end()) {
-                const auto l = lit.find(ps);
-                if (l != lit.end() && l->second.ps) want = shader(*it->second, s_layer == Layer::Ground, l->second.reg, 0, false, s_layer == Layer::Ice);
-                if (want) wantPs = l->second.ps;
+                const Lit::Made* m = pixel(ps, *it->second, false);
+                if (m) want = shader(*it->second, s_layer == Layer::Ground, m->reg, 0, false, s_layer == Layer::Ice);
+                if (want) wantPs = m->ps;
                 else want = shader(*it->second, s_layer == Layer::Ground, 0, 0, false, s_layer == Layer::Ice);
             }
             if (want) ++draws;
