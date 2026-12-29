@@ -151,8 +151,12 @@ float* WINAPI Line(float* out, const float* plane, const float* p1, const float*
 	if (!s.on || memcmp(_ReturnAddress(), kPick, 4) != 0 || plane[0] != 0 || plane[1] != 0 || plane[2] != 1)
 		return s_line(out, plane, p1, p2);
 	const double h = -plane[3], R = s.radius + h;
-	const double o[3] = { p1[0] - s.tx, p1[1] - s.ty, p1[2] + s.radius };
-	double d[3] = { (double)p2[0] - p1[0], (double)p2[1] - p1[1], (double)p2[2] - p1[2] };
+	// from the camera through whichever of the two points is farther from it: their order changes
+	const double* o = s.eye;
+	const double a1[3] = { p1[0] - s.tx - o[0], p1[1] - s.ty - o[1], p1[2] + s.radius - o[2] };
+	const double a2[3] = { p2[0] - s.tx - o[0], p2[1] - s.ty - o[1], p2[2] + s.radius - o[2] };
+	const bool first = a1[0] * a1[0] + a1[1] * a1[1] + a1[2] * a1[2] > a2[0] * a2[0] + a2[1] * a2[1] + a2[2] * a2[2];
+	double d[3] = { first ? a1[0] : a2[0], first ? a1[1] : a2[1], first ? a1[2] : a2[2] };
 	const double l = sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
 	if (!(l > 0)) return s_line(out, plane, p1, p2);
 	for (int i = 0; i < 3; ++i) d[i] /= l;

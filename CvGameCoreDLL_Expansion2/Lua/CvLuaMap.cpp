@@ -47,6 +47,8 @@ void CvLuaMap::CreateFunctable(lua_State* L)
 	Method(IsVoidPlot);
 	Method(GetGlobeCellPosition);
 	Method(GetGlobeLatLon);
+	Method(GetGlobeStandIns);
+	Method(GetGlobeUnitRange);
 	Method(GetNumPlots);
 	Method(GetNumResources);
 	Method(GetNumResourcesOnLand);
@@ -405,6 +407,43 @@ int CvLuaMap::lGetGlobeLatLon(lua_State* L)
 	lua_pushinteger(L, kMap.getGlobe()->latitude(iCell));
 	lua_pushinteger(L, kMap.getGlobe()->longitude(iCell));
 	return 2;
+}
+//------------------------------------------------------------------------------
+// Map.GetGlobeStandIns(x, y) -> x1, y1, x2, y2...: the void plots that show this cell beside the cuts of the map. What is
+// marked on the cell has to be marked on them too; nothing for cells away from the cuts and flat maps.
+int CvLuaMap::lGetGlobeStandIns(lua_State* L)
+{
+	const CvMap& kMap = GC.getMap();
+	const CvPlot* pPlot = kMap.isGlobe() ? kMap.plot(luaL_checkint(L, 1), luaL_checkint(L, 2)) : NULL;
+	if (!pPlot)
+		return 0;
+	int iCount = 0;
+	for (int iPlot = kMap.firstGhost(pPlot->GetPlotIndex()); iPlot >= 0; iPlot = kMap.nextGhost(iPlot))
+	{
+		const CvPlot* pShows = kMap.plotByIndexUnchecked(iPlot);
+		lua_pushinteger(L, pShows->getX());
+		lua_pushinteger(L, pShows->getY());
+		iCount += 2;
+	}
+	return iCount;
+}
+//------------------------------------------------------------------------------
+// Map.GetGlobeUnitRange(player, unit) -> { index, ... }: the plots the unit can still get to this turn
+int CvLuaMap::lGetGlobeUnitRange(lua_State* L)
+{
+	const PlayerTypes ePlayer = (PlayerTypes)luaL_checkint(L, 1);
+	const CvUnit* pUnit = ePlayer >= 0 && ePlayer < MAX_PLAYERS ? GET_PLAYER(ePlayer).getUnit(luaL_checkint(L, 2)) : NULL;
+	lua_newtable(L);
+	if (!pUnit || pUnit->movesLeft() <= 0)
+		return 1;
+	const ReachablePlots kPlots = pUnit->GetAllPlotsInReachThisTurn();
+	int iCount = 0;
+	for (ReachablePlots::const_iterator it = kPlots.begin(); it != kPlots.end(); ++it)
+	{
+		lua_pushinteger(L, it->iPlotIndex);
+		lua_rawseti(L, -2, ++iCount);
+	}
+	return 1;
 }
 //------------------------------------------------------------------------------
 int CvLuaMap::lIsWrapX(lua_State* L)

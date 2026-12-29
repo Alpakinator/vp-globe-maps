@@ -75,6 +75,8 @@ protected:
 	static int lIsVoidPlot(lua_State* L);
 	static int lGetGlobeCellPosition(lua_State* L);
 	static int lGetGlobeLatLon(lua_State* L);
+	static int lGetGlobeStandIns(lua_State* L);
+	static int lGetGlobeUnitRange(lua_State* L);
 
 	static int lGetIndexAfterLastArea(lua_State* L);
 

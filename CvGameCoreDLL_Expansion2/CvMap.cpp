@@ -1298,6 +1298,8 @@ bool CvMap::becomeGlobe(int iN)
 	if (!initGlobe(iN))
 		return false;
 	PrecalcNeighbors();
+	// the pathfinders keep every plot's neighbours, so far the flat map's
+	GC.InitializePathfinders(getGridWidth(), getGridHeight(), isWrapX(), isWrapY());
 
 	// where land would be in the way: a pentagon has one neighbour less. The world is turned about its axis to put as much sea there as it has.
 	const double fRows = iTop > iBottom ? (double)m_iGridHeight / (iTop - iBottom) : 0;

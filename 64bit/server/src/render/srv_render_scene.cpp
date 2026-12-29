@@ -5031,6 +5031,7 @@ void Scene::extrasDraw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID
 	raMay(m_ownExtras, "Scene::extrasDraw");   // ticket 5554 (W5): M's job owns the extras
 	if(!m_extras)
 		return;
+	c5r::globe::LayerScope layer(c5r::globe::Layer::Ground);   // lines on the ground
 	srvextras::ExtrasFrame ef;
 	ef.rtv = rtv;
 	ef.dsv = dsv;
