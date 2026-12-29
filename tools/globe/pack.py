@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Makes the mod folder the VP launcher installs: pack.py PARTS_DIR OUT_DIR
+
+PARTS_DIR holds the built programs of the 64-bit patch. OUT_DIR/<mod folder> is made anew."""
+import hashlib, re, shutil, subprocess, sys
+from pathlib import Path
+
+MADE_FOR = '0.1b9h3'
+COMMIT = '27ff3693a29a572ec31d1f96c1fa042b9eacd459'
+START = 'a18b89d'  # this repository's first commit: the source of COMMIT, unchanged
+VERSION = 1
+NAME = 'Globe Maps'
+MOD_ID = '6a3c1f52-9d0e-4b7a-8c41-2f5be07d93a6'
+PARTS = ('VP64Server.exe', 'CvGameCore_Expansion2.dll', 'shell_composite.dll')
+
+ROOT = Path(__file__).resolve().parents[2]
+CP = ROOT / '(1) Community Patch'
+SOURCE = ('CvGameCoreDLL_Expansion2/', 'CvGameCoreDLLUtil/', 'CvGameDatabase/', 'CvLocalization/', 'CvWorldBuilderMap/', 'FirePlace/', 'ThirdPartyLibs/')
+
+
+def git(*args):
+    return subprocess.run(['git', '-C', ROOT, '-c', 'core.quotepath=off', *args], check=True, capture_output=True, text=True).stdout
+
+
+def main():
+    parts, out = Path(sys.argv[1]), Path(sys.argv[2]) / f'{NAME} (v {VERSION})'
+    if out.exists():
+        assert (out / 'DllSource/dll-mod.txt').exists(), f'{out} is not a folder this script made'
+        shutil.rmtree(out)
+    assert not git('status', '--porcelain', '--untracked-files=no').strip(), 'commit first: the mod is made from the last commit'
+    source = out / 'DllSource'
+    deleted = []
+    for line in git('diff', '--name-status', '--no-renames', START, 'HEAD').splitlines():
+        how, path = line.split('\t', 1)
+        if not (path.startswith(SOURCE) or path == 'build_vp_clang.py'):
+            continue
+        if how == 'D':
+            deleted.append(path)
+            continue
+        (source / path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / path, source / path)
+    lines = ['format = 1', f'made-for = {MADE_FOR}', f'commit = {COMMIT}', 'needs-64-bit = yes', *(f'delete = {p}' for p in deleted)]
+    (source / 'parts').mkdir()
+    for part in PARTS:
+        shutil.copyfile(parts / part, source / 'parts' / part)
+        lines.append(f'part = {part} ' + hashlib.sha256((parts / part).read_bytes()).hexdigest())
+    (source / 'dll-mod.txt').write_text('\n'.join(lines) + '\n')
+
+    files = []  # (path in the mod, in the game's file system)
+    for path, vfs in (('Core Files/New Lua/GlobeView.lua', 0), ('Core Files/Overrides/Includes/GlobeMaps.lua', 1), ('Core Files/Overrides/Includes/MapGenerator.lua', 1)):
+        name = 'Lua/' + Path(path).name
+        (out / 'Lua').mkdir(exist_ok=True)
+        shutil.copyfile(CP / path, out / name)
+        files.append((name, vfs))
+    changes = CP / 'Database Changes'
+    row = re.search(r'<Row>\s*<Type>GAMEOPTION_GLOBE</Type>.*?</Row>', (changes / 'CoreNewGameOptions.xml').read_text('utf-8'), re.S).group(0)
+    text = re.findall(r'<Row Tag="TXT_KEY_GAME_OPTION_GLOBE.*?</Row>', (changes / 'Text/en_US/CoreNewGameOptionText.xml').read_text('utf-8'), re.S)
+    assert len(text) == 2
+    (out / 'GlobeOption.xml').write_text('<?xml version="1.0" encoding="utf-8"?>\n<GameData>\n\t<GameOptions>\n\t\t' + row + '\n\t</GameOptions>\n\t<Language_en_US>\n\t\t' + '\n\t\t'.join(text) + '\n\t</Language_en_US>\n</GameData>\n', 'utf-8')
+    files.append(('GlobeOption.xml', 0))
+    listed = ''.join(f'    <File md5="{hashlib.md5((out / p).read_bytes()).hexdigest().upper()}" import="{v}">{p}</File>\n' for p, v in files)
+    (out / f'{NAME} (v {VERSION}).modinfo').write_text(f'''<?xml version="1.0" encoding="utf-8"?>
+<Mod id="{MOD_ID}" version="{VERSION}">
+  <Properties>
+    <Name>{NAME}</Name>
+    <Stability>Beta</Stability>
+    <Teaser>Play on a globe of hexes and twelve pentagons</Teaser>
+    <Description>Adds the Globe option to the setup of a game. Every random map that wraps from east to west can then be a globe. Needs Vox Populi with the 64-bit patch, installed by the VP launcher.</Description>
+    <Authors>Alpakinator</Authors>
+    <HideSetupGame>0</HideSetupGame>
+    <AffectsSavedGames>1</AffectsSavedGames>
+    <MinCompatibleSaveVersion>1</MinCompatibleSaveVersion>
+    <SupportsSinglePlayer>1</SupportsSinglePlayer>
+    <SupportsMultiplayer>0</SupportsMultiplayer>
+    <SupportsHotSeat>1</SupportsHotSeat>
+    <SupportsMac>0</SupportsMac>
+    <ReloadAudioSystem>0</ReloadAudioSystem>
+    <ReloadLandmarkSystem>0</ReloadLandmarkSystem>
+    <ReloadStrategicViewSystem>0</ReloadStrategicViewSystem>
+    <ReloadUnitSystem>0</ReloadUnitSystem>
+  </Properties>
+  <Dependencies>
+    <Mod id="d1b6328c-ff44-4b0d-aad7-c657f83610cd" minversion="152" maxversion="999" title="(1) Community Patch" />
+  </Dependencies>
+  <References>
+    <Mod id="8411a7a8-dad3-4622-a18e-fcc18324c799" minversion="17" maxversion="999" title="(2) Vox Populi" />
+  </References>
+  <Blocks />
+  <Files>
+{listed}  </Files>
+  <Actions>
+    <OnModActivated>
+      <UpdateDatabase>GlobeOption.xml</UpdateDatabase>
+    </OnModActivated>
+  </Actions>
+  <EntryPoints>
+    <EntryPoint type="InGameUIAddin" file="Lua/GlobeView.lua">
+      <Name>GlobeView</Name>
+      <Description>Outlines and arcs on the globe</Description>
+    </EntryPoint>
+  </EntryPoints>
+</Mod>
+''', 'utf-8')
+    print(out)
+
+
+main()

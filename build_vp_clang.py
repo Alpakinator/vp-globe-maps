@@ -204,6 +204,7 @@ CPP = [
     'CvGameCoreDLL_Expansion2\\CvGameQueries.cpp',
     'CvGameCoreDLL_Expansion2\\CvGameTextMgr.cpp',
     'CvGameCoreDLL_Expansion2\\CvGlobals.cpp',
+    'CvGameCoreDLL_Expansion2\\CvGlobeTopology.cpp',
     'CvGameCoreDLL_Expansion2\\CvGoodyHuts.cpp',
     'CvGameCoreDLL_Expansion2\\CvGrandStrategyAI.cpp',
     'CvGameCoreDLL_Expansion2\\CvGreatPersonInfo.cpp',
