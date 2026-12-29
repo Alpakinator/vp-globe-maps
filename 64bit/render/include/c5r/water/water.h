@@ -196,7 +196,7 @@ Status viewFootprint(const float viewProj[16], const World& w, Footprint& out);
 // py*896) / 1024 for its page (px, py) = (bx*64/896, by*64/896); vertex order (left, top), (right, top), (right,
 // bottom), (left, bottom);
 // indices 4q+{0,1,2,0,2,3} (16-bit, as the EXE: wraps above 65535 vertices, counted). Quads are stored grouped by
-// (view, page py*16 + px) in that order; batches list each non-empty group (one draw each).
+// (view, page py*32 + px) in that order; batches list each non-empty group (one draw each).
 struct OceanBatch {
     uint32_t view = 0, page = 0, firstQuad = 0, quads = 0;
 };

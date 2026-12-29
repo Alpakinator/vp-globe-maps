@@ -107,6 +107,8 @@ int announced() { return s_announced.load(); }
 void switchOff() { s_on.store(false); }
 bool on() { return s_on.load(std::memory_order_relaxed); }
 const Frame& frame() { return s_f; }
+static Ways s_ways;
+static bool s_waysOld = true;
 
 bool beginFrame(const heightfield::HeightGrid& g, const float view[16], const float proj[16]) {
     const int n = announced();
@@ -186,6 +188,7 @@ bool beginFrame(const heightfield::HeightGrid& g, const float view[16], const fl
                              (c[0] * f.east.z + c[1] * f.north.z + c[2] * f.up.z) / d);
     f.cosHorizon = d > f.radius ? std::cos(std::min(GlobeNet::PI, std::acos(f.radius / d) + std::acos(f.radius / (f.radius + kTallest)))) : -1;
     s_f = f;
+    s_waysOld = true;
     s_on.store(true);
     return true;
 }
@@ -276,6 +279,58 @@ bool groundTurn(const heightfield::HeightGrid& g, double sampleX, double sampleY
 }
 
 bool inverse(const double m[16], double out[16]) { return invert(m, out); }
+
+const Ways& ways() {
+    Ways& w = s_ways;
+    if (!s_waysOld) return w;
+    s_waysOld = false;
+    const int rows = s_t.h + 4;              // the height field goes four plots further
+    w.of.assign(static_cast<size_t>(s_t.w) * rows, Ways::kHidden);
+    w.way.assign({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});
+    w.any = false;
+    const Frame& f = s_f;
+    const double dx = 64.0 * f.place.sx, dy = 64.0 * f.place.sy;
+    for (int py = 0; py < rows; ++py)
+        for (int px = 0; px < s_t.w; ++px) {
+            const double x = px * dx - f.place.ox, y = py * dy - f.place.oy;
+            if (boxHidden(static_cast<float>(x), static_cast<float>(x + dx), static_cast<float>(y), static_cast<float>(y + dy), 0, 20)) continue;
+            const double cx = x + dx * 0.5, cy = y + dy * 0.5;
+            float m[16];
+            size_t k = 0;
+            double ox = cx, oy = cy;
+            if (unfold(cx, cy, m)) {
+                ox = cx * m[0] + cy * m[4] + m[12];
+                oy = cx * m[1] + cy * m[5] + m[13];
+                const size_t n = w.way.size() / 16;
+                for (k = 1; k < n; ++k) {      // the same way: it takes this place to the same one
+                    const float* o = &w.way[k * 16];
+                    if (std::fabs(cx * o[0] + cy * o[4] + o[12] - ox) + std::fabs(cx * o[1] + cy * o[5] + o[13] - oy) < 1) break;
+                }
+                if (k == n) w.way.insert(w.way.end(), m, m + 16);
+            }
+            w.of[static_cast<size_t>(py) * s_t.w + px] = static_cast<uint8_t>(k);
+            // the box holds what is really on the screen, a quarter of a plot more at most
+            for (int j = 0; j <= 4; ++j)
+                for (int i = 0; i <= 4; ++i) {
+                    const double sx = x + dx * i / 4, sy = y + dy * j / 4;
+                    double q, r, e[3], c[4];
+                    f.place.toLattice(sx, sy, q, r);
+                    const Vec v = GlobeNet::toSphere(f.n, q, r);
+                    if (GlobeNet::dot(v, f.eyeDir) < f.cosHorizon) continue;
+                    fromSphereAxes(f, v, 0, e);
+                    for (int l = 0; l < 4; ++l) c[l] = e[0] * f.proj[l] + e[1] * f.proj[4 + l] + e[2] * f.proj[8 + l] + f.proj[12 + l];
+                    if (c[3] <= 0 || std::fabs(c[0]) > c[3] * 1.05 || std::fabs(c[1]) > c[3] * 1.05) continue;
+                    const float ux = static_cast<float>(k ? sx * m[0] + sy * m[4] + m[12] : sx), uy = static_cast<float>(k ? sx * m[1] + sy * m[5] + m[13] : sy);
+                    if (!w.any) { w.box[0] = w.box[2] = ux; w.box[1] = w.box[3] = uy; }
+                    w.any = true;
+                    w.box[0] = std::min(w.box[0], ux);
+                    w.box[1] = std::min(w.box[1], uy);
+                    w.box[2] = std::max(w.box[2], ux);
+                    w.box[3] = std::max(w.box[3], uy);
+                }
+        }
+    return w;
+}
 
 bool unfold(double x, double y, float way[16]) {
     if (!on()) return false;

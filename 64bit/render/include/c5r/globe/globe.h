@@ -11,6 +11,8 @@
 
 #include "../../../../../CvGameCoreDLL_Expansion2/CvGlobeNet.h"
 #include "c5r/heightfield/heightfield.h"
+#include <cstdint>
+#include <vector>
 
 namespace c5r {
 namespace globe {
@@ -80,6 +82,17 @@ bool groundTurn(const heightfield::HeightGrid& g, double sampleX, double sampleY
 // globe_hlsl.h): the way there for its surroundings, a matrix for row vectors. False: it lies where it is.
 bool unfold(double x, double y, float way[16]);
 bool inverse(const double m[16], double out[16]);
+
+// The plots in view, sorted by the way their surroundings go when the net is unfolded: what has one matrix a draw (the sea)
+// is drawn once a way. Made on the first call of a frame.
+struct Ways {
+    static constexpr uint8_t kHidden = 255;
+    std::vector<uint8_t> of;         // by plot of the height field (y * width + x): its way, or kHidden
+    std::vector<float> way;          // 16 floats each; the first one stays where it is
+    float box[4] = {0};              // minX, minY, maxX, maxY of the unfolded ground in view
+    bool any = false;
+};
+const Ways& ways();
 
 }  // namespace globe
 }  // namespace c5r

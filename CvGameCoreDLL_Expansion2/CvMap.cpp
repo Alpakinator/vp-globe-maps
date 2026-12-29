@@ -1194,7 +1194,8 @@ namespace
 	int s_iPlannedGlobeN = 0;
 	// The map stream has no version of its own, and the save version is set by the game's header, which the EXE may
 	// read after the map. So a globe marks itself in the stream: the bottom latitude, always -90..90 otherwise, is
-	// written as GLOBE_LATITUDE_MARK - N. Flat maps write exactly what they always did.
+	// written as GLOBE_LATITUDE_MARK - (1000 * layout + N). The layout is the way the tiles lie in the grid: 0, the net of
+	// CvGlobeNet.h, is the only one so far. Flat maps write exactly what they always did.
 	const int GLOBE_LATITUDE_MARK = -1000;
 }
 
@@ -2871,7 +2872,9 @@ void CvMap::Serialize(Map& map, Visitor& visitor)
 			if (iBottomLatitude < GLOBE_LATITUDE_MARK)
 			{
 				mutMap.m_iBottomLatitude = -90;
-				mutMap.initGlobe(GLOBE_LATITUDE_MARK - iBottomLatitude);
+				const int iGlobe = GLOBE_LATITUDE_MARK - iBottomLatitude;
+				PRECONDITION(iGlobe / 1000 == 0, "This globe was saved by a newer version of the mod, with another layout of its tiles");
+				mutMap.initGlobe(iGlobe % 1000);
 			}
 			else
 				mutMap.m_iBottomLatitude = iBottomLatitude;
