@@ -16,6 +16,7 @@ namespace globe {
 
 enum class Layer {
     Ground,   // cut along the net's edges
+    Seam,     // only the strip beyond the cuts, laid over the other side; programs made for it only (lit.h)
     Object,   // whole, wherever its corners are
     Off       // not in the world (screen space)
 };
@@ -48,6 +49,8 @@ private:
 const char* netShader();
 
 void setLayer(Layer l);
+// The sampler of the game's shadow map on a globe: the map covers the flat view only and ends in no shadow. Null: the own.
+ID3D11SamplerState* shadowSampler();
 struct LayerScope {
     explicit LayerScope(Layer l);
     ~LayerScope();

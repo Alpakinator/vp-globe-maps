@@ -9,6 +9,7 @@
 // (sRGB view), t7 River+0x24 (32 x 32, zero in stock [L]; read by neither river PS [C]), t8-t11 as the ocean, t12 the
 // Rivers ColorKey of style Generic. Stock states [L, 3601's capture]: blend SRC_ALPHA / INV_SRC_ALPHA (alpha ONE / ONE),
 // depth LESS_EQUAL with write, cull BACK with FrontCounterClockwise; samplers linear, clamp on t5, t6, t8, t11, t12.
+#include "c5r/globe/bend.h"
 #include "c5r/globe/lit.h"
 #include "c5r/water/water.h"
 
@@ -451,6 +452,7 @@ Status RiverRenderer::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv
     ss[8] = shared.samplers[5];
     ss[11] = shared.samplers[5];
     ss[12] = shared.samplers[5];
+    if (ID3D11SamplerState* s = globe::shadowSampler()) ss[13] = s;
     for (ID3D11SamplerState* s : ss)
         if (!s) return Status::fail(Err::BadLayout, "river draw: a shared sampler state is null");
     ctx->PSSetSamplers(0, 14, ss);

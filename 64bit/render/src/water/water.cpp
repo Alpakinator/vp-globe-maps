@@ -7,6 +7,7 @@
 // The arithmetic below follows the EXE's operation order in single precision where the EXE uses SSE (so that the
 // results are bit-equal), and double precision where the EXE uses the x87 unit (rounded to float where it stores).
 #include "c5r/globe/globe.h"
+#include "c5r/globe/bend.h"
 #include "c5r/globe/lit.h"
 #include "c5r/water/water.h"
 
@@ -1281,6 +1282,7 @@ Status Renderer::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3
         ss[6] = p.samp[3];
         ss[8] = p.samp[5];
         ss[11] = p.samp[5];
+        if (ID3D11SamplerState* s = globe::shadowSampler()) ss[13] = s;
         ctx->PSSetSamplers(0, 14, ss);
         ID3D11ShaderResourceView* srv[14] = {};
         for (uint32_t i = 0; i < 14; ++i) srv[i] = p.given[i] ? p.given[i] : p.own[i];

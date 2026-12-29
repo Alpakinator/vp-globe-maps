@@ -35,13 +35,19 @@ struct Element {
 struct Stage {   // one output signature with its geometry shaders: whole or cut, plain or with the light
     std::vector<Element> out;
     std::string key, why;
-    ID3D11GeometryShader* gs[4] = {};
-    bool tried[4] = {};
+    ID3D11GeometryShader* gs[8] = {};
+    bool tried[8] = {};
 };
 
 struct Lit {     // a pixel shader that takes the light from the bending stage
-    ID3D11PixelShader* ps = nullptr;
-    UINT reg = 0;
+    ID3D11PixelShader *ps = nullptr, *seam = nullptr;
+    UINT reg = 0, seamReg = 0;
+    bool seamLit = false;
+    void release() {
+        if (ps) ps->Release();
+        if (seam) seam->Release();
+        ps = seam = nullptr;
+    }
 };
 
 struct Constants {
@@ -49,6 +55,7 @@ struct Constants {
 };
 
 Layer s_layer = Layer::Ground;
+ID3D11SamplerState* s_shadow = nullptr;   // of the one Bend
 
 }  // namespace
 
@@ -126,13 +133,13 @@ struct Bend::Impl {
             o->inScene = false;
             r->ClearState();
         }
-        void STDMETHODCALLTYPE DrawIndexed(UINT a, UINT b, INT c) override { o->stage(); r->DrawIndexed(a, b, c); }
-        void STDMETHODCALLTYPE Draw(UINT a, UINT b) override { o->stage(); r->Draw(a, b); }
-        void STDMETHODCALLTYPE DrawIndexedInstanced(UINT a, UINT b, UINT c, INT d, UINT e) override { o->stage(); r->DrawIndexedInstanced(a, b, c, d, e); }
-        void STDMETHODCALLTYPE DrawInstanced(UINT a, UINT b, UINT c, UINT d) override { o->stage(); r->DrawInstanced(a, b, c, d); }
-        void STDMETHODCALLTYPE DrawAuto() override { o->stage(); r->DrawAuto(); }
-        void STDMETHODCALLTYPE DrawIndexedInstancedIndirect(ID3D11Buffer* a, UINT b) override { o->stage(); r->DrawIndexedInstancedIndirect(a, b); }
-        void STDMETHODCALLTYPE DrawInstancedIndirect(ID3D11Buffer* a, UINT b) override { o->stage(); r->DrawInstancedIndirect(a, b); }
+        void STDMETHODCALLTYPE DrawIndexed(UINT a, UINT b, INT c) override { if (o->stage()) r->DrawIndexed(a, b, c); }
+        void STDMETHODCALLTYPE Draw(UINT a, UINT b) override { if (o->stage()) r->Draw(a, b); }
+        void STDMETHODCALLTYPE DrawIndexedInstanced(UINT a, UINT b, UINT c, INT d, UINT e) override { if (o->stage()) r->DrawIndexedInstanced(a, b, c, d, e); }
+        void STDMETHODCALLTYPE DrawInstanced(UINT a, UINT b, UINT c, UINT d) override { if (o->stage()) r->DrawInstanced(a, b, c, d); }
+        void STDMETHODCALLTYPE DrawAuto() override { if (o->stage()) r->DrawAuto(); }
+        void STDMETHODCALLTYPE DrawIndexedInstancedIndirect(ID3D11Buffer* a, UINT b) override { if (o->stage()) r->DrawIndexedInstancedIndirect(a, b); }
+        void STDMETHODCALLTYPE DrawInstancedIndirect(ID3D11Buffer* a, UINT b) override { if (o->stage()) r->DrawInstancedIndirect(a, b); }
     } ctx;
 
     LogFn log = nullptr;
@@ -140,6 +147,8 @@ struct Bend::Impl {
     std::unordered_map<ID3D11DeviceChild*, Stage*> stages;
     std::map<std::string, std::unique_ptr<Stage>> bySignature;
     ID3D11Buffer* cb = nullptr;
+    ID3D11BlendState* over = nullptr;
+    ID3D11SamplerState* edge = nullptr;
     ID3D11VertexShader* vs = nullptr;
     ID3D11DomainShader* ds = nullptr;
     ID3D11GeometryShader* bound = nullptr;
@@ -195,22 +204,24 @@ struct Bend::Impl {
         std::lock_guard<std::mutex> g(lock);
         auto old = lit.find(s);   // an address used again
         if (old != lit.end()) {
-            if (old->second.ps) old->second.ps->Release();
+            old->second.release();
             lit.erase(old);
         }
-        if (lightConstants().empty()) return;
-        std::vector<uint8_t> b;
         Lit l;
-        const Status st = relight(static_cast<const uint8_t*>(code), size, lightConstants(), b, l.reg);
-        if (!st.ok()) {
-            if (st.code != Err::NotFound) say("LOUD: globe: a pixel shader keeps its flat light: %s%s", st.str().c_str());
-            return;
+        for (int fade = 0; fade < 2; ++fade) {
+            if (fade ? !lightSeam() : lightConstants().empty()) continue;
+            std::vector<uint8_t> b;
+            bool has = false;
+            const Status st = relight(static_cast<const uint8_t*>(code), size, lightConstants(), fade != 0, b, fade ? l.seamReg : l.reg, has);
+            if (!st.ok()) {
+                if (st.code != Err::NotFound) say("LOUD: globe: a pixel shader keeps its flat light: %s%s", st.str().c_str());
+                continue;
+            }
+            if (FAILED(dev.r->CreatePixelShader(b.data(), b.size(), nullptr, fade ? &l.seam : &l.ps)))
+                say("LOUD: globe: CreatePixelShader refused a shader made for the globe (%s)%s", fade ? "seam" : "light");
+            if (fade) l.seamLit = has;
         }
-        if (FAILED(dev.r->CreatePixelShader(b.data(), b.size(), nullptr, &l.ps))) {
-            say("LOUD: globe: CreatePixelShader refused a shader with the globe's light%s%s", "");
-            return;
-        }
-        lit[s] = l;
+        if (l.ps || l.seam) lit[s] = l;
     }
 
     void target(ID3D11RenderTargetView* v, ID3D11DepthStencilView* d) {
@@ -218,8 +229,8 @@ struct Bend::Impl {
     }
 
     // light: 0, or the register the pixel shader takes it from
-    ID3D11GeometryShader* shader(Stage& st, bool ground, UINT light) {
-        const int w = (ground ? 1 : 0) + (light ? 2 : 0);
+    ID3D11GeometryShader* shader(Stage& st, bool ground, UINT light, UINT seam = 0) {
+        const int w = (ground ? 1 : 0) + (light ? 2 : 0) + (seam ? 4 : 0);
         if (st.tried[w]) return st.gs[w];
         st.tried[w] = true;
         std::string src = std::string(kConstants) + kNet, pos;
@@ -245,7 +256,7 @@ struct Bend::Impl {
             return nullptr;
         }
         src += kMain;
-        const D3D_SHADER_MACRO mac[] = {{"POS", pos.c_str()}, {"GROUND", ground ? "1" : "0"}, {"MAXV", ground ? "6" : "3"}, {"OVERLAY", "0"}, {"LIT", light ? "1" : "0"}, {nullptr, nullptr}};
+        const D3D_SHADER_MACRO mac[] = {{"POS", pos.c_str()}, {"GROUND", ground ? "1" : "0"}, {"MAXV", ground ? "6" : "3"}, {"OVERLAY", "0"}, {"LIT", light ? "1" : "0"}, {"SEAM", seam ? "1" : "0"}, {nullptr, nullptr}};
         ID3DBlob *b = nullptr, *err = nullptr;
         HRESULT h = D3DCompile(src.data(), src.size(), "globe_bend.hlsl", mac, nullptr, "main", "gs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &b, &err);
         if (FAILED(h) || !b) {
@@ -267,6 +278,10 @@ struct Bend::Impl {
             same = SUCCEEDED(rf->GetOutputParameterDesc(static_cast<UINT>(e.size()), &a)) && SUCCEEDED(rf->GetOutputParameterDesc(static_cast<UINT>(e.size() + 1), &c)) &&
                    a.Register == light && c.Register == light + 1;
         }
+        if (same && seam) {
+            D3D11_SIGNATURE_PARAMETER_DESC a = {};
+            same = SUCCEEDED(rf->GetOutputParameterDesc(static_cast<UINT>(e.size() + (light ? 2 : 0)), &a)) && a.Register == seam;
+        }
         if (rf) rf->Release();
         if (!same) {
             st.why = "registers differ";
@@ -276,15 +291,28 @@ struct Bend::Impl {
             st.gs[w] = nullptr;
             say("LOUD: globe: CreateGeometryShader failed for outputs [%s]%s", st.key.c_str());
         } else
-            say("globe: bending stage (%s) for outputs [%s]", light ? "lit" : ground ? "ground" : "object", st.key.c_str());
+            say("globe: bending stage (%s) for outputs [%s]", seam ? "seam" : light ? "lit" : ground ? "ground" : "object", st.key.c_str());
         b->Release();
         return st.gs[w];
     }
 
-    void stage() {
+    // false: this draw has no part in the layer
+    bool stage() {
         ID3D11GeometryShader* want = nullptr;
         ID3D11PixelShader* wantPs = ps;
-        if (inScene && s_layer != Layer::Off) {
+        if (s_layer == Layer::Seam) {
+            if (!inScene) return false;
+            ID3D11DeviceChild* last = ds ? static_cast<ID3D11DeviceChild*>(ds) : static_cast<ID3D11DeviceChild*>(vs);
+            std::lock_guard<std::mutex> g(lock);
+            const auto it = stages.find(last);
+            const auto l = lit.find(ps);
+            if (it == stages.end() || l == lit.end() || !l->second.seam) return false;
+            const UINT at = l->second.seamReg;
+            want = shader(*it->second, false, l->second.seamLit ? at : 0, l->second.seamLit ? at + 2 : at);
+            if (!want || !seamState()) return false;
+            wantPs = l->second.seam;
+            ctx.r->OMSetBlendState(over, nullptr, 0xFFFFFFFFu);
+        } else if (inScene && s_layer != Layer::Off) {
             ID3D11DeviceChild* last = ds ? static_cast<ID3D11DeviceChild*>(ds) : static_cast<ID3D11DeviceChild*>(vs);
             std::lock_guard<std::mutex> g(lock);
             auto it = stages.find(last);
@@ -306,6 +334,31 @@ struct Bend::Impl {
             bound = want;
             if (want) ctx.r->GSSetConstantBuffers(0, 1, &cb);
         }
+        return true;
+    }
+
+    bool seamState() {
+        if (over) return true;
+        D3D11_BLEND_DESC d = {};
+        d.RenderTarget[0].BlendEnable = TRUE;
+        d.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
+        d.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+        d.RenderTarget[0].DestBlend = d.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+        d.RenderTarget[0].BlendOp = d.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        d.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+        return SUCCEEDED(dev.r->CreateBlendState(&d, &over));
+    }
+
+    ID3D11SamplerState* shadowEdge() {
+        if (edge || !dev.r) return edge;
+        D3D11_SAMPLER_DESC d = {};   // the game's: linear; a border of no shadow
+        d.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        d.AddressU = d.AddressV = d.AddressW = D3D11_TEXTURE_ADDRESS_BORDER;
+        d.MaxAnisotropy = 1;
+        d.ComparisonFunc = D3D11_COMPARISON_NEVER;
+        d.MaxLOD = D3D11_FLOAT32_MAX;
+        dev.r->CreateSamplerState(&d, &edge);
+        return edge;
     }
 
     void release() {
@@ -316,12 +369,16 @@ struct Bend::Impl {
             }
         bySignature.clear();
         for (auto& l : lit)
-            if (l.second.ps) l.second.ps->Release();
+            l.second.release();
         lit.clear();
         ps = psBound = nullptr;
         stages.clear();
         if (cb) cb->Release();
         cb = nullptr;
+        if (over) over->Release();
+        if (edge) edge->Release();
+        over = nullptr;
+        edge = s_shadow = nullptr;
         if (ctx.r) ctx.r->Release();
         if (dev.r) dev.r->Release();
         ctx.r = nullptr;
@@ -398,6 +455,7 @@ void Bend::begin(ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv) {
     p.rtv = rtv;
     p.dsv = dsv;
     p.active = true;
+    s_shadow = p.shadowEdge();
     s_layer = Layer::Ground;
 }
 
@@ -411,6 +469,8 @@ void Bend::end() {
 }
 
 const char* netShader() { return kNet; }
+
+ID3D11SamplerState* shadowSampler() { return on() ? s_shadow : nullptr; }
 
 void setLayer(Layer l) { s_layer = l; }
 LayerScope::LayerScope(Layer l) : before(s_layer) { s_layer = l; }

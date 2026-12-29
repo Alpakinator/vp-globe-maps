@@ -734,7 +734,9 @@ public:
 	// as the units' job owning the module (R2). draw() joins it before the units' first use (the cast into the shadow map,
 	// or the later begin place); joinFrameJobs() joins whatever is still forked (the host after DrawFrame on every path,
 	// R3; releaseDevice, setUnits and the destructor too). Nothing to do without a unit scene.
-	void globeFrame(const SceneFrame& f);   // globe maps: this frame's globe, before anything is culled
+	void globeFrame(const SceneFrame& f);
+	bool stitchGlobe();
+	bool m_globeStitched = false;   // globe maps: this frame's globe, before anything is culled
 	void forkFrameJobs(const SceneFrame& f);
 	void joinFrameJobs();
 	FrameJobs* frameJobs() { return m_jobs.get(); }

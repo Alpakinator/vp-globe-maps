@@ -1,6 +1,7 @@
 // srv_render_scene.cpp - the terrain scene (issue 3301). Origin: srv_render_scene.h (ported from
 // shell/server/shell_server.cpp --scene terrain at commit b4f7748; that file is unchanged).
 #include "srv_render_scene.h"
+#include "c5r/globe/stitch.h"
 #include "srv_scene_sources.h"   // epic 0301, issue 3903: SettleResult
 #include "srv_render_host.h"     // ticket 0674: render_fow_mask_window
 #include "exe_camera.h"
@@ -1113,9 +1114,24 @@ void Scene::tapPoll()
 	liveTerrainJoin();   // epic 0465, ticket 4909: a live apply's page worker reads m_grid until it ends
 	m_grid = std::move(g);
 	m_haveGrid = true;
+	m_globeStitched = false;
+	stitchGlobe();
 	m_wonderDirty = m_wonderOn;   // ticket 5512: the corner heights from the new field
 	m_fieldLoadSeq = tb.loadSeq;
 	applyField(wantTilePlots());
+}
+
+// A globe map: the ground beside the net's cuts becomes the ground it stands for. True when the field changed.
+bool Scene::stitchGlobe()
+{
+	const int n = c5r::globe::announced();
+	if(!m_haveGrid || m_globeStitched || !n)
+		return false;
+	m_globeStitched = true;
+	const int64_t q0 = Qpc();
+	const bool ok = c5r::globe::stitch(m_grid, n);
+	RNote("globe: ground of N=%d stitched at the cuts: %s, %.1f ms", n, ok ? "yes" : "not this grid", QpcToMs(Qpc() - q0));
+	return ok;
 }
 
 const char* Scene::pollPartName(int i)
@@ -1719,6 +1735,15 @@ c5r::Status Scene::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, I
 		m_globeSky.space(ctx, rtv, w, h);   // globe maps
 		raMay(m_ownTerrain, "Renderer::draw (the terrain's place)");   // ticket 5554 (W5)
 		ds = m_r->draw(ctx, rtv, dsv, cam, op, &fs);
+		if(onGlobe && ds.ok())
+		{   // the ground of one side of each cut fades out over the other's
+			c5r::globe::LayerScope seam(c5r::globe::Layer::Seam);
+			c5t::Options over = op;
+			over.clearDepth = false;
+			c5r::terrain::FrameStats none;
+			m_r->draw(ctx, rtv, dsv, cam, over, &none);
+			ctx->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
+		}
 	}
 	raReleasePrediction();   // ticket 5553 (row T4): T's place passed, its list executed or gone
 	m_lastDrawnStamp = f.frameId;   // (ticket 5560: m_dirty was cleared before the record point above)
@@ -3792,6 +3817,8 @@ void Scene::globeFrame(const SceneFrame& f)
 {
 	if(m_hdr)
 		m_hdr->globe = static_cast<uint32_t>(c5r::globe::announced());   // the compositor moves the camera on the globe
+	if(stitchGlobe())   // the globe was announced after its ground
+		applyField(m_fieldTilePlots ? m_fieldTilePlots : wantTilePlots());
 	if(m_haveGrid)
 		c5r::globe::beginFrame(m_grid, f.cam.view[0], f.cam.proj);
 	else

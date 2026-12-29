@@ -44,7 +44,9 @@
 #include "c5r/bake/heightpage.h"
 #include "c5r/bake/post.h"
 #include "c5r/gamefs/dds.h"
+#include "c5r/globe/bend.h"
 #include "c5r/globe/globe.h"
+#include "c5r/globe/lit.h"
 #include "c5r/gamefs/gamefiles.h"
 #include "c5r/shaders/shadersection.h"
 #include "c5r/terrainsets/terrainsets.h"
@@ -959,6 +961,7 @@ Status Renderer::initFrom(ID3D11Device* device, const std::wstring& exePath, con
         if (!p->vs) C5R_TRY(hrOk(device->CreateVertexShader(bv->bytes, bv->size, nullptr, &p->vs), "CreateVertexShader (EXE)"));
         if (!p->ds) C5R_TRY(hrOk(device->CreateDomainShader(bd->bytes, bd->size, nullptr, &p->ds), "CreateDomainShader (EXE)"));
         C5R_TRY(hrOk(device->CreateHullShader(bh->bytes, bh->size, nullptr, &p->hs[pass]), "CreateHullShader (EXE)"));
+        globe::LightScope seam(nullptr, 0, true);
         C5R_TRY(hrOk(device->CreatePixelShader(bp->bytes, bp->size, nullptr, &p->ps[pass]), "CreatePixelShader (EXE)"));
     }
     // own shaders
@@ -1922,6 +1925,7 @@ Status Renderer::drawPass(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv,
     for (auto& s : ps) s = p.samp[0];
     for (const terrainsets::TexSlot& t : p.set->psTextures)
         if (t.slot < 10) ps[t.slot] = p.samp[t.samplerState >= 0 && t.samplerState < 13 ? t.samplerState : 0];
+    if (ID3D11SamplerState* s = globe::shadowSampler()) ps[3] = s;
     ctx->PSSetSamplers(0, 10, ps);
     // PS inputs from other systems: constants (overlay transparent, shadow white, FOW mask (1, 1) = visible and no
     // TransFOW LUT, FOW base black, identity LUTs, spec map white); the fog ramp from the install (issue 0188), black

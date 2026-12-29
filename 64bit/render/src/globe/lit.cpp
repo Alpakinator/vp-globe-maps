@@ -13,11 +13,12 @@ namespace globe {
 namespace {
 
 thread_local std::vector<LightConstant> t_rows;
+thread_local bool t_seam = false;
 
 // opcodes and operand types of shader model 5 bytecode (d3d11TokenizedProgramFormat.hpp)
-const uint32_t OP_DP2 = 15, OP_MOV = 54, OP_CUSTOM = 53, OP_DCL_FIRST = 88, OP_DCL_LAST = 106, OP_DCL_INPUT_PS = 98, OP_DCL_TEMPS = 104,
+const uint32_t OP_DP2 = 15, OP_MIN = 51, OP_MOV = 54, OP_MUL = 56, OP_RET = 62, OP_CUSTOM = 53, OP_DCL_FIRST = 88, OP_DCL_LAST = 106, OP_DCL_INPUT_PS = 98, OP_DCL_TEMPS = 104,
                OP_DCL5_FIRST = 143, OP_DCL5_LAST = 162;
-const uint32_t TYPE_TEMP = 0, TYPE_INPUT = 1, TYPE_IMM32 = 4, TYPE_IMM64 = 5, TYPE_CB = 8;
+const uint32_t TYPE_TEMP = 0, TYPE_INPUT = 1, TYPE_OUTPUT = 2, TYPE_IMM32 = 4, TYPE_IMM64 = 5, TYPE_CB = 8;
 
 uint32_t rd(const uint8_t* p) {
     uint32_t v;
@@ -30,6 +31,7 @@ struct Rewriter {
     uint32_t temps = 0;
     std::vector<uint32_t> out;
     std::vector<bool> used;
+    bool fade;
 
     int find(uint32_t slot, uint32_t row) const {
         for (size_t i = 0; i < rows.size(); ++i)
@@ -70,6 +72,12 @@ struct Rewriter {
             at += 2;
             return true;
         }
+        if (fade && type == TYPE_OUTPUT && dims == 1 && (k >> 22 & 7) == 0 && at < end && t[at] == 0) {
+            out[head] = (k & ~(0xffu << 12)) | TYPE_TEMP << 12;
+            out.push_back(temps + static_cast<uint32_t>(rows.size()));
+            ++at;
+            return true;
+        }
         for (uint32_t d = 0; d < dims; ++d) {
             const uint32_t rep = k >> (22 + 3 * d) & 7;   // 0 number, 1 two numbers, 2 operand, 3 number + operand
             const size_t n = rep == 0 || rep == 3 ? 1 : rep == 1 || rep == 4 ? 2 : 0;
@@ -90,11 +98,19 @@ void put(std::vector<uint8_t>& o, uint32_t v) {
 
 }  // namespace
 
-LightScope::LightScope(const LightConstant* c, size_t n) { t_rows.assign(c, c + n); }
-LightScope::~LightScope() { t_rows.clear(); }
+LightScope::LightScope(const LightConstant* c, size_t n, bool seam) {
+    t_rows.assign(c, c + n);
+    t_seam = seam;
+}
+LightScope::~LightScope() {
+    t_rows.clear();
+    t_seam = false;
+}
+bool lightSeam() { return t_seam; }
 const std::vector<LightConstant>& lightConstants() { return t_rows; }
 
-Status relight(const uint8_t* code, size_t size, const std::vector<LightConstant>& rows, std::vector<uint8_t>& result, uint32_t& reg) {
+Status relight(const uint8_t* code, size_t size, const std::vector<LightConstant>& rows, bool fade, std::vector<uint8_t>& result,
+               uint32_t& reg, bool& lit) {
     shaders::DxbcContainer c;
     C5R_TRY(shaders::parseDxbc(code, size, c));
     const shaders::DxbcChunk* prog = c.program();
@@ -112,11 +128,30 @@ Status relight(const uint8_t* code, size_t size, const std::vector<LightConstant
     if (t.size() < 2 || t[1] > t.size()) return Status::fail(Err::BadLayout, "relight: program length");
     t.resize(t[1]);
 
-    Rewriter w{rows, 0, {}, {}};
+    Rewriter w{rows, 0, {}, {}, fade};
     w.used.assign(rows.size(), false);
     std::vector<uint32_t> head(t.begin(), t.begin() + 2), body;
     size_t at = 2;
     bool begun = false;
+    auto emit = [](std::vector<uint32_t>& to, std::initializer_list<uint32_t> v) {
+        std::vector<uint32_t> i(v);
+        i[0] |= static_cast<uint32_t>(i.size()) << 24;
+        to.insert(to.end(), i.begin(), i.end());
+    };
+    const uint32_t temp = 1u << 20 | TYPE_TEMP << 12 | 2, input = 1u << 20 | TYPE_INPUT << 12 | 2, cb = 2u << 20 | TYPE_CB << 12 | 2,
+                   output = 1u << 20 | TYPE_OUTPUT << 12 | 2;
+    auto mask = [](uint32_t m) { return m << 4; };
+    auto swz = [](uint32_t x, uint32_t y, uint32_t z, uint32_t u) { return 1u << 2 | (x | y << 2 | z << 4 | u << 6) << 4; };
+    // whether any row is read decides the registers, so look first
+    auto reads = [&]() {
+        for (const LightConstant& l : rows)
+            for (size_t i = 2; i + 2 < t.size(); ++i)
+                if ((t[i] & 0x7ffff000u) == (2u << 20 | TYPE_CB << 12) && t[i + 1] == l.slot && t[i + 2] == l.row) return true;
+        return false;
+    };
+    lit = !rows.empty() && reads();
+    if (!lit && !fade) return Status::fail(Err::NotFound, "relight: none of the rows is read");
+    const uint32_t fadeReg = reg + (lit ? 2 : 0);
     size_t tempsAt = 0;
     while (at < t.size()) {
         const uint32_t op = t[at] & 0x7ff;
@@ -137,6 +172,13 @@ Status relight(const uint8_t* code, size_t size, const std::vector<LightConstant
             at += n;
             continue;
         }
+        if (op == OP_RET && fade) {
+            const uint32_t o = w.temps + static_cast<uint32_t>(rows.size()), f = o + 1;
+            emit(body, {OP_MIN, temp | mask(1), f, input | swz(0, 0, 0, 0), fadeReg, input | swz(1, 1, 1, 1), fadeReg});
+            emit(body, {OP_MIN | 1u << 13, temp | mask(1), f, temp | swz(0, 0, 0, 0), f, input | swz(2, 2, 2, 2), fadeReg});
+            emit(body, {OP_MOV, output | mask(7), 0, temp | swz(0, 1, 2, 2), o});
+            emit(body, {OP_MUL, output | mask(8), 0, temp | swz(3, 3, 3, 3), o, temp | swz(0, 0, 0, 0), f});
+        }
         w.out.clear();
         size_t p = at;
         uint32_t x = t[p];
@@ -154,21 +196,17 @@ Status relight(const uint8_t* code, size_t size, const std::vector<LightConstant
     }
     bool any = false;
     for (bool u : w.used) any = any || u;
-    if (!any) return Status::fail(Err::NotFound, "relight: none of the rows is read");
+    if (any != lit) return Status::fail(Err::BadLayout, "relight: the rows read are not the rows seen");
     if (!tempsAt) return Status::fail(Err::BadLayout, "relight: no temps");
 
     // the new inputs and what the rows become
     std::vector<uint32_t> pre;
-    auto ins = [&](std::initializer_list<uint32_t> v) {
-        std::vector<uint32_t> i(v);
-        i[0] |= static_cast<uint32_t>(i.size()) << 24;
-        pre.insert(pre.end(), i.begin(), i.end());
-    };
-    const uint32_t temp = 1u << 20 | TYPE_TEMP << 12 | 2, input = 1u << 20 | TYPE_INPUT << 12 | 2, cb = 2u << 20 | TYPE_CB << 12 | 2;
-    auto mask = [](uint32_t m) { return m << 4; };
-    auto swz = [](uint32_t x, uint32_t y, uint32_t z, uint32_t u) { return 1u << 2 | (x | y << 2 | z << 4 | u << 6) << 4; };
-    ins({OP_DCL_INPUT_PS | 2u << 11, input | mask(15), reg});       // linear
-    ins({OP_DCL_INPUT_PS | 2u << 11, input | mask(7), reg + 1});
+    auto ins = [&](std::initializer_list<uint32_t> v) { emit(pre, v); };
+    if (lit) {
+        ins({OP_DCL_INPUT_PS | 2u << 11, input | mask(15), reg});       // linear
+        ins({OP_DCL_INPUT_PS | 2u << 11, input | mask(7), reg + 1});
+    }
+    if (fade) ins({OP_DCL_INPUT_PS | 2u << 11, input | mask(7), fadeReg});
     for (size_t i = 0; i < rows.size(); ++i) {
         if (!w.used[i]) continue;
         const uint32_t r = w.temps + static_cast<uint32_t>(i), s = rows[i].slot, k = rows[i].row;
@@ -180,24 +218,26 @@ Status relight(const uint8_t* code, size_t size, const std::vector<LightConstant
             ins({OP_DP2, temp | mask(2), r, cb | swz(0, 1, 0, 0), s, k, input | swz(2, 3, 2, 2), reg});
         }
     }
-    head[tempsAt] = w.temps + static_cast<uint32_t>(rows.size());
+    head[tempsAt] = w.temps + static_cast<uint32_t>(rows.size()) + (fade ? 2 : 0);
     std::vector<uint32_t> prg = head;
     prg.insert(prg.end(), pre.begin(), pre.end());
     prg.insert(prg.end(), body.begin(), body.end());
     prg[1] = static_cast<uint32_t>(prg.size());
 
     std::vector<uint8_t> in;
-    put(in, count + 2);
+    const uint32_t more = (lit ? 2 : 0) + (fade ? 1 : 0);
+    put(in, count + more);
     put(in, rd(sig->data + 4));
-    const uint32_t moved = 48;
+    const uint32_t moved = 24 * more;
     for (uint32_t i = 0; i < count; ++i)
         for (uint32_t j = 0; j < 6; ++j) put(in, rd(sig->data + 8 + 24 * i + 4 * j) + (j == 0 ? moved : 0));
     const uint32_t names = sig->size + moved;
-    const uint32_t extra[2][6] = {{names, 0, 0, 3, reg, 0x0f0f}, {names + 10, 0, 0, 3, reg + 1, 0x0707}};
-    for (const auto& e : extra)
-        for (uint32_t v : e) put(in, v);
+    const uint32_t extra[3][6] = {{names, 0, 0, 3, reg, 0x0f0f}, {names + 10, 0, 0, 3, reg + 1, 0x0707}, {names + 19, 0, 0, 3, fadeReg, 0x0707}};
+    for (int i = 0; i < 3; ++i)
+        if (i < 2 ? lit : fade)
+            for (uint32_t v : extra[i]) put(in, v);
     in.insert(in.end(), sig->data + 8 + 24 * count, sig->data + sig->size);
-    const char text[] = "GLOBETURN\0GLOBEEYE";
+    const char text[] = "GLOBETURN\0GLOBEEYE\0GLOBEFADE";
     in.insert(in.end(), text, text + sizeof text);
     while (in.size() % 4) in.push_back(0);
 

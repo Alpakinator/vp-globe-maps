@@ -73,6 +73,9 @@ struct O {
 #if LIT
     float4 turn : GLOBETURN0; float3 eye : GLOBEEYE0;
 #endif
+#if SEAM
+    float3 fade : GLOBEFADE0;
+#endif
     float4 cut : SV_ClipDistance0;
 };
 
@@ -96,6 +99,9 @@ P place(float4 clip, float strip, bool given) {
     p.lat = lattice(at);
     p.on = toSphereOf(p.lat, cLatInt.z, strip, given);
     float k = cLatInt.w + at.z;
+#if SEAM
+    k += 0.6;                                            // over the ground of the other side
+#endif
     float3 b = float3(dot(p.on, cEast.xyz) * k, dot(p.on, cNorth.xyz) * k, dot(p.on, cUp.xyz) * k - cLatInt.w);
     p.pos = mul(float4(b, 1), cProj);
 #if LIT
@@ -113,6 +119,9 @@ P place(float4 clip, float strip, bool given) {
     return p;
 }
 
+#if SEAM
+static float3 fadeNow;
+#endif
 void put(inout TriangleStream<O> s, V v, P p, float4 cut) {
     O o;
     o.v = v;
@@ -120,6 +129,9 @@ void put(inout TriangleStream<O> s, V v, P p, float4 cut) {
 #if LIT
     o.turn = p.turn;
     o.eye = p.eye;
+#endif
+#if SEAM
+    o.fade = fadeNow;
 #endif
     o.cut = cut;
     s.Append(o);
@@ -139,6 +151,29 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
 #endif
     // wholly behind the globe
     if (max(max(dot(a.on, cEyeDir.xyz), dot(b.on, cEyeDir.xyz)), dot(c.on, cEyeDir.xyz)) < cEyeDir.w) return;
+#if SEAM
+    // The ground of a polar triangle once more, over the next one beyond its eastern edge, thinning out: the two run into
+    // each other instead of ending on a line.
+    {
+        const float N = cLatInt.z;
+        const bool north = a.lat.y + b.lat.y + c.lat.y > 4.5 * N;
+        const float2 la = north ? a.lat : float2(-a.lat.x, 3 * N - a.lat.y);
+        const float2 lb = north ? b.lat : float2(-b.lat.x, 3 * N - b.lat.y);
+        const float2 lc = north ? c.lat : float2(-c.lat.x, 3 * N - c.lat.y);
+        const float3 y = float3(la.y, lb.y, lc.y) - 2 * N, q = float3(la.x, lb.x, lc.x), qr = q + y + 2 * N, x2 = q + qr;
+        if (max(max(y.x, y.y), y.z) <= 0) return;
+        const float j = round(((x2.x + x2.y + x2.z) / 3 - 2 * N) / (2 * N));
+        const float wide = 0.75;
+        const float3 f = (qr - (j + 2) * N) / wide, h = 2 * j * N + 2 * N - x2;      // 0..1 over the strip; to the gap's middle
+        if (max(max(f.x, f.y), f.z) <= 0 || min(min(f.x, f.y), f.z) >= 1 || max(max(h.x, h.y), h.z) <= 0) return;
+        a = place(i[0].POS, j - 1, true); b = place(i[1].POS, j - 1, true); c = place(i[2].POS, j - 1, true);
+        fadeNow = float3(1 - f.x, h.x, y.x * 2); put(s, i[0], a, float4(f.x, 1 - f.x, h.x, y.x));
+        fadeNow = float3(1 - f.y, h.y, y.y * 2); put(s, i[1], b, float4(f.y, 1 - f.y, h.y, y.y));
+        fadeNow = float3(1 - f.z, h.z, y.z * 2); put(s, i[2], c, float4(f.z, 1 - f.z, h.z, y.z));
+        s.RestartStrip();
+        return;
+    }
+#endif
 #if GROUND
     const float N = cLatInt.z;
     const float top = max(max(a.lat.y, b.lat.y), c.lat.y), low = min(min(a.lat.y, b.lat.y), c.lat.y);

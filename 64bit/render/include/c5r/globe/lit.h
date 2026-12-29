@@ -20,19 +20,22 @@ struct LightConstant {
     bool place;      // the camera's place; else a direction
 };
 
-// For the pixel shaders created while it lives (through Bend's device).
+// For the pixel shaders created while it lives (through Bend's device). seam: they are drawn in Layer::Seam too.
 struct LightScope {
-    LightScope(const LightConstant* c, size_t n);
+    LightScope(const LightConstant* c, size_t n, bool seam = false);
     ~LightScope();
     LightScope(const LightScope&) = delete;
     LightScope& operator=(const LightScope&) = delete;
 };
 const std::vector<LightConstant>& lightConstants();   // of the scope now, on this thread
+bool lightSeam();
 
 // The program with its reads of those rows replaced: a direction d by (dot(d.xy, turn.xy), dot(d.xy, turn.zw), d.z), the
 // place by eye.xyz. turn (GLOBETURN0) and eye (GLOBEEYE0) are new inputs in registers `reg` and `reg` + 1, the first after
-// the program's own. Fails with NotFound when it reads none of the rows.
-Status relight(const uint8_t* code, size_t size, const std::vector<LightConstant>& rows, std::vector<uint8_t>& out, uint32_t& reg);
+// the program's own. With fade one more input follows (GLOBEFADE0): the least of its three values is a factor on the
+// alpha of the first target. lit: turn and eye are there. Fails with NotFound when it reads none of the rows and has no fade.
+Status relight(const uint8_t* code, size_t size, const std::vector<LightConstant>& rows, bool fade, std::vector<uint8_t>& out,
+               uint32_t& reg, bool& lit);
 
 }  // namespace globe
 }  // namespace c5r

@@ -201,11 +201,8 @@ function GenerateTerrain()
 end
 
 -------------------------------------------------------------------------------
--- rivers and lakes. A vertex is three mutually adjacent cells; the edge x|y has two vertices, {x,y,z} and {x,y,w},
--- where z and w are the edge's two common neighbours. Rivers walk from vertex to vertex downhill, so the code needs
--- only neighbour lists and never the frames of the diamonds.
+-- lakes, and then the rivers of GlobeMaps.lua
 local g_nbr = nil;    -- plot index -> { neighbour plot index -> direction }
-local g_elev = {};    -- plot index -> elevation
 local function Neighbours()
 	if g_nbr then return g_nbr; end
 	g_nbr = {};
@@ -220,33 +217,7 @@ local function Neighbours()
 	return g_nbr;
 end
 
--- the edge's common neighbour other than z: the third cell of the edge's other vertex
-local function OtherVertexCell(x, y, z)
-	local nbr = Neighbours();
-	for w, _ in pairs(nbr[x]) do
-		if w ~= z and w ~= y and nbr[y][w] ~= nil then return w; end
-	end
-	return nil;
-end
-
--- the next existing direction clockwise from dir around plot index x (a pentagon skips its missing side)
-local function ClockwiseNeighbour(x, dir)
-	local plot = Map.GetPlotByIndex(x);
-	for k = 1, 5 do
-		local n = Map.PlotDirection(plot:GetX(), plot:GetY(), (dir + k) % 6);
-		if n then return n:GetPlotIndex(); end
-	end
-	return nil;
-end
-
 local function IsWaterIndex(i) return Map.GetPlotByIndex(i):IsWater(); end
-
--- a river on edge x|y, flowing from the vertex with third cell z to the one with third cell w
-local function SetRiver(x, y, z, w)
-	local dir = Neighbours()[x][y];
-	local plot = Map.GetPlotByIndex(x);
-	plot:SetGlobeRiverEdge(dir, true, ClockwiseNeighbour(x, dir) == w);
-end
 
 local function AddGlobeLakes()
 	-- single-plot lakes in low inland land, about one per 120 land plots
@@ -291,87 +262,8 @@ local function AddGlobeLakes()
 end
 
 function AddRivers()
-	local cells = Cells();
-	local nbr = Neighbours();
-	local lakes = AddGlobeLakes();
-	for i, c in ipairs(cells) do
-		local e = g_land[i] or 0;
-		if c.plot:IsMountain() then e = e + 0.3; elseif c.plot:IsHills() then e = e + 0.12; end
-		g_elev[c.plot:GetPlotIndex()] = e;
-	end
-	local function VertexElevation(a, b, c2) return g_elev[a] + g_elev[b] + g_elev[c2]; end
-	local function TouchesWater(a, b, c2) return IsWaterIndex(a) or IsWaterIndex(b) or IsWaterIndex(c2); end
-
-	-- sources: land vertices beside hills or mountains, highest first after a shuffle
-	local sources = {};
-	for i, c in ipairs(cells) do
-		local a = c.plot:GetPlotIndex();
-		if (c.plot:IsHills() or c.plot:IsMountain()) and math.abs(c.lat) < 72 then
-			for b, _ in pairs(nbr[a]) do
-				for c2, _ in pairs(nbr[a]) do
-					if b < c2 and nbr[b][c2] ~= nil and not TouchesWater(a, b, c2) then
-						table.insert(sources, { a, b, c2 });
-					end
-				end
-			end
-		end
-	end
-	local land = 0;
-	for i, c in ipairs(cells) do if not c.plot:IsWater() then land = land + 1; end end
-	local want = math.floor(land / 28);
-	local used = {};     -- plot index -> true once a river touches it
-	local rivers, edges, toWater = 0, 0, 0;
-	local tries = 0;
-	while rivers < want and #sources > 0 and tries < want * 20 do
-		tries = tries + 1;
-		local k = Map.Rand(#sources, "Globe river source") + 1;
-		local v = sources[k];
-		sources[k] = sources[#sources];
-		table.remove(sources);
-		if not (used[v[1]] or used[v[2]] or used[v[3]]) then
-			-- walk: at vertex {x,y,z} having come along x|y (or from the source, along none), step along one of the
-			-- other edges to the lowest next vertex
-			local path = {};
-			local seen = {};
-			local cur = { v[1], v[2], v[3] };
-			local from = nil;  -- the edge we came along, as a pair
-			seen[table.concat({ math.min(v[1], v[2], v[3]), math.max(v[1], v[2], v[3]), v[1] + v[2] + v[3] }, ",")] = true;
-			local reached = false;
-			for step = 1, 40 do
-				local best, bestE = nil, nil;
-				for e = 1, 3 do
-					local x, y, z = cur[e], cur[e % 3 + 1], cur[(e + 1) % 3 + 1];
-					local isFrom = from and ((from[1] == x and from[2] == y) or (from[1] == y and from[2] == x));
-					if not isFrom then
-						local w = OtherVertexCell(x, y, z);
-						if w then
-							local key = table.concat({ math.min(x, y, w), math.max(x, y, w), x + y + w }, ",");
-							if not seen[key] then
-								local ev = VertexElevation(x, y, w) + Map.Rand(100, "Globe river meander") / 2000;
-								if not bestE or ev < bestE then best, bestE = { x, y, z, w, key }, ev; end
-							end
-						end
-					end
-				end
-				if not best then break; end
-				table.insert(path, best);
-				seen[best[5]] = true;
-				from = { best[1], best[2] };
-				cur = { best[1], best[2], best[4] };
-				if TouchesWater(best[1], best[2], best[4]) or used[best[4]] then reached = true; break; end
-			end
-			if reached and #path >= 3 then
-				for _, s in ipairs(path) do
-					SetRiver(s[1], s[2], s[3], s[4]);
-					used[s[1]] = true; used[s[2]] = true;
-					edges = edges + 1;
-				end
-				rivers = rivers + 1;
-				toWater = toWater + 1;
-			end
-		end
-	end
-	print(string.format("Globe: %d lakes, %d rivers with %d edges", lakes, rivers, edges));
+	print("Globe: " .. AddGlobeLakes() .. " lakes");
+	GlobeMaps.AddRivers();
 end
 
 function AddLakes()
