@@ -2,9 +2,10 @@
 //
 // The EXE draws it top-down into its Terrain Overlay target, through a window of the flat map around the camera. On a
 // globe the ground in view comes from several places of that map, so this module puts one more stage behind those draws:
-// a geometry shader that lays each corner on the sphere and looks at it from above a cell beside the middle of the view.
-// The target then holds a picture of the ground in view, whole over the net's edges, and the renderer lays it back on
-// the ground. The hex grid is left out of it: the renderer draws it itself, all around the globe.
+// a geometry shader that lays each corner on the sphere and looks at it with the scene's camera, a little wider. The target
+// then holds the ground in view, whole over the net's edges and about as fine as the screen, and the renderer lays it back
+// on the ground. The hex grid's mesh covers only the EXE's flat window, so its draw is repeated, moved by whole cells, for
+// every other part of the map in view.
 //
 // Nothing of the EXE is changed; draws are recorded on its own (deferred) contexts with one more shader bound.
 #pragma once
@@ -12,9 +13,10 @@
 #include <d3d11.h>
 #include <stdint.h>
 
-// The window of a frame: the picture's middle is the sphere point of lattice cell (q, r) of GP(n,0), its axes east and
-// north there, in world units; NDC = (x * sx + tx, y * sy + ty).
-struct GlobeOverlayWindow { int n, q, r; double sx, sy, tx, ty; };
+// The window of a frame. (q, r): the cell of GP(n,0) nearest the middle of the view. proj: the bent space at the touching
+// point (axes east, north, up; x, y, height) -> the picture's clip space. sphere: a point of the unit sphere, 1 -> the same.
+// eye: the sphere point under the camera, w the horizon's cosine.
+struct GlobeOverlayWindow { int n, q, r; float proj[16], sphere[16], east[3], north[3], up[3], eye[4]; };
 
 // The EXE's main thread, with the frame's views: the window for the overlay that is drawn next. n 0: flat, all off.
 void GlobeOverlay_SetFrame(ID3D11Device* dev, const GlobeOverlayWindow& w, double latticePerX, double latticePerY,
@@ -26,6 +28,6 @@ typedef void (STDMETHODCALLTYPE* PFN_GoDrawII)(ID3D11DeviceContext*, UINT, UINT,
 // True: the draw was the overlay's and is dealt with.
 bool GlobeOverlay_Draw(PFN_GoDrawII tr, ID3D11DeviceContext* c, UINT indices, UINT instances, UINT start, INT base, UINT first);
 
-// At the Present: the window of the overlay just drawn; false when it is the EXE's own flat one. grid: the grid is on.
-bool GlobeOverlay_Current(GlobeOverlayWindow& w, bool& grid);
+// At the Present: the window of the overlay just drawn; false when it is the EXE's own flat one.
+bool GlobeOverlay_Current(GlobeOverlayWindow& w);
 void GlobeOverlay_Shutdown();

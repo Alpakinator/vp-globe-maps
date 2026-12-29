@@ -880,13 +880,11 @@ static void Work(const OverlayTapEnv& env)
 	memset(m->overlayProj, 0, sizeof(m->overlayProj));
 	memcpy(m->overlayProj, proj, 64u * nv);
 	GlobeOverlayWindow gw;
-	bool grid;
-	if (nv <= 2 && GlobeOverlay_Current(gw, grid))
+	if (nv <= 2 && GlobeOverlay_Current(gw))
 	{
-		float* p = m->overlayProj[2];
-		p[0] = (float)gw.sx; p[5] = (float)gw.sy; p[10] = 1; p[12] = (float)gw.tx; p[13] = (float)gw.ty; p[15] = 1;
+		memcpy(m->overlayProj[2], gw.sphere, sizeof(gw.sphere));
 		float* g = m->overlayProj[3];
-		g[0] = VPSHELL_OVERLAY_GLOBE; g[1] = (float)gw.n; g[2] = (float)gw.q; g[3] = (float)gw.r; g[4] = grid ? 1.0f : 0.0f;
+		g[0] = VPSHELL_OVERLAY_GLOBE; g[1] = (float)gw.n; memcpy(g + 4, gw.eye, sizeof(gw.eye));
 	}
 	m->presentCount = (uint64_t)pc;
 	LARGE_INTEGER q; QueryPerformanceCounter(&q); m->copiedQpc = q.QuadPart;

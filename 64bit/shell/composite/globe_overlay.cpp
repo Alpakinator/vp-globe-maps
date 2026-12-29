@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include <string>
+#include <vector>
 
 #include "../common/globe_hlsl.h"
 #include "../../../CvGameCoreDLL_Expansion2/CvGlobeNet.h"
@@ -31,7 +32,7 @@ ID3D11Device* s_dev;
 ID3D11Buffer* s_cb;
 ID3D11GeometryShader* s_gs[2][2];           // [with TEXCOORD][cut along the net]
 bool s_tried;
-volatile LONG s_grid, s_bent, s_gridSeen;
+volatile LONG s_gridFrame;                  // the frame whose grid is drawn already
 void (*s_log)(const char* fmt, ...);
 
 // the two outputs of the EXE's overlay programs: the borders' and everybody else's
@@ -127,6 +128,44 @@ bool GridTexture(ID3D11DeviceContext* c)
 	return w == 512;
 }
 
+// The grid's mesh lies on the hexes of the EXE's flat window. Its part on the map, a block of whole columns and pairs of
+// rows, is laid side by side over the map; the blocks in view are drawn. k.eyeAt: the block, as offsets from the cell (q, r).
+struct Part { float q, r; };
+void GridParts(const GlobeOverlayWindow& w, Constants& k, const float p[16], std::vector<Part>& out)
+{
+	const double col = 1 / k.lat[2], row = 1 / k.lat[3], r3 = -3 - w.r;
+	const double mapX = (r3 * 0.5 - w.q) * col, mapY = r3 * row;                // plot (0, 0)
+	const double cx = k.unproj[12], cy = k.unproj[13], hx = fabs(k.unproj[0]), hy = fabs(k.unproj[5]);
+	const double x0 = fmax(cx - hx, mapX + 0.5 * col), x1 = fmin(cx + hx, mapX + (5 * w.n - 0.5) * col);
+	const double y0 = fmax(cy - hy, mapY), y1 = fmin(cy + hy, mapY + (3 * w.n + 6) * row);
+	const int a = (int)floor((x1 - x0) / col), b = (int)floor((y1 - y0) / (2 * row));
+	if (a < 1 || b < 1) return;
+	const double W = a * col, H = 2 * b * row;
+	k.eyeAt[0] = (float)x0; k.eyeAt[1] = (float)y0; k.eyeAt[2] = (float)(x0 + W); k.eyeAt[3] = (float)(y0 + H);
+	const int i0 = (int)floor((mapX - col - x0) / W), i1 = (int)floor((mapX + (5 * w.n + 1) * col - x0) / W);
+	const int j0 = (int)floor((mapY - row - y0) / H), j1 = (int)floor((mapY + (3 * w.n + 7) * row - y0) / H);
+	for (int j = j0; j <= j1; ++j)
+		for (int i = i0; i <= i1; ++i)
+		{
+			const int nx = 2 + (int)(W / (3 * col)), ny = 2 + (int)(H / (3 * row));
+			bool seen = false;
+			for (int v = 0; v < ny && !seen; ++v)
+				for (int u = 0; u < nx && !seen; ++u)
+				{
+					const double x = x0 + (i + u / (nx - 1.0)) * W, y = y0 + (j + v / (ny - 1.0)) * H, r = w.r + y / row;
+					if (r < -0.5 || r > 3 * w.n + 0.5) continue;
+					const Vec s = GlobeNet::toSphere(w.n, w.q + x / col - 0.5 * y / row, r);
+					const double at[4] = { s.x, s.y, s.z, 1 };
+					if (at[0] * w.eye[0] + at[1] * w.eye[1] + at[2] * w.eye[2] < w.eye[3] - 0.1) continue;
+					double c[4] = {};
+					for (int m = 0; m < 4; ++m) for (int n = 0; n < 4; ++n) c[n] += at[m] * w.sphere[m * 4 + n];
+					const double e = c[3] * 1.3 + 3 * col;
+					seen = c[3] > -3 * col && fabs(c[0]) < e * 1.5 && fabs(c[1]) < e * 1.5;
+				}
+			if (seen) out.push_back({ (float)(i * a - j * b), (float)(2 * j * b) });
+		}
+}
+
 }  // namespace
 
 void GlobeOverlay_SetFrame(ID3D11Device* dev, const GlobeOverlayWindow& w, double perX, double perY, double flatX, double flatY,
@@ -135,16 +174,11 @@ void GlobeOverlay_SetFrame(ID3D11Device* dev, const GlobeOverlayWindow& w, doubl
 	s_log = log;
 	if (!w.n || !dev || !Make(dev)) { InterlockedExchange(&s_live, 0); return; }
 	Constants c = {};
-	const Vec up = GlobeNet::toSphere(w.n, w.q, w.r);
-	Vec east = GlobeNet::vec(-up.y, up.x, 0);
-	if (GlobeNet::dot(east, east) < 1e-16) east = GlobeNet::vec(0, 1, 0);
-	east = GlobeNet::unit(east);
-	const Vec north = GlobeNet::cross(up, east);
-	auto put = [](float* o, const Vec& v, double k) { o[0] = (float)v.x; o[1] = (float)v.y; o[2] = (float)v.z; o[3] = (float)k; };
-	put(c.east, east, 0);
-	put(c.north, north, 0);
-	put(c.up, up, 0);
-	put(c.eyeDir, up, 0);
+	memcpy(c.east, w.east, 12);
+	memcpy(c.north, w.north, 12);
+	memcpy(c.up, w.up, 12);
+	memcpy(c.eyeDir, w.eye, 16);
+	memcpy(c.proj, w.proj, 64);
 	int q = w.q % (5 * w.n);
 	if (q < 0) q += 5 * w.n;
 	c.latInt[0] = (float)q;
@@ -154,11 +188,6 @@ void GlobeOverlay_SetFrame(ID3D11Device* dev, const GlobeOverlayWindow& w, doubl
 	c.latInt[3] = (float)GlobeNet::radius(w.n);
 	c.lat[2] = (float)perX;
 	c.lat[3] = (float)perY;
-	c.proj[0] = (float)w.sx;
-	c.proj[5] = (float)w.sy;
-	c.proj[12] = (float)w.tx;
-	c.proj[13] = (float)w.ty;
-	c.proj[15] = 1;
 	AcquireSRWLockExclusive(&s_lock);
 	s_window = w;
 	s_constants = c;
@@ -166,7 +195,6 @@ void GlobeOverlay_SetFrame(ID3D11Device* dev, const GlobeOverlayWindow& w, doubl
 	s_flatY = flatY;
 	++s_frame;
 	ReleaseSRWLockExclusive(&s_lock);
-	InterlockedExchange(&s_grid, InterlockedExchange(&s_gridSeen, 0));
 	InterlockedExchange(&s_live, 1);
 }
 
@@ -189,12 +217,15 @@ bool GlobeOverlay_Draw(PFN_GoDrawII tr, ID3D11DeviceContext* c, UINT indices, UI
 	x->frame = s_frame;
 	Constants k = s_constants;
 	const double flatX = s_flatX, flatY = s_flatY;
+	const GlobeOverlayWindow w = s_window;
+	const uint32_t frame = s_frame;
 	ReleaseSRWLockExclusive(&s_lock);
 
 	const bool borders = Borders(c);
 	const bool grid = GridTexture(c) && !borders && indices > 36;
-	if (grid) { InterlockedExchange(&s_gridSeen, 1); return true; }
-	if (fresh)
+	// the EXE draws the grid once more for the wrapped side of its window; the repeats below cover that
+	if (grid && (uint32_t)InterlockedExchange(&s_gridFrame, (LONG)frame) == frame) return true;
+	if (fresh || grid)
 	{
 		float p[16];
 		if (!OverlayTap_ExeWindow(p) || p[0] == 0 || p[5] == 0) return false;
@@ -204,25 +235,43 @@ bool GlobeOverlay_Draw(PFN_GoDrawII tr, ID3D11DeviceContext* c, UINT indices, UI
 		k.unproj[12] = (float)(-(double)p[12] / p[0] - flatX);
 		k.unproj[13] = (float)(-(double)p[13] / p[5] - flatY);
 		k.unproj[15] = 1;
+		if (grid)
+		{
+			std::vector<Part> parts;
+			GridParts(w, k, p, parts);
+			c->GSSetShader(s_gs[1][1], nullptr, 0);
+			c->GSSetConstantBuffers(0, 1, &s_cb);
+			const float q = k.latInt[0], r = k.latInt[1];
+			for (const Part& a : parts)
+			{
+				k.latInt[0] = q + a.q;
+				k.latInt[1] = r + a.r;
+				c->UpdateSubresource(s_cb, 0, nullptr, &k, 0, 0);
+				tr(c, indices, instances, start, base, first);
+			}
+			c->GSSetShader(nullptr, nullptr, 0);
+			k.latInt[0] = q;
+			k.latInt[1] = r;
+			memset(k.eyeAt, 0, sizeof(k.eyeAt));
+		}
 		c->UpdateSubresource(s_cb, 0, nullptr, &k, 0, 0);
 	}
+	if (grid) return true;
 	// the selection ring is one square on its cell, whole wherever that is; all else ends at the net's edges, where the
 	// cells across have their own
 	c->GSSetShader(s_gs[!borders][indices != 6], nullptr, 0);
 	c->GSSetConstantBuffers(0, 1, &s_cb);
 	tr(c, indices, instances, start, base, first);
 	c->GSSetShader(nullptr, nullptr, 0);
-	InterlockedExchange(&s_bent, 1);
 	return true;
 }
 
-bool GlobeOverlay_Current(GlobeOverlayWindow& w, bool& grid)
+bool GlobeOverlay_Current(GlobeOverlayWindow& w)
 {
 	if (!s_live) return false;
 	AcquireSRWLockShared(&s_lock);
 	w = s_window;
 	ReleaseSRWLockShared(&s_lock);
-	grid = s_grid || s_gridSeen;
 	return true;
 }
 

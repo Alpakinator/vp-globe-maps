@@ -32,10 +32,18 @@ ProjectFn s_project;
 LineFn s_line;
 DWORD* s_projectSlot;
 DWORD* s_lineSlot;
+typedef float* (WINAPI* LookAtFn)(float* out, const float* eye, const float* at, const float* up);
+typedef float* (WINAPI* OrthoFn)(float* out, float l, float r, float b, float t, float zn, float zf);
+LookAtFn s_lookAt;
+OrthoFn s_ortho;
+DWORD* s_lookAtSlot;
+DWORD* s_orthoSlot;
 
 struct State
 {
 	bool on, fresh;                // fresh: the view's ground box is still the EXE's own
+	bool widened;                  // it was, to wide: least x, y, most x, y; box: the EXE's
+	float box[4], wide[4];
 	int n;
 	double radius, sx, sy, ox, oy, width;
 	Vec at, goal;                  // sphere points
@@ -199,6 +207,30 @@ float* WINAPI Line(float* out, const float* plane, const float* p1, const float*
 	return out;
 }
 
+// The EXE makes its shadow map's place out of the box of the ground in view, and does so once more when it draws, after
+// that box was widened for the borders (GlobeCam_AfterViews). One map over the whole net would leave a city a few texels:
+// where the widened box comes in, the shadows get the one the EXE had found.
+bool OfWideBox(double v, double want) { return s.on && s.widened && fabs(v - want) < 0.01; }
+float* WINAPI LookAt(float* out, const float* eye, const float* at, const float* up)
+{
+	if (at && eye && OfWideBox(at[0], (s.wide[0] + s.wide[2]) / 2) && OfWideBox(at[1], (s.wide[1] + s.wide[3]) / 2))
+	{
+		const float a[3] = { (s.box[0] + s.box[2]) / 2, (s.box[1] + s.box[3]) / 2, at[2] };
+		const float e[3] = { eye[0] - at[0] + a[0], eye[1] - at[1] + a[1], eye[2] };
+		return s_lookAt(out, e, a, up);
+	}
+	return s_lookAt(out, eye, at, up);
+}
+float* WINAPI Ortho(float* out, float l, float r, float b, float t, float zn, float zf)
+{
+	if (OfWideBox(r, (s.wide[2] - s.wide[0]) / 2) && OfWideBox(l, -r) && OfWideBox(fabs(t), (s.wide[3] - s.wide[1]) / 2) && OfWideBox(b, -t))
+	{
+		const float x = (s.box[2] - s.box[0]) / 2, y = (s.box[3] - s.box[1]) / 2 * (t < 0 ? -1 : 1);
+		return s_ortho(out, -x, x, -y, y, zn, zf);
+	}
+	return s_ortho(out, l, r, b, t, zn, zf);
+}
+
 DWORD* FindSlot(uintptr_t base, const char* dll, const char* name)
 {
 	const IMAGE_NT_HEADERS* nt = (const IMAGE_NT_HEADERS*)(base + ((const IMAGE_DOS_HEADER*)base)->e_lfanew);
@@ -237,6 +269,16 @@ bool GlobeCam_Install(uintptr_t base, void (*log)(const char* fmt, ...))
 		s_line = (LineFn)*b;
 		if (!Put(a, (DWORD)&Project)) { log("globe camera: the import slots cannot be written"); return false; }
 		if (!Put(b, (DWORD)&Line)) { Put(a, (DWORD)s_project); log("globe camera: the import slots cannot be written"); return false; }
+		DWORD* const c = FindSlot(base, "d3dx9_", "D3DXMatrixLookAtRH");
+		DWORD* const o = FindSlot(base, "d3dx9_", "D3DXMatrixOrthoOffCenterRH");
+		if (c && o && *c && *o)
+		{
+			s_lookAt = (LookAtFn)*c;
+			s_ortho = (OrthoFn)*o;
+			if (Put(c, (DWORD)&LookAt)) s_lookAtSlot = c;
+			if (Put(o, (DWORD)&Ortho)) s_orthoSlot = o;
+		}
+		if (!s_lookAtSlot || !s_orthoSlot) log("globe camera: LOUD: the shadows of units and buildings stay without their place");
 		s_projectSlot = a;
 		s_lineSlot = b;
 		log("globe camera: the mouse and the flags follow the globe");
@@ -246,54 +288,6 @@ bool GlobeCam_Install(uintptr_t base, void (*log)(const char* fmt, ...))
 }
 
 bool GlobeCam_On() { return s.on; }
-
-void GlobeCam_OverlayWindow(GlobeOverlayWindow& w, double& perX, double& perY, double& flatX, double& flatY)
-{
-	memset(&w, 0, sizeof(w));
-	if (!s.on) return;
-	// from above the cell nearest the middle of the view, so that the picture stands still while the camera glides
-	double q, r;
-	ToLattice(s.tx, s.ty, q, r);
-	w.q = (int)floor(q + 0.5);
-	w.r = (int)floor(r + 0.5);
-	ToWorld(w.q, w.r, flatX, flatY);
-	perX = 1 / (64.0 * s.sx);
-	perY = 1 / (64.0 * s.sy);
-	const Vec up = GlobeNet::toSphere(s.n, w.q, w.r);
-	Vec east, north;
-	Axes(up, east, north);
-	// the ground in view: rays through the screen, those into the sky at the sphere's edge
-	double lo[2] = { 1e9, 1e9 }, hi[2] = { -1e9, -1e9 };
-	const float* m = s.cam;
-	const double cc = s.eye[0] * s.eye[0] + s.eye[1] * s.eye[1] + s.eye[2] * s.eye[2] - s.radius * s.radius;
-	for (int i = 0; i < 9; ++i)
-		for (int j = 0; j < 9; ++j)
-		{
-			const double x = (i / 4.0 - 1) / s.proj[0], y = (j / 4.0 - 1) / s.proj[5];
-			double d[3], l = 0, b = 0, p[3];
-			for (int k = 0; k < 3; ++k) { d[k] = m[k] * x + m[4 + k] * y - m[8 + k]; l += d[k] * d[k]; }
-			l = sqrt(l);
-			for (int k = 0; k < 3; ++k) { d[k] /= l; b += d[k] * s.eye[k]; }
-			if (b >= 0) continue;                                // away from the globe
-			const double q2 = b * b - cc, t = q2 > 0 ? -b - sqrt(q2) : -b;
-			for (int k = 0; k < 3; ++k) p[k] = s.eye[k] + d[k] * t;
-			const Vec v = GlobeNet::unit(Mix(Mix(s.east, p[0], s.north, p[1]), 1, s.up, p[2]));
-			const double g[2] = { GlobeNet::dot(v, east) * s.radius, GlobeNet::dot(v, north) * s.radius };
-			for (int k = 0; k < 2; ++k) { if (g[k] < lo[k]) lo[k] = g[k]; if (g[k] > hi[k]) hi[k] = g[k]; }
-		}
-	if (lo[0] > hi[0]) { lo[0] = lo[1] = -s.radius; hi[0] = hi[1] = s.radius; }
-	for (int k = 0; k < 2; ++k)
-	{
-		const double room = 32 + 0.04 * (hi[k] - lo[k]);
-		lo[k] = 64 * floor((lo[k] - room) / 64);
-		hi[k] = 64 * ceil((hi[k] + room) / 64);
-	}
-	w.n = s.n;
-	w.sx = 2 / (hi[0] - lo[0]);
-	w.sy = 2 / (hi[1] - lo[1]);
-	w.tx = -(hi[0] + lo[0]) / (hi[0] - lo[0]);
-	w.ty = -(hi[1] + lo[1]) / (hi[1] - lo[1]);
-}
 
 static bool Invert(const double m[16], double out[16])
 {
@@ -359,15 +353,48 @@ bool GlobeCam_SceneConstants(GlobeSceneConstants& c)
 	return true;
 }
 
+void GlobeCam_OverlayWindow(GlobeOverlayWindow& w, double& perX, double& perY, double& flatX, double& flatY)
+{
+	memset(&w, 0, sizeof(w));
+	GlobeSceneConstants c;
+	if (!GlobeCam_SceneConstants(c)) return;
+	double q, r;
+	ToLattice(s.tx, s.ty, q, r);
+	w.n = s.n;
+	w.q = (int)floor(q + 0.5);
+	w.r = (int)floor(r + 0.5);
+	ToWorld(w.q, w.r, flatX, flatY);
+	perX = 1 / (64.0 * s.sx);
+	perY = 1 / (64.0 * s.sy);
+	// the camera's picture with some room: a tree at the screen's edge stands on ground beyond it
+	const float room = 0.88f;
+	for (int i = 0; i < 16; ++i) w.proj[i] = c.proj[i] * (i % 4 < 2 ? room : 1);
+	const float* axis[3] = { c.east, c.north, c.up };
+	float* const to[3] = { w.east, w.north, w.up };
+	for (int k = 0; k < 3; ++k) memcpy(to[k], axis[k], 12);
+	const float R = (float)s.radius;
+	for (int j = 0; j < 4; ++j)
+	{
+		for (int i = 0; i < 3; ++i)
+			for (int k = 0; k < 3; ++k) w.sphere[i * 4 + j] += R * axis[k][i] * w.proj[k * 4 + j];
+		w.sphere[12 + j] = w.proj[12 + j] - R * w.proj[8 + j];
+	}
+	memcpy(w.eye, c.eyeDir, 12);
+	const double l = sqrt(s.eye[0] * s.eye[0] + s.eye[1] * s.eye[1] + s.eye[2] * s.eye[2]);
+	w.eye[3] = l > s.radius ? (float)(s.radius / l) : 1;
+}
+
 void GlobeCam_Uninstall()
 {
 	__try
 	{
 		if (s_projectSlot && *s_projectSlot == (DWORD)&Project) Put(s_projectSlot, (DWORD)s_project);
 		if (s_lineSlot && *s_lineSlot == (DWORD)&Line) Put(s_lineSlot, (DWORD)s_line);
+		if (s_lookAtSlot && *s_lookAtSlot == (DWORD)&LookAt) Put(s_lookAtSlot, (DWORD)s_lookAt);
+		if (s_orthoSlot && *s_orthoSlot == (DWORD)&Ortho) Put(s_orthoSlot, (DWORD)s_ortho);
 	}
 	__except (EXCEPTION_EXECUTE_HANDLER) {}
-	s_projectSlot = s_lineSlot = nullptr;
+	s_projectSlot = s_lineSlot = s_lookAtSlot = s_orthoSlot = nullptr;
 	s.on = false;
 }
 
@@ -386,10 +413,13 @@ void GlobeCam_AfterViews(const float min[3], const float max[3])
 			s_told = true;
 			return;
 		}
+		s.box[0] = lo[0]; s.box[1] = lo[1]; s.box[2] = hi[0]; s.box[3] = hi[1];
 		lo[0] = (float)-s.ox;
 		lo[1] = (float)-s.oy;
 		hi[0] = (float)(s.width - s.ox);
 		hi[1] = (float)(64.0 * (GlobeNet::height(s.n) + 4) * s.sy - s.oy);
+		s.wide[0] = lo[0]; s.wide[1] = lo[1]; s.wide[2] = hi[0]; s.wide[3] = hi[1];
+		s.widened = true;
 	}
 	__except (EXCEPTION_EXECUTE_HANDLER) {}
 }

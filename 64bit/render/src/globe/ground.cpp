@@ -17,9 +17,10 @@ cbuffer Ground : register(b0) {
     row_major float4x4 cUnproj;     // clip -> offset from the touching point, height, 1
     float4 cEye;                    // the camera there; w the globe's radius
     float4 cEast, cNorth, cUp;      // the globe's axes there
-    float4 cPEast, cPNorth, cPUp;   // the picture's axes; cPEast.w N, cPNorth.w the sea's height, cPUp.w 1 with the grid
-    float4 cWindow;                 // the picture's scale and offset
-    float4 cScreen;                 // 2/w, 2/h; w 1 with the fog
+    row_major float4x4 cPicture;    // a point of the unit sphere -> the picture's clip space
+    float4 cPEye;                   // the sphere point under the picture's camera; w the horizon's cosine
+    float4 cScreen;                 // 2/w, 2/h, the sea's height; w 1 with the fog
+    float4 cNet;                    // N
     float4 cFog, cFog2;             // the fog mask's u and v from the lattice place (q, r, 1)
 };
 Texture2D<float> Depth : register(t0);
@@ -69,16 +70,6 @@ float2 latticeOf(float3 p, float N) {
     if (face == 2) return float2(at + 1 - w.x, 2 - w.z) * N;
     return float2(at + w.y + w.z, 1 - w.z) * N;
 }
-// how far a lattice point is from the nearest side of its cell, in steps between cells
-float toSide(float2 at) {
-    float3 c = float3(at, -at.x - at.y), n = round(c), d = abs(n - c);
-    if (d.x > d.y && d.x > d.z) n.x = -n.y - n.z;
-    else if (d.y > d.z) n.y = -n.x - n.z;
-    const float2 o = at - n.xy;
-    const float2 v = float2(o.x + 0.5 * o.y, 0.8660254 * o.y);
-    return 0.5 - max(abs(v.x), max(abs(0.5 * v.x + 0.8660254 * v.y), abs(0.5 * v.x - 0.8660254 * v.y)));
-}
-
 float4 ps(float4 pos : SV_Position) : SV_Target {
     const float depth = Depth.Load(int3(pos.xy, 0));
     const float2 ndc = float2(pos.x * cScreen.x - 1, 1 - pos.y * cScreen.y);
@@ -86,7 +77,7 @@ float4 ps(float4 pos : SV_Position) : SV_Target {
     const float R = cEye.w;
     const float3 eye = cEye.xyz + float3(0, 0, R);
     float3 at = h.xyz / h.w + float3(0, 0, R);
-    const float sea = R + cPNorth.w;
+    const float sea = R + cScreen.z;
     bool sky = depth >= 1;                               // the deep sea has no floor either: the water lies there
     if (sky || dot(at, at) < sea * sea) {
         const float3 d = normalize(at - eye);
@@ -95,23 +86,16 @@ float4 ps(float4 pos : SV_Position) : SV_Target {
     }
     const float3 l = normalize(at);
     const float3 p = l.x * cEast.xyz + l.y * cNorth.xyz + l.z * cUp.xyz;
-    const float2 flat_ = float2(dot(p, cPEast.xyz), dot(p, cPNorth.xyz)) * R;
-    const float2 uv = (flat_ * cWindow.xy + cWindow.zw) * float2(0.5, -0.5) + 0.5;
+    const float4 on = mul(float4(p, 1), cPicture);
+    const float2 uv = on.xy / on.w * float2(0.5, -0.5) + 0.5;
     const float2 dx = ddx(uv), dy = ddy(uv);
-    const float step_ = 0.7071 * length(fwidth(p)) * R / 64;                      // a pixel, in steps between cells
     if (sky) discard;
-    float4 c = 0;
-    if (all(uv > 0) && all(uv < 1) && dot(p, cPUp.xyz) > 0) c = Picture.SampleGrad(Smooth, uv, dx, dy);
-    const float2 cell = latticeOf(p, cPEast.w);
-    if (cPUp.w > 0) {
-        const float side = toSide(cell);
-        const float wide = 0.05, soft = max(wide, step_);
-        const float a = 0.30 * saturate(1 - side / soft) * (wide / soft) * saturate(1.6 - step_ * 6);
-        c += float4(a, a, a, a) * (1 - c.a);
-    }
+    if (on.w <= 0 || any(uv < 0) || any(uv > 1) || dot(p, cPEye.xyz) < cPEye.w) discard;
+    float4 c = Picture.SampleGrad(Smooth, uv, dx, dy);
     if (cScreen.w > 0) {
+        const float2 cell = latticeOf(p, cNet.x);
         float2 at_ = float2(dot(float3(cell, 1), cFog.xyz), dot(float3(cell, 1), cFog2.xyz));
-        const float turn = 5 * cPEast.w * cFog.x;                                 // once around the globe
+        const float turn = 5 * cNet.x * cFog.x;                                 // once around the globe
         at_.x -= floor(at_.x / turn) * turn;
         c *= saturate(1 - Fog.SampleLevel(Smooth, at_, 0).g);
     }
@@ -121,7 +105,7 @@ float4 ps(float4 pos : SV_Position) : SV_Target {
 )";
 
 struct Constants {
-    float unproj[16], eye[4], east[4], north[4], up[4], pEast[4], pNorth[4], pUp[4], window[4], screen[4], fog[4], fog2[4];
+    float unproj[16], eye[4], east[4], north[4], up[4], picture[16], pEye[4], screen[4], net[4], fog[4], fog2[4];
 };
 
 template <class T> void rel(T*& p) {
@@ -148,6 +132,8 @@ struct GroundOverlay::Impl {
     ID3D11Texture2D* copy = nullptr;             // the scene's depth, to read
     ID3D11ShaderResourceView* depth = nullptr;
     bool tried = false, ready = false;
+    Input last;                                  // of this frame, for the trees
+    bool have = false;
 
     bool make(ID3D11Device* dev) {
         if (tried) return ready;
@@ -221,7 +207,7 @@ struct GroundOverlay::Impl {
     }
 
     void draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv, unsigned w, unsigned h, const Input& in) {
-        if (!on() || !ctx || !rtv || !dsv || !w || !h || !(in.grid || in.picture)) return;
+        if (!on() || !ctx || !rtv || !dsv || !w || !h || !in.picture) return;
         ID3D11Device* dev = nullptr;
         ctx->GetDevice(&dev);
         if (!dev) return;
@@ -237,17 +223,10 @@ struct GroundOverlay::Impl {
             put(c.east, f.east, 0);
             put(c.north, f.north, 0);
             put(c.up, f.up, 0);
-            const GlobeNet::Vec up = GlobeNet::toSphere(f.n, in.q, in.r);
-            GlobeNet::Vec e = GlobeNet::vec(-up.y, up.x, 0);
-            if (GlobeNet::dot(e, e) < 1e-16) e = GlobeNet::vec(0, 1, 0);
-            e = GlobeNet::unit(e);
-            put(c.pEast, e, f.n);
-            put(c.pNorth, GlobeNet::cross(up, e), in.waterZ);
-            put(c.pUp, up, in.grid ? 1 : 0);
-            c.window[0] = in.sx;
-            c.window[1] = in.sy;
-            c.window[2] = in.tx;
-            c.window[3] = in.ty;
+            std::memcpy(c.picture, in.sphere, sizeof c.picture);
+            std::memcpy(c.pEye, in.eye, sizeof c.pEye);
+            c.net[0] = static_cast<float>(f.n);
+            c.screen[2] = in.waterZ;
             c.screen[0] = 2.0f / static_cast<float>(w);
             c.screen[1] = 2.0f / static_cast<float>(h);
             if (in.fog && in.fogProj) {
@@ -268,11 +247,23 @@ struct GroundOverlay::Impl {
                 c.fog2[2] = static_cast<float>(v[0]);
                 c.screen[3] = 1;
             }
-            LayerScope layer(Layer::Off);
             ctx->UpdateSubresource(cb, 0, nullptr, &c, 0, 0);
+            pass(ctx, rtv, over, w, h, in);
+            have = true;
+            last = in;
+            last.fog = nullptr;
+            // for the trees: the same without the fog, which they put over it themselves
+            c.screen[3] = 0;
+            ctx->UpdateSubresource(cb, 0, nullptr, &c, 0, 0);
+        }
+        ctx->OMSetRenderTargets(1, &rtv, dsv);
+    }
+
+    void pass(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3D11BlendState* blend, unsigned w, unsigned h, const Input& in) {
+            LayerScope layer(Layer::Off);
             ctx->OMSetRenderTargets(1, &rtv, nullptr);
             const float factor[4] = {1, 1, 1, 1};
-            ctx->OMSetBlendState(over, factor, 0xFFFFFFFFu);
+            ctx->OMSetBlendState(blend, factor, 0xFFFFFFFFu);
             ctx->OMSetDepthStencilState(flat, 0);
             const D3D11_VIEWPORT vp = {0, 0, static_cast<float>(w), static_cast<float>(h), 0, 1};
             ctx->RSSetViewports(1, &vp);
@@ -291,8 +282,8 @@ struct GroundOverlay::Impl {
             ctx->Draw(3, 0);
             v[0] = v[1] = v[2] = nullptr;
             ctx->PSSetShaderResources(0, 3, v);
-        }
-        ctx->OMSetRenderTargets(1, &rtv, dsv);
+            ID3D11RenderTargetView* none = nullptr;
+            ctx->OMSetRenderTargets(1, &none, nullptr);
     }
 
     ~Impl() {
@@ -300,10 +291,16 @@ struct GroundOverlay::Impl {
     }
 };
 
+namespace { GroundOverlay::Impl* s_now = nullptr; }
 GroundOverlay::GroundOverlay() : p_(new Impl) {}
-GroundOverlay::~GroundOverlay() {}
-void GroundOverlay::reset() { p_.reset(new Impl); }
+GroundOverlay::~GroundOverlay() { s_now = nullptr; }
+void GroundOverlay::reset() { s_now = nullptr; p_.reset(new Impl); }
+void GroundOverlay::forTrees(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, unsigned w, unsigned h) {
+    if (s_now && s_now->have) s_now->pass(ctx, rtv, nullptr, w, h, s_now->last);
+}
 void GroundOverlay::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv, unsigned w, unsigned h, const Input& in) {
+    p_->have = false;
+    s_now = p_.get();
     p_->draw(ctx, rtv, dsv, w, h, in);
 }
 
