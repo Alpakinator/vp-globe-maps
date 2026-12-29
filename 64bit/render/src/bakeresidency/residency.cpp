@@ -1635,7 +1635,9 @@ void Residency::beforeDraw(ID3D11DeviceContext* ctx, terrain::Renderer& r, const
         // issue 0409: more tiles without any bake than the burst (a load's first draw, a jump): bake every one of them now,
         // without burst or budgetMs, so the frame has none in the fallback colour, then the ones at the view's edge that
         // the renderer's wider bounds draw too; the stale ones keep the burst below
-        if (p.o.catchUpVisible && static_cast<int64_t>(unbakedBefore) > static_cast<int64_t>(burst)) {
+        // On a globe also when the burst would do: budgetMs ends the burst after a tile or two, and the frame after a jump
+        // drew the others in the fallback colour, a flat purple. A flat map keeps the burst.
+        if (p.o.catchUpVisible && (static_cast<int64_t>(unbakedBefore) > static_cast<int64_t>(burst) || (unbakedBefore && globe::on()))) {
             caughtUp = true;
             for (uint32_t i : p.visible) {
                 if (p.stopped) break;
