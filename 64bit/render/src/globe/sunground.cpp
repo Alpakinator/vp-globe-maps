@@ -23,6 +23,7 @@ namespace {
 
 const float kSun[3] = {0.433013f, -0.25f, 0.866025f};   // the direction of the game's painted shadows
 const int kCoarse = 2;                                   // samples of the height field to a texel
+const int kBlock = 8;                                    // and to a block of the picture of the highest ground around
 
 const char kHead[] = R"(
 cbuffer Sun : register(b0) {
@@ -45,6 +46,7 @@ Texture2D Fog : register(t2);
 Texture2D<uint> Style : register(t3);
 TextureCube Lit[5] : register(t4);
 TextureCube Shade[5] : register(t9);
+Texture2D<float> Highest : register(t14); // in a block of 8 samples and the eight blocks around it
 SamplerState Wrap : register(s0);       // around in x
 SamplerState Smooth : register(s1);
 
@@ -59,6 +61,11 @@ float3 light(TextureCube cube, float3 n) { return cube.SampleLevel(Smooth, n, 0)
 
 float2 sampleAt(float2 cell) { const float Y = cell.y + cNet.y; return float2(64 * (cell.x + Y * 0.5) + 32, (64 * Y + 128) * ROW); }
 
+float highest(float2 p) {
+    const float around = cField.z * 8, x = floor((p.x + 0.5) / 8);
+    return Highest.Load(int3(x - floor(x / around) * around, clamp(floor((p.y / ROW + 0.5) / 8), 0, cField.w * 8 - 1), 0));
+}
+
 // how near (the cosine) the next of the twelve tiles with five sides is
 float five(float3 on) {
     const float up = on.z < 0 ? -1 : 1, half_ = on.z < 0 ? 0.5 : 0;
@@ -72,19 +79,24 @@ float shaded(float2 p, float2 d, float3 on, float3 way) {
     const float reach = 1.1180;
     d *= reach / max(length(d), 1e-4);
     const float rise = reach * cSun.w;
-    float ground = height(p) * cNet.z + cNet.w, lit = 1;
-    [branch] if (five(on) > cos(100 / cEye.w)) {
-        const float3 step_ = normalize(way) * (reach / cEye.w);
-        [loop] for (int k = 1; k <= 40; k++) {
-            ground += rise;
-            const float h = height(sampleAt(latticeOf(normalize(on + step_ * k), cNet.x)));
-            if (ground < h * cNet.z) lit = min(lit, 1 - saturate((h * 255 - 64) / 96));
-        }
-    } else {
-        [loop] for (int k = 1; k <= 40; k++) {
-            ground += rise;
-            const float h = height(p + d * k);
-            if (ground < h * cNet.z) lit = min(lit, 1 - saturate((h * 255 - 64) / 96));
+    const float start = height(p) * cNet.z + cNet.w;
+    float lit = 1;
+    const bool round_ = five(on) > cos(100 / cEye.w);
+    const float3 step_ = normalize(way) * (reach / cEye.w);
+    // eight steps at a time, and only where something near them is high enough
+    [loop] for (int e = 0; e < 5; e++) {
+        const float mid = e * 8 + 4.5;
+        const float3 there = normalize(on + step_ * mid);
+        float2 at = p + d * mid;
+        [branch] if (round_) at = sampleAt(latticeOf(there, cNet.x));
+        const float top = highest(at);
+        [branch] if ((top * 255 > 64 && top * cNet.z > start + rise * (e * 8 + 1)) || (round_ && five(there) > cos(16 / cEye.w))) {
+            [loop] for (int k = e * 8 + 1; k <= e * 8 + 8; k++) {
+                float2 q = p + d * k;
+                [branch] if (round_) q = sampleAt(latticeOf(normalize(on + step_ * k), cNet.x));
+                const float h = height(q);
+                if (start + rise * k < h * cNet.z) lit = min(lit, 1 - saturate((h * 255 - 64) / 96));
+            }
         }
     }
     return 1 - lit;
@@ -104,11 +116,22 @@ float4 ps(float4 pos : SV_Position) : SV_Target {
     const float3 on = l.x * cEast.xyz + l.y * cNorth.xyz + l.z * cUp.xyz;
     const float2 cell = latticeOf(on, N);
 
+    const float2 p = sampleAt(cell);
+    const uint style = Style.Load(int3(fmod(floor(p.x / 64) + cField.z, cField.z), floor(cell.y + cNet.y + 2), 0));
+    if (style < 1 || style > 5) discard;
+    float unseen = 0;               // what was never seen gives nothing away
+    if (cScreen.z > 0) {
+        float2 at = float2(dot(float3(cell, 1), cFog.xyz), dot(float3(cell, 1), cFog2.xyz));
+        const float turn = 5 * N * cFog.x;
+        at.x -= floor(at.x / turn) * turn;
+        unseen = saturate(Fog.SampleLevel(Smooth, at, 0).g);
+        if (unseen >= 1) discard;
+    }
+
     // the flat map's axes here, on the sphere
     const float3 ahead = toSphere(cell + float2(0.02, 0), N);
     const float3 x = normalize(ahead - on * dot(ahead, on)), y = cross(on, x);
     // the slope of the ground, on the flat map
-    const float2 p = sampleAt(cell);
     const float3 n = normalize(float3((height(p - float2(1.5, 0)) - height(p + float2(1.5, 0))) * cNet.z,
                                       (height(p - float2(0, 1.5)) - height(p + float2(0, 1.5))) * cNet.z, 3));
     const float3 world = n.x * x + n.y * y + n.z * on;
@@ -120,9 +143,7 @@ float4 ps(float4 pos : SV_Position) : SV_Target {
     const float2 to = float2(dot(sx, cSun.xyz), dot(sy, cSun.xyz));
     const float dark = shaded(p, to, on, x * to.x + y * to.y);
 
-    const uint style = Style.Load(int3(fmod(floor(p.x / 64) + cField.z, cField.z), floor(cell.y + cNet.y + 2), 0));
     float3 a = 1, b = 1, c = 1;
-    if (style < 1 || style > 5) discard;
     [forcecase] switch (style) {
     case 1: a = light(Lit[0], was); b = light(Lit[0], now); c = light(Shade[0], now); break;
     case 2: a = light(Lit[1], was); b = light(Lit[1], now); c = light(Shade[1], now); break;
@@ -131,12 +152,7 @@ float4 ps(float4 pos : SV_Position) : SV_Target {
     default: a = light(Lit[4], was); b = light(Lit[4], now); c = light(Shade[4], now); break;
     }
     float3 part = pow(max(lerp(b, c, dark), 1e-3) / max(a, 1e-3), 1 / 2.2);     // the picture is as shown on a screen
-    if (cScreen.z > 0) {                                                        // what was never seen gives nothing away
-        float2 at = float2(dot(float3(cell, 1), cFog.xyz), dot(float3(cell, 1), cFog2.xyz));
-        const float turn = 5 * N * cFog.x;
-        at.x -= floor(at.x / turn) * turn;
-        part = lerp(part, 1, saturate(Fog.SampleLevel(Smooth, at, 0).g));
-    }
+    part = lerp(part, 1, unseen);
     return float4(part * 0.5, 1);
 }
 )";
@@ -226,14 +242,14 @@ struct GroundSun::Impl {
     ID3D11RasterizerState* raster = nullptr;
     ID3D11SamplerState *wrap = nullptr, *smooth = nullptr;
     ID3D11Texture2D* copy = nullptr;
-    ID3D11ShaderResourceView *depth = nullptr, *height = nullptr, *style = nullptr;
+    ID3D11ShaderResourceView *depth = nullptr, *height = nullptr, *style = nullptr, *highest = nullptr;
     bool tried = false, ready = false, multi = false, stale = true;
     unsigned told = 0;
     std::string why;
 
     ~Impl() {
         rel(vs); rel(ps[0]); rel(ps[1]); rel(cb); rel(times); rel(flat); rel(raster); rel(wrap); rel(smooth);
-        rel(depth); rel(copy); rel(height); rel(style);
+        rel(depth); rel(copy); rel(height); rel(style); rel(highest);
     }
 
     bool make(ID3D11Device* dev) {
@@ -339,7 +355,7 @@ struct GroundSun::Impl {
     }
 
     bool field(ID3D11Device* dev, const heightfield::HeightGrid& g) {
-        if (stale || !height) {
+        if (stale || !height || !highest) {
             const unsigned w = g.samplesX / kCoarse, h = g.samplesY / kCoarse;
             std::vector<uint16_t> v(static_cast<size_t>(w) * h);
             for (unsigned y = 0; y < h; ++y)
@@ -350,6 +366,21 @@ struct GroundSun::Impl {
                     v[static_cast<size_t>(y) * w + x] = static_cast<uint16_t>(sum / (kCoarse * kCoarse));
                 }
             if (!texture(dev, w, h, DXGI_FORMAT_R16_UNORM, v.data(), w * 2, &height)) return false;
+            const int bw = g.samplesX / kBlock, bh = g.samplesY / kBlock;
+            std::vector<uint8_t> own(static_cast<size_t>(bw) * bh), top(own.size());
+            for (int y = 0; y < bh * kBlock; ++y)
+                for (int x = 0; x < bw * kBlock; ++x) {
+                    uint8_t& o = own[static_cast<size_t>(y / kBlock) * bw + x / kBlock];
+                    o = std::max(o, static_cast<uint8_t>((g.h[static_cast<size_t>(y) * g.samplesX + x] + 256u) / 257u));  // up
+                }
+            for (int y = 0; y < bh; ++y)
+                for (int x = 0; x < bw; ++x) {
+                    uint8_t o = 0;
+                    for (int j = std::max(y - 1, 0); j <= std::min(y + 1, bh - 1); ++j)
+                        for (int i = -1; i <= 1; ++i) o = std::max(o, own[static_cast<size_t>(j) * bw + (x + i + bw) % bw]);
+                    top[static_cast<size_t>(y) * bw + x] = o;
+                }
+            if (!texture(dev, bw, bh, DXGI_FORMAT_R8_UNORM, top.data(), bw, &highest)) return false;
             stale = false;
         }
         std::lock_guard<std::mutex> l(s_lock);
@@ -391,7 +422,7 @@ struct GroundSun::Impl {
             c.field[0] = 1.0f / static_cast<float>(g.samplesX);
             c.field[1] = 1.0f / static_cast<float>(g.samplesY);
             c.field[2] = static_cast<float>(g.mapW);
-            c.field[3] = static_cast<float>(g.mapH);
+            c.field[3] = static_cast<float>(g.samplesY / 64);
             if (fog && fogProj) {
                 double x[3], y[3], u[3], v[3];
                 f.place.toWorld(0, 0, x[0], y[0]);
@@ -426,17 +457,18 @@ struct GroundSun::Impl {
             ctx->VSSetShader(vs, nullptr, 0);
             ctx->PSSetShader(ps[multi], nullptr, 0);
             ctx->PSSetConstantBuffers(0, 1, &cb);
-            ID3D11ShaderResourceView* v[14] = {depth, height, fog, style};
+            ID3D11ShaderResourceView* v[15] = {depth, height, fog, style};
             {
                 std::lock_guard<std::mutex> l(s_lock);
                 std::copy(s_light, s_light + 10, v + 4);
-                ctx->PSSetShaderResources(0, 14, v);
+                v[14] = highest;
+                ctx->PSSetShaderResources(0, 15, v);
             }
             ID3D11SamplerState* const s[2] = {wrap, smooth};
             ctx->PSSetSamplers(0, 2, s);
             ctx->Draw(3, 0);
-            std::fill(v, v + 14, nullptr);
-            ctx->PSSetShaderResources(0, 14, v);
+            std::fill(v, v + 15, nullptr);
+            ctx->PSSetShaderResources(0, 15, v);
             ID3D11RenderTargetView* none = nullptr;
             ctx->OMSetRenderTargets(1, &none, nullptr);
             ctx->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
