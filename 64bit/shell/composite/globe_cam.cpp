@@ -1,0 +1,335 @@
+// globe_cam.cpp - see globe_cam.h
+#include <windows.h>
+#include <intrin.h>
+#include <math.h>
+#include <string.h>
+
+#include "globe_cam.h"
+#include "../common/exe_camera.h"
+#include "../../../CvGameCoreDLL_Expansion2/CvGlobeNet.h"
+
+using GlobeNet::Vec;
+
+namespace {
+
+const int GVS_POSITION = VPCAM_GVS_CAMWORLD + 48;   // the matrix's last row
+const int GVS_BACK = VPCAM_GVS_CAMWORLD + 32;
+const int GVS_GOAL = 0x120;                         // where the camera glides to, x y z
+const int GVS_BOX = 0x154;                          // the box it may be in: min x, max x, min y, max y
+
+const double kJump = 320.0;                         // a goal moved farther than this in a frame is a place, not a pan
+const double kPole = 0.9997;                        // sine of the latitude where a pan north ends: north stays up
+
+typedef float* (WINAPI* ProjectFn)(float* out, const float* v, const void* viewport, const float* proj, const float* view, const float* world);
+typedef float* (WINAPI* LineFn)(float* out, const float* plane, const float* p1, const float* p2);
+ProjectFn s_project;
+LineFn s_line;
+DWORD* s_projectSlot;
+DWORD* s_lineSlot;
+
+struct State
+{
+	bool on;
+	int n;
+	double radius, sx, sy, ox, oy, width;
+	Vec at, goal;                  // sphere points
+	double ax, ay, gx, gy;         // their flat ground points as last left in the EXE
+	double tx, ty;                 // this frame's touching point, and the sphere's axes there
+	Vec east, north, up;
+	double eye[3], cosHorizon;
+	Vec eyeDir;
+	const float* view0;
+	const float* proj;
+	uint32_t moves, jumps;
+};
+State s;
+
+template <class T> T& Mem(uintptr_t a) { return *reinterpret_cast<T*>(a); }
+
+void ToLattice(double x, double y, double& q, double& r)
+{
+	const double Y = ((y + s.oy) / s.sy - 128.0) / 64.0;
+	r = Y - GlobeNet::MARGIN;
+	q = ((x + s.ox) / s.sx - 32.0) / 64.0 - Y * 0.5;
+}
+void ToWorld(double q, double r, double& x, double& y)
+{
+	const double Y = r + GlobeNet::MARGIN;
+	x = (64.0 * (q + Y * 0.5) + 32.0) * s.sx - s.ox;
+	y = (64.0 * Y + 128.0) * s.sy - s.oy;
+}
+Vec Sphere(double x, double y)
+{
+	double q, r;
+	ToLattice(x, y, q, r);
+	return GlobeNet::toSphere(s.n, q, r);
+}
+void Flat(const Vec& p, double& x, double& y)
+{
+	double q, r;
+	GlobeNet::fromSphere(s.n, p, q, r);
+	ToWorld(q, r, x, y);
+	while (x > s.width * 0.5) x -= s.width;
+	while (x < -s.width * 0.5) x += s.width;
+}
+double WrapX(double d) { return d - s.width * floor(d / s.width + 0.5); }
+
+void Axes(const Vec& up, Vec& east, Vec& north)
+{
+	Vec e = GlobeNet::vec(-up.y, up.x, 0);
+	if (GlobeNet::dot(e, e) < 1e-16) e = GlobeNet::vec(0, 1, 0);
+	east = GlobeNet::unit(e);
+	north = GlobeNet::cross(up, east);
+}
+Vec Mix(const Vec& a, double ka, const Vec& b, double kb) { return GlobeNet::vec(a.x * ka + b.x * kb, a.y * ka + b.y * kb, a.z * ka + b.z * kb); }
+
+Vec OffPole(const Vec& p)
+{
+	if (fabs(p.z) <= kPole) return p;
+	const double l = sqrt(p.x * p.x + p.y * p.y), k = sqrt(1 - kPole * kPole);
+	const double z = p.z > 0 ? kPole : -kPole;
+	return l > 1e-12 ? GlobeNet::vec(p.x / l * k, p.y / l * k, z) : GlobeNet::vec(k, 0, z);
+}
+// from p, dx east and dy north along the ground
+Vec Move(const Vec& p, double dx, double dy)
+{
+	const double d = sqrt(dx * dx + dy * dy);
+	if (d < 1e-9) return p;
+	Vec e, n;
+	Axes(p, e, n);
+	const double a = d / s.radius;
+	return GlobeNet::unit(Mix(p, cos(a), Mix(e, dx / d, n, dy / d), sin(a)));
+}
+double Angle(const Vec& a, const Vec& b)
+{
+	const Vec c = GlobeNet::cross(a, b);
+	return atan2(sqrt(GlobeNet::dot(c, c)), GlobeNet::dot(a, b));
+}
+Vec Between(const Vec& a, const Vec& b, double k)
+{
+	const double t = Angle(a, b);
+	if (t < 1e-9) return b;
+	if (t > GlobeNet::PI - 1e-4) return k < 1 ? a : b;
+	return GlobeNet::unit(Mix(a, sin((1 - k) * t), b, sin(k * t)));
+}
+// the middle of a plot, to within a unit: what a look at a plot sets
+bool PlotCentre(double x, double y)
+{
+	double q, r, cx, cy;
+	ToLattice(x, y, q, r);
+	ToWorld(floor(q + 0.5), floor(r + 0.5), cx, cy);
+	return fabs(cx - x) < 1.0 && fabs(cy - y) < 1.0;
+}
+
+void Bend(const float* v, double out[3])
+{
+	const Vec p = Sphere(v[0], v[1]);
+	const double k = s.radius + v[2];
+	out[0] = s.tx + GlobeNet::dot(p, s.east) * k;
+	out[1] = s.ty + GlobeNet::dot(p, s.north) * k;
+	out[2] = GlobeNet::dot(p, s.up) * k - s.radius;
+}
+
+float* WINAPI Project(float* out, const float* v, const void* viewport, const float* proj, const float* view, const float* world)
+{
+	if (!s.on || !v || !out || view < s.view0 || view >= s.view0 + 64 || proj != s.proj) return s_project(out, v, viewport, proj, view, world);
+	double b[3];
+	Bend(v, b);
+	const float f[3] = { (float)b[0], (float)b[1], (float)b[2] };
+	s_project(out, f, viewport, proj, s.view0, world);
+	// behind the globe: well off the screen, where the EXE hides it
+	if (GlobeNet::dot(Sphere(v[0], v[1]), s.eyeDir) < s.cosHorizon) out[0] = out[1] = -100000.0f;
+	return out;
+}
+
+float* WINAPI Line(float* out, const float* plane, const float* p1, const float* p2)
+{
+	// the mouse, not the dragging of the map: that one compares two rays in this same frame and is fine on flat ground
+	static const unsigned char kPick[4] = { 0xF3, 0x0F, 0x10, 0x0D };
+	if (!s.on || memcmp(_ReturnAddress(), kPick, 4) != 0 || plane[0] != 0 || plane[1] != 0 || plane[2] != 1)
+		return s_line(out, plane, p1, p2);
+	const double h = -plane[3], R = s.radius + h;
+	const double o[3] = { p1[0] - s.tx, p1[1] - s.ty, p1[2] + s.radius };
+	double d[3] = { (double)p2[0] - p1[0], (double)p2[1] - p1[1], (double)p2[2] - p1[2] };
+	const double l = sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+	if (!(l > 0)) return s_line(out, plane, p1, p2);
+	for (int i = 0; i < 3; ++i) d[i] /= l;
+	const double b = o[0] * d[0] + o[1] * d[1] + o[2] * d[2];
+	const double c = o[0] * o[0] + o[1] * o[1] + o[2] * o[2] - R * R;
+	const double q2 = b * b - c;
+	out[2] = (float)h;
+	if (q2 < 0 || -b - sqrt(q2) < 0)
+	{
+		// the sky: north of the map's last row, where the EXE finds no plot
+		out[0] = (float)s.tx;
+		out[1] = (float)((64.0 * (GlobeNet::height(s.n) + 6) + 128.0) * s.sy - s.oy);
+		return out;
+	}
+	const double t = -b - sqrt(q2);
+	const double x = (o[0] + d[0] * t) / R, y = (o[1] + d[1] * t) / R, z = (o[2] + d[2] * t) / R;
+	const Vec p = GlobeNet::unit(Mix(Mix(s.east, x, s.north, y), 1, s.up, z));
+	double q, r;
+	GlobeNet::fromSphere(s.n, p, q, r);
+	// the hex under it; beside a cut its cell may be stored across, then the cell's own middle stands for it
+	int iq = (int)floor(q + 0.5), ir = (int)floor(r + 0.5);
+	const int is = (int)floor(-q - r + 0.5);
+	const double dq = fabs(iq - q), dr = fabs(ir - r), ds = fabs(is + q + r);
+	if (dq > dr && dq > ds) iq = -ir - is;
+	else if (dr > ds) ir = -iq - is;
+	int cx, cy, turn, cq, cr;
+	GlobeNet::canonical(s.n, iq, ir, cx, cy, turn);
+	GlobeNet::toLattice(cx, cy, cq, cr);
+	double wx, wy;
+	if (cr == ir && (cq - iq) % (5 * s.n) == 0) ToWorld(q + (cq - iq), r, wx, wy);
+	else ToWorld(cq, cr, wx, wy);
+	out[0] = (float)wx;
+	out[1] = (float)wy;
+	return out;
+}
+
+DWORD* FindSlot(uintptr_t base, const char* dll, const char* name)
+{
+	const IMAGE_NT_HEADERS* nt = (const IMAGE_NT_HEADERS*)(base + ((const IMAGE_DOS_HEADER*)base)->e_lfanew);
+	const IMAGE_DATA_DIRECTORY& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+	if (!dir.VirtualAddress) return nullptr;
+	for (const IMAGE_IMPORT_DESCRIPTOR* d = (const IMAGE_IMPORT_DESCRIPTOR*)(base + dir.VirtualAddress); d->Name; ++d)
+	{
+		if (_strnicmp((const char*)(base + d->Name), dll, strlen(dll)) != 0 || !d->OriginalFirstThunk) continue;
+		const DWORD* names = (const DWORD*)(base + d->OriginalFirstThunk);
+		DWORD* slots = (DWORD*)(base + d->FirstThunk);
+		for (int i = 0; names[i]; ++i)
+			if (!IMAGE_SNAP_BY_ORDINAL32(names[i]) && strcmp((const char*)(base + names[i] + 2), name) == 0) return &slots[i];
+	}
+	return nullptr;
+}
+bool Put(DWORD* slot, DWORD value)
+{
+	DWORD old;
+	if (!VirtualProtect(slot, 4, PAGE_READWRITE, &old)) return false;
+	InterlockedExchange((volatile LONG*)slot, (LONG)value);
+	VirtualProtect(slot, 4, old, &old);
+	return true;
+}
+
+}  // namespace
+
+bool GlobeCam_Install(uintptr_t base, void (*log)(const char* fmt, ...))
+{
+	if (s_projectSlot) return true;
+	__try
+	{
+		DWORD* a = FindSlot(base, "d3dx9_", "D3DXVec3Project");
+		DWORD* b = FindSlot(base, "d3dx9_", "D3DXPlaneIntersectLine");
+		if (!a || !b || !*a || !*b) { log("globe camera: import slots not found: the mouse and the flags stay flat"); return false; }
+		s_project = (ProjectFn)*a;
+		s_line = (LineFn)*b;
+		if (!Put(a, (DWORD)&Project)) { log("globe camera: the import slots cannot be written"); return false; }
+		if (!Put(b, (DWORD)&Line)) { Put(a, (DWORD)s_project); log("globe camera: the import slots cannot be written"); return false; }
+		s_projectSlot = a;
+		s_lineSlot = b;
+		log("globe camera: the mouse and the flags follow the globe");
+		return true;
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) { log("globe camera: exception 0x%08X at the import slots", GetExceptionCode()); return false; }
+}
+
+void GlobeCam_Uninstall()
+{
+	__try
+	{
+		if (s_projectSlot && *s_projectSlot == (DWORD)&Project) Put(s_projectSlot, (DWORD)s_project);
+		if (s_lineSlot && *s_lineSlot == (DWORD)&Line) Put(s_lineSlot, (DWORD)s_line);
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) {}
+	s_projectSlot = s_lineSlot = nullptr;
+	s.on = false;
+}
+
+void GlobeCam_OnViews(const GlobeCamEnv& e)
+{
+	const int n = e.n;
+	if (n < GlobeNet::MIN_N || n > GlobeNet::MAX_N || e.samplesX != 64u * GlobeNet::width(n) || e.samplesY != 64u * (GlobeNet::height(n) + 4))
+	{
+		if (s.on) e.log("globe camera: off");
+		s.on = false;
+		return;
+	}
+	s.sx = e.grid[0]; s.sy = e.grid[1]; s.ox = e.grid[3]; s.oy = e.grid[4];
+	s.width = 64.0 * GlobeNet::width(n) * s.sx;
+	s.view0 = e.view0;
+	s.proj = e.proj;
+	float* pos = &Mem<float>(e.gvs + GVS_POSITION);
+	float* goal = &Mem<float>(e.gvs + GVS_GOAL);
+	const float* back = &Mem<float>(e.gvs + GVS_BACK);
+	if (!(back[2] > 0.05f)) { s.on = false; return; }        // a view that never meets the ground
+	const double lx = back[0] / back[2], ly = back[1] / back[2];
+	const double ax = pos[0] - lx * pos[2], ay = pos[1] - ly * pos[2];
+	const double gx = goal[0] - lx * goal[2], gy = goal[1] - ly * goal[2];
+
+	if (!s.on || s.n != n)
+	{
+		s.n = n;
+		s.radius = GlobeNet::radius(n);
+		s.at = OffPole(Sphere(ax, ay));
+		s.goal = OffPole(Sphere(gx, gy));
+		s.on = true;
+		e.log("globe camera: on, GP(%d,0), radius %.1f", n, s.radius);
+	}
+	else
+	{
+		const double dx = WrapX(gx - s.gx), dy = gy - s.gy, d = sqrt(dx * dx + dy * dy);
+		if (d > 0.02)
+		{
+			if (d > kJump || (d > 40 && PlotCentre(gx, gy))) { s.goal = Sphere(gx, gy); s.jumps++; }
+			else { s.goal = Move(s.goal, dx, dy); s.moves++; }
+			s.goal = OffPole(s.goal);
+		}
+		// how much of its way to the goal the EXE let the camera go
+		const double vx = WrapX(gx - s.ax), vy = gy - s.ay, w = vx * vx + vy * vy;
+		const double ex = WrapX(ax - s.ax), ey = ay - s.ay;
+		double k = w > 1e-6 ? (ex * vx + ey * vy) / w : 1;
+		k = k < 0 ? 0 : k > 1 ? 1 : k;
+		if (ex * ex + ey * ey > 1e-8 || w <= 1e-6) s.at = Between(s.at, s.goal, k);
+	}
+
+	// back to the net: the camera at its point, the goal as far and in the direction it really is
+	double nx, ny;
+	Flat(s.at, nx, ny);
+	Axes(s.at, s.east, s.north);
+	const double a = Angle(s.at, s.goal) * s.radius;
+	double hx = nx, hy = ny;
+	if (a > 0.01)
+	{
+		const double te = GlobeNet::dot(s.goal, s.east), tn = GlobeNet::dot(s.goal, s.north), tl = sqrt(te * te + tn * tn);
+		if (tl > 1e-9) { hx += a * te / tl; hy += a * tn / tl; }
+	}
+	if (fabs(nx - ax) > 0.01 || fabs(ny - ay) > 0.01)
+	{
+		pos[0] = (float)(nx + lx * pos[2]);
+		pos[1] = (float)(ny + ly * pos[2]);
+	}
+	if (fabs(hx - gx) > 0.01 || fabs(hy - gy) > 0.01)
+	{
+		goal[0] = (float)(hx + lx * goal[2]);
+		goal[1] = (float)(hy + ly * goal[2]);
+	}
+	s.ax = pos[0] - lx * pos[2]; s.ay = pos[1] - ly * pos[2];
+	s.gx = goal[0] - lx * goal[2]; s.gy = goal[1] - ly * goal[2];
+	float* box = &Mem<float>(e.gvs + GVS_BOX);
+	box[0] = box[2] = -1e6f;
+	box[1] = box[3] = 1e6f;
+
+	// the view the EXE computed from the old position: the same turn, the new place
+	const float* m = &Mem<float>(e.gvs + VPCAM_GVS_CAMWORLD);
+	for (int c = 0; c < 3; ++c)
+		e.view0[12 + c] = (float)-((double)pos[0] * m[c * 4] + (double)pos[1] * m[c * 4 + 1] + (double)pos[2] * m[c * 4 + 2]);
+
+	// this frame's place of the sphere, for the mouse and the flags; the same as the renderer takes from this view
+	s.tx = s.ax; s.ty = s.ay;
+	s.up = Sphere(s.tx, s.ty);
+	Axes(s.up, s.east, s.north);
+	const double cx = pos[0] - s.tx, cy = pos[1] - s.ty, cz = pos[2] + s.radius, cl = sqrt(cx * cx + cy * cy + cz * cz);
+	s.eyeDir = GlobeNet::unit(Mix(Mix(s.east, cx, s.north, cy), 1, s.up, cz));
+	const double rise = acos(s.radius / (s.radius + 25.0));   // a flag stands a little above the ground
+	s.cosHorizon = cl > s.radius ? cos(acos(s.radius / cl) + rise) : -1;
+}

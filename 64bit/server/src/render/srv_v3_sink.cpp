@@ -2,6 +2,7 @@
 // shell/server/shell_server.cpp at commit b4f7748; that file is unchanged).
 #include "srv_v3_sink.h"
 #include "ring_common.h"
+#include "c5r/globe/globe.h"
 #include <dxgi1_2.h>
 #include <vector>
 
@@ -341,6 +342,7 @@ void V3Sink::tick(int64_t nowQpc)
 		return;
 	const int64_t now = nowQpc ? nowQpc : Qpc();
 	InterlockedExchange64(&m_hdr->heartbeatQpc, now);
+	m_hdr->globe = static_cast<uint32_t>(c5r::globe::announced());   // the compositor moves the camera on the globe
 	if(m_frame)
 		VPFRAME_SERVER(m_frame)->heartbeatQpc = now;
 	// resize request from the client (shell_server.cpp wmain)

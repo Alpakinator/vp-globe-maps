@@ -67,7 +67,7 @@ struct VPShellHeader
 	volatile uint32_t reqHeight;
 	volatile uint32_t ackSeq;       // server: last reqSeq it acted on
 	volatile uint32_t clientPid;
-	uint32_t pad1;
+	volatile uint32_t globe;        // server: N of the globe map being played, 0 on a flat map
 	volatile uint64_t clientLuid;   // adapter LUID of the client's device (diagnostics)
 	volatile int64_t clientFramesConsumed;
 };

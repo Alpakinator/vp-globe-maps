@@ -1,0 +1,29 @@
+// globe_cam.h - globe maps: the camera, the mouse and the flags on the sphere.
+//
+// The EXE's camera glides over a flat map. On a globe this module keeps the two sphere points the camera means - the
+// one in the middle of the view and the one it glides to - and moves them the way the EXE moved its flat ones: a pan to
+// the right goes east from there, a jump to a plot goes to that cell. Then it writes back the flat places of those
+// sphere points, so the EXE (and everything that reads its camera) stands on the net where the globe is looked at.
+// The mouse's ray is met with the sphere, and the places of flags and banners are bent before they are projected.
+//
+// It writes the camera object's position and goal (heap), the view matrix the EXE has just computed from them, and two
+// import slots; no code.
+#pragma once
+#include <stdint.h>
+
+struct GlobeCamEnv
+{
+	uintptr_t gvs;                   // the EXE's view state (its camera checked by the caller)
+	float* view0;                    // the EXE's view matrix of the camera
+	const float* proj;
+	const float* grid;               // sx, sy, height scale, ox, oy
+	uint32_t samplesX, samplesY;
+	int n;                           // the globe's size as the server announced it, 0 flat
+	void (*log)(const char* fmt, ...);
+};
+
+// The EXE has computed its views for a frame (its main thread), before anything uses them.
+void GlobeCam_OnViews(const GlobeCamEnv& env);
+// The two import slots; once. False: the reason is logged and nothing is changed.
+bool GlobeCam_Install(uintptr_t exeBase, void (*log)(const char* fmt, ...));
+void GlobeCam_Uninstall();

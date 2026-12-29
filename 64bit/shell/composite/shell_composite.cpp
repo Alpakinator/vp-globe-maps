@@ -64,6 +64,7 @@
 #include "cut_tap.h"         // ticket 4553: the cut-mask tap (the EXE's plot mask grid 0xBA392C into a section per change)
 #include "fow_models.h"      // ticket 0339: the server's fog mask behind the white handle for the EXE's model draws
 #include "unit_filter.h"     // epic 0040, issue 4752: the unit-draw filter (the EXE's pass-0 unit draws dropped while the server draws units)
+#include "globe_cam.h"
 #include "farm_guard.h"      // ticket 0527: the farm builder guard (the builder's listener word; the free-list check after each call)
 #include "landmark_box.h"    // ticket 0792: the EXE's landmark cull box under the patch (the views listener's node word)
 #include "minimap_copy.h"    // ticket 5200 (epic 0377, R2): the minimap texture probe (minimap_probe, TEST ONLY)
@@ -1558,8 +1559,31 @@ static inline bool LsRows() { return g_lsOn && g_cfg.lockstepProbe; }
 static volatile LONG g_lkWant;           // the render thread's verdict at its last Present: publish at UpdateViews
 static void SafeLkPublishAtUv();         // below (lockstep section)
 
+// Globe maps: the camera moved on the sphere (globe_cam.h), after the EXE wrote its views and before it uses them.
+static void GlobeOnViews()
+{
+	static bool s_dead;
+	if (s_dead || !g_hdr || g_hdr->magic != VPSHELL_MAGIC) return;
+	__try
+	{
+		const uint32_t app = CamRd<uint32_t>(CamA(VPCAM_VA_APP));
+		const uint32_t gvs = app ? CamRd<uint32_t>(app + VPCAM_APP_GVS) : 0;
+		if (!gvs || CamRd<uint32_t>(gvs + VPCAM_GVS_FCAMERA) != (uint32_t)CamA(VPCAM_VA_FCAM_VTBL) ||
+			CamRd<uint32_t>(gvs + VPCAM_GVS_VIEWMODE) != 1) return;
+		const uintptr_t grid = CamA(VPCAM_VA_GRID);
+		const bool ready = CamRd<uint32_t>(CamA(VPCAM_VA_GRIDPTR)) == (uint32_t)grid && CamRd<uint8_t>(grid + VPCAM_GRID_READY) == 1;
+		const int n = ready ? (int)g_hdr->globe : 0;
+		if (n && !GlobeCam_Install(g_exeBase, Log)) { s_dead = true; return; }
+		GlobeCamEnv e = { gvs, (float*)CamA(VPCAM_VA_VIEW), (const float*)CamA(VPCAM_VA_PROJ), (const float*)(grid + VPCAM_GRID_SX),
+			CamRd<uint32_t>(grid + VPCAM_GRID_SAMPLES_X), CamRd<uint32_t>(grid + VPCAM_GRID_SAMPLES_Y), n, Log };
+		GlobeCam_OnViews(e);
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) { AsanAfterSeh(); s_dead = true; Log("globe camera: EXCEPTION 0x%08X - off", GetExceptionCode()); }
+}
+
 static void* WINAPI LsInvDetour(void* out, float* det, const void* m)
 {
+	if ((uintptr_t)out == g_lsInvView0 && (uintptr_t)_ReturnAddress() == g_lsRetUv) GlobeOnViews();
 	void* r = g_lsInvTr(out, det, m);
 	if ((uintptr_t)out == g_lsInvView0 && (uintptr_t)_ReturnAddress() == g_lsRetUv)
 	{
