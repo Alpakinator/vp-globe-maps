@@ -8,8 +8,11 @@ if not Map.SetMinimapPanel then return; end
 local WORLD_VIEW = "/InGame/WorldView/";
 local OPTIONS_MENU = "/InGame/GameMenu/OptionsMenu_InGame/";
 local STOCK_WIDTH, STOCK_HEIGHT = 320, 190;  -- the picture of the game's own panel
-local AREA = STOCK_WIDTH * STOCK_HEIGHT;
-local TURN_BUTTON_MIN = 264;                 -- its longest texts still fit
+local SCALE = 0.8;                           -- of its sides
+local AREA = STOCK_WIDTH * STOCK_HEIGHT * SCALE * SCALE;
+local TURN_BUTTON_MIN = 0;                   -- narrower than the picture it never gets
+local TURN_TEXT_MARGIN = 24;                 -- left and right of its text together
+local TURN_FONTS = { "TwCenMT24", "TwCenMT22", "TwCenMT20", "TwCenMT18", "TwCenMT16" };
 local FLAT, GLOBE, WORLD = 0, 1, 2;
 local DRAG_FROM = 4;                         -- pixels: less is a click
 
@@ -111,6 +114,29 @@ local function Start(minimap)
 		Controls.Second:ChangeParent(ContextPtr);
 	end
 
+	-- a text too long for the turn button is written smaller, and the longest on two lines
+	local turnText = Named("ActionInfoPanel/EndTurnText");
+	local function FitTurnText()
+		if not turnText then return; end
+		local room = turnButton:GetSizeX() - TURN_TEXT_MARGIN;
+		turnText:SetWrapWidth(1000);
+		local fits = false;
+		for _, font in ipairs(TURN_FONTS) do
+			turnText:SetFontByName(font);
+			fits = turnText:GetSizeX() <= room;
+			if fits then break; end
+		end
+		if not fits then
+			turnText:SetFontByName("TwCenMT14");
+			turnText:SetWrapWidth(room);
+		end
+		turnText:ReprocessAnchoring();
+	end
+	-- these come after the panel's own listeners, which set the text
+	Events.SerialEventEndTurnDirty.Add(FitTurnText);
+	Events.RemotePlayerTurnEnd.Add(FitTurnText);
+	Events.ActivePlayerTurnEnd.Add(FitTurnText);
+
 	local function Layout(width, height)
 		local dx, dy = width - STOCK_WIDTH, height - STOCK_HEIGHT;
 		minimap:SetSizeVal(width, height);
@@ -132,6 +158,7 @@ local function Start(minimap)
 			place.control:SetSizeVal(place.width + narrower, place.height);
 			place.control:ReprocessAnchoring();
 		end
+		FitTurnText();
 		if stackEUI then
 			stackEUI:CalculateSize();
 			stackEUI:ReprocessAnchoring();
