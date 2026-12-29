@@ -12,7 +12,7 @@ local SCALE = 0.8;                           -- of its sides
 local AREA = STOCK_WIDTH * STOCK_HEIGHT * SCALE * SCALE;
 local TURN_BUTTON_MIN = 0;                   -- narrower than the picture it never gets
 local TURN_TEXT_MARGIN = 24;                 -- left and right of its text together
-local TURN_FONTS = { "TwCenMT24", "TwCenMT22", "TwCenMT20", "TwCenMT18", "TwCenMT16", "TwCenMT14" };
+local TURN_FONTS = { "TwCenMT24", "TwCenMT22", "TwCenMT20", "TwCenMT18", "TwCenMT16" };
 local FLAT, GLOBE, WORLD = 0, 1, 2;
 local DRAG_FROM = 4;                         -- pixels: less is a click
 
@@ -114,13 +114,21 @@ local function Start(minimap)
 		Controls.Second:ChangeParent(ContextPtr);
 	end
 
-	-- a text too long for the turn button is written smaller
+	-- a text too long for the turn button is written smaller, and the longest on two lines
 	local turnText = Named("ActionInfoPanel/EndTurnText");
 	local function FitTurnText()
 		if not turnText then return; end
+		local room = turnButton:GetSizeX() - TURN_TEXT_MARGIN;
+		turnText:SetWrapWidth(1000);
+		local fits = false;
 		for _, font in ipairs(TURN_FONTS) do
 			turnText:SetFontByName(font);
-			if turnText:GetSizeX() <= turnButton:GetSizeX() - TURN_TEXT_MARGIN then break; end
+			fits = turnText:GetSizeX() <= room;
+			if fits then break; end
+		end
+		if not fits then
+			turnText:SetFontByName("TwCenMT14");
+			turnText:SetWrapWidth(room);
 		end
 		turnText:ReprocessAnchoring();
 	end
