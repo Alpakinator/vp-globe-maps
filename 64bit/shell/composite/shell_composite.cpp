@@ -1498,6 +1498,7 @@ static void CamOnPresent()
 	uint32_t st;
 	if (!CamReadForPublish(b, now, st)) return;
 	b.flags = (b.flags & ~VPCAM_FLAG_NO_WORLD) | (LsNoWorld(st) ? VPCAM_FLAG_NO_WORLD : 0u);   // ticket 5819
+	if (b.flags & VPCAM_FLAG_NO_WORLD) InterlockedExchange(&g_globeScene, 0);   // globe maps: a leader's room is not on the globe; the next world update turns it on
 	b.frameStamp = stamp;
 	CamWriteBlock(cb, b);
 	LkPresentPublished(stamp, st);                          // issue 3304: the publish block (source VPPUB_PRESENT), no wait

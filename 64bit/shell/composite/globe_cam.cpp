@@ -20,6 +20,7 @@ const int GVS_GOAL = 0x120;                         // where the camera glides t
 const int GVS_BOX = 0x154;                          // the box it may be in: min x, max x, min y, max y
 
 const int VIEW_BOX_MIN = 0x850 / 4, VIEW_BOX_MAX = 0x880 / 4;   // floats from the views to the ground box of view 0
+const int VIEW_PLANES = 0x200 / 4;                       // and to the sides of each view: four views of six planes (n, d), n*p + d >= 0 inside
 
 const double kJump = 320.0;                         // a goal moved farther than this in a frame is a place, not a pan
 const double kPole = 0.9997;                        // sine of the latitude where a pan north ends: north stays up
@@ -392,6 +393,24 @@ void GlobeCam_AfterViews(const float min[3], const float max[3])
 	__except (EXCEPTION_EXECUTE_HANDLER) {}
 }
 
+// What the EXE leaves out (effects, smoke) it leaves out by the sides of its views, but what stands beside the camera on the
+// globe can be far away on the net: nothing is outside them. Before the EXE hands its views on, which copies them.
+static void OpenSides(float* side, void (*log)(const char* fmt, ...))
+{
+	static bool s_told;
+	for (int i = 0; i < 24; ++i)
+	{
+		const float* const p = side + 4 * i;
+		const float l = p[0] * p[0] + p[1] * p[1] + p[2] * p[2];
+		if (l == 0 || (l > 0.99f && l < 1.01f)) continue;        // 0: a view not in use
+		if (!s_told) log("globe camera: LOUD: the view's sides are not where they should be: effects beside the net's cuts can be missing");
+		s_told = true;
+		return;
+	}
+	for (int i = 0; i < 24; ++i)
+		if (side[4 * i] != 0 || side[4 * i + 1] != 0 || side[4 * i + 2] != 0) side[4 * i + 3] = 1e7f;
+}
+
 void GlobeCam_OnViews(const GlobeCamEnv& e)
 {
 	const int n = e.n;
@@ -471,6 +490,8 @@ void GlobeCam_OnViews(const GlobeCamEnv& e)
 	const float* m = &Mem<float>(e.gvs + VPCAM_GVS_CAMWORLD);
 	for (int c = 0; c < 3; ++c)
 		e.view0[12 + c] = (float)-((double)pos[0] * m[c * 4] + (double)pos[1] * m[c * 4 + 1] + (double)pos[2] * m[c * 4 + 2]);
+
+	OpenSides(e.view0 + VIEW_PLANES, e.log);
 
 	// this frame's place of the sphere, for the mouse and the flags; the same as the renderer takes from this view
 	s.tx = s.ax; s.ty = s.ay;
