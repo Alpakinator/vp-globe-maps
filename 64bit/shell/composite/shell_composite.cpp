@@ -66,6 +66,7 @@
 #include "unit_filter.h"     // epic 0040, issue 4752: the unit-draw filter (the EXE's pass-0 unit draws dropped while the server draws units)
 #include "globe_cam.h"
 #include "globe_overlay.h"
+#include "globe_scene.h"
 #include "farm_guard.h"      // ticket 0527: the farm builder guard (the builder's listener word; the free-list check after each call)
 #include "landmark_box.h"    // ticket 0792: the EXE's landmark cull box under the patch (the views listener's node word)
 #include "minimap_copy.h"    // ticket 5200 (epic 0377, R2): the minimap texture probe (minimap_probe, TEST ONLY)
@@ -857,6 +858,7 @@ static void ReleaseAll(const char* why)
 	WaterTap_Shutdown(why);  // epic 3600, issue 3603
 	OverlayTap_Shutdown(why);   // epic 0167, issue 3703
 	GlobeOverlay_Shutdown();
+	GlobeScene_Shutdown();
 	DecalTap_Shutdown(why);     // epic 0166, issue 4102
 	ShadowTap_Shutdown(why);    // epic 0169, issue 4304
 	IceTap_Shutdown(why);       // epic 0169, issue 4307
@@ -1583,6 +1585,8 @@ static void GlobeOnViews()
 		double px = 0, py = 0, fx = 0, fy = 0;
 		GlobeCam_OverlayWindow(w, px, py, fx, fy);
 		GlobeOverlay_SetFrame(g_dev, w, px, py, fx, fy, Log);
+		GlobeSceneConstants sc;
+		GlobeScene_SetFrame(g_dev, g_exeBase, GlobeCam_SceneConstants(sc) ? &sc : nullptr, Log);
 	}
 	__except (EXCEPTION_EXECUTE_HANDLER) { AsanAfterSeh(); s_dead = true; Log("globe camera: EXCEPTION 0x%08X - off", GetExceptionCode()); }
 }
@@ -4547,13 +4551,13 @@ template <int V> static HRESULT STDMETHODCALLTYPE D_CreateVS(ID3D11Device* d, co
 template <int V> static HRESULT STDMETHODCALLTYPE D_CreatePS(ID3D11Device* d, const void* b, SIZE_T n, ID3D11ClassLinkage* l, ID3D11PixelShader** o) { return UnitFilter_CreatePS((PFN_UfCreatePS)g_tr[H_CREATE_PS][V], d, b, n, l, o); }
 template <int V> static void STDMETHODCALLTYPE D_VSSet(ID3D11DeviceContext* c, ID3D11VertexShader* s, ID3D11ClassInstance* const* i, UINT n) { UnitFilter_VSSet((PFN_UfVSSet)g_tr[H_VSSET][V], c, s, i, n); }
 template <int V> static void STDMETHODCALLTYPE D_PSSet(ID3D11DeviceContext* c, ID3D11PixelShader* s, ID3D11ClassInstance* const* i, UINT n) { UnitFilter_PSSet((PFN_UfPSSet)g_tr[H_PSSET][V], c, s, i, n); }
-template <int V> static void STDMETHODCALLTYPE D_DrawII(ID3D11DeviceContext* c, UINT a, UINT b, UINT s, INT v, UINT si) { if (!GlobeOverlay_Draw((PFN_GoDrawII)g_tr[H_DRAW_II][V], c, a, b, s, v, si)) UnitFilter_DrawII((PFN_UfDrawII)g_tr[H_DRAW_II][V], c, a, b, s, v, si); }
-template <int V> static void STDMETHODCALLTYPE D_DrawI(ID3D11DeviceContext* c, UINT a, UINT s, INT v) { UnitFilter_DrawI((PFN_UfDrawI)g_tr[H_DRAW_I][V], c, a, s, v); }
-template <int V> static void STDMETHODCALLTYPE D_Draw(ID3D11DeviceContext* c, UINT a, UINT s) { UnitFilter_Draw((PFN_UfDraw)g_tr[H_DRAW][V], c, a, s); }
-template <int V> static void STDMETHODCALLTYPE D_DrawInst(ID3D11DeviceContext* c, UINT a, UINT b, UINT s, UINT si) { UnitFilter_DrawInst((PFN_UfDrawInst)g_tr[H_DRAW_INST][V], c, a, b, s, si); }
-template <int V> static void STDMETHODCALLTYPE D_DrawIIInd(ID3D11DeviceContext* c, ID3D11Buffer* b, UINT o) { UnitFilter_DrawIIIndirect((PFN_UfDrawIndirect)g_tr[H_DRAW_IIIND][V], c, b, o); }
-template <int V> static void STDMETHODCALLTYPE D_DrawInstInd(ID3D11DeviceContext* c, ID3D11Buffer* b, UINT o) { UnitFilter_DrawInstIndirect((PFN_UfDrawIndirect)g_tr[H_DRAW_INSTIND][V], c, b, o); }
-template <int V> static void STDMETHODCALLTYPE D_DrawAuto(ID3D11DeviceContext* c) { UnitFilter_DrawAuto((PFN_UfDrawAuto)g_tr[H_DRAW_AUTO][V], c); }
+template <int V> static void STDMETHODCALLTYPE D_DrawII(ID3D11DeviceContext* c, UINT a, UINT b, UINT s, INT v, UINT si) { if (GlobeOverlay_Draw((PFN_GoDrawII)g_tr[H_DRAW_II][V], c, a, b, s, v, si)) return; GlobeSceneDraw on(c); UnitFilter_DrawII((PFN_UfDrawII)g_tr[H_DRAW_II][V], c, a, b, s, v, si); }
+template <int V> static void STDMETHODCALLTYPE D_DrawI(ID3D11DeviceContext* c, UINT a, UINT s, INT v) { GlobeSceneDraw on(c); UnitFilter_DrawI((PFN_UfDrawI)g_tr[H_DRAW_I][V], c, a, s, v); }
+template <int V> static void STDMETHODCALLTYPE D_Draw(ID3D11DeviceContext* c, UINT a, UINT s) { GlobeSceneDraw on(c); UnitFilter_Draw((PFN_UfDraw)g_tr[H_DRAW][V], c, a, s); }
+template <int V> static void STDMETHODCALLTYPE D_DrawInst(ID3D11DeviceContext* c, UINT a, UINT b, UINT s, UINT si) { GlobeSceneDraw on(c); UnitFilter_DrawInst((PFN_UfDrawInst)g_tr[H_DRAW_INST][V], c, a, b, s, si); }
+template <int V> static void STDMETHODCALLTYPE D_DrawIIInd(ID3D11DeviceContext* c, ID3D11Buffer* b, UINT o) { GlobeSceneDraw on(c); UnitFilter_DrawIIIndirect((PFN_UfDrawIndirect)g_tr[H_DRAW_IIIND][V], c, b, o); }
+template <int V> static void STDMETHODCALLTYPE D_DrawInstInd(ID3D11DeviceContext* c, ID3D11Buffer* b, UINT o) { GlobeSceneDraw on(c); UnitFilter_DrawInstIndirect((PFN_UfDrawIndirect)g_tr[H_DRAW_INSTIND][V], c, b, o); }
+template <int V> static void STDMETHODCALLTYPE D_DrawAuto(ID3D11DeviceContext* c) { GlobeSceneDraw on(c); UnitFilter_DrawAuto((PFN_UfDrawAuto)g_tr[H_DRAW_AUTO][V], c); }
 // ticket 4874: the model tap's detours (bodies in unit_filter.cpp)
 template <int V> static HRESULT STDMETHODCALLTYPE D_CreateBuf(ID3D11Device* d, const D3D11_BUFFER_DESC* bd, const D3D11_SUBRESOURCE_DATA* sd, ID3D11Buffer** o) { return UnitFilter_CreateBuffer((PFN_UfCreateBuffer)g_tr[H_CREATE_BUF][V], d, bd, sd, o); }
 template <int V> static HRESULT STDMETHODCALLTYPE D_CreateTex2D(ID3D11Device* d, const D3D11_TEXTURE2D_DESC* td, const D3D11_SUBRESOURCE_DATA* sd, ID3D11Texture2D** o) { return UnitFilter_CreateTexture2D((PFN_UfCreateTex2D)g_tr[H_CREATE_TEX2D][V], d, td, sd, o); }
@@ -5163,6 +5167,14 @@ static bool IsMsScene(ID3D11RenderTargetView* rtv, const D3D11_RENDER_TARGET_VIE
 // only live match was the AI leader screen's own FP16 target (2554x1411, format 10) and depth, so the server's world was
 // drawn into the leader room and the texture stayed latched as the scene for the rest of the process (16.12). A game
 // that drew its map that way would get 0813's no-insertion line and popup, which name the cause.
+static bool IsSceneTarget(ID3D11RenderTargetView* rtv)
+{
+	if (!rtv) return false;
+	if (IsBackBuffer(rtv)) return true;
+	D3D11_RENDER_TARGET_VIEW_DESC d;
+	rtv->GetDesc(&d);
+	return IsMsScene(rtv, d);
+}
 static bool IsSsScene(ID3D11RenderTargetView*) { return false; }   // the rule's bind test, kept as never-true so the bind line
                                                                     // stays as it is on the C5 cut (0844 cherry-picks onto 7b58a8214)
 
@@ -6498,6 +6510,7 @@ static void Do_OMSet(PFN_OMSetRT tr, ID3D11DeviceContext* c, UINT n, ID3D11Rende
 	{
 		if (c == g_ctx) OnOMSet(n, rtvs, dsv); else OnDefOMSet(c, n, rtvs, dsv);
 		GlobeOverlay_OnOMSet(c, n, rtvs);
+		if (g_globeScene) GlobeScene_OnOMSet(c, n && rtvs && dsv && IsSceneTarget(rtvs[0]));
 		if (g_cfg.bakeTap && c == g_ctx) BakeTap_OnOMSet(c, n, rtvs, dsv);   // epic 3200, issue 3204
 		if (g_cfg.overlayTap) OverlayTap_OnOMSet(c, n, rtvs);   // epic 0167, issue 3703 (verify mode only; one flag test otherwise)
 	}
@@ -6540,6 +6553,7 @@ static HRESULT Do_Finish(PFN_Finish tr, ID3D11DeviceContext* c, BOOL restore, ID
 		__except (EXCEPTION_EXECUTE_HANDLER) { AsanAfterSeh(); InterlockedExchange(&g_disabled, 1); Log("EXCEPTION 0x%08X in the depth probe (FinishCommandList) - composite disabled", GetExceptionCode()); }
 	}
 	HRESULT hr = tr(c, restore, out);
+	if (!restore && g_globeScene) GlobeScene_OnReset(c);
 	if (!restore) UnitFilter_OnStateReset(c);   // issue 4752: the deferred context's state is now the default (no shaders)
 	if (SUCCEEDED(hr) && out && *out) UnitFilter_OnFinishList(c, *out);   // ticket 4874: the context's model records go with the list
 	if (t_inComposite || FAILED(hr) || !out || !*out) return hr;
@@ -6567,6 +6581,7 @@ static void Do_Exec(PFN_ExecCL tr, ID3D11DeviceContext* c, ID3D11CommandList* cl
 {
 	UnitFilter_OnExecuteList(c, cl);            // ticket 4874: the list's model records take their place in the frame (before it runs)
 	Do_ExecInner(tr, c, cl, restore);
+	if (!restore && g_globeScene) GlobeScene_OnReset(c);
 	if (!restore) UnitFilter_OnStateReset(c);   // issue 4752: the context's state is now the default (no shaders)
 }
 

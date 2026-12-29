@@ -6,6 +6,7 @@
 
 #include "globe_cam.h"
 #include "globe_overlay.h"
+#include "globe_scene.h"
 #include "../common/exe_camera.h"
 #include "../../../CvGameCoreDLL_Expansion2/CvGlobeNet.h"
 
@@ -287,6 +288,70 @@ void GlobeCam_OverlayWindow(GlobeOverlayWindow& w, double& perX, double& perY, d
 	w.sy = 2 / (hi[1] - lo[1]);
 	w.tx = -(hi[0] + lo[0]) / (hi[0] - lo[0]);
 	w.ty = -(hi[1] + lo[1]) / (hi[1] - lo[1]);
+}
+
+static bool Invert(const double m[16], double out[16])
+{
+	double a[4][8];
+	for (int i = 0; i < 4; ++i)
+		for (int j = 0; j < 4; ++j) { a[i][j] = m[i * 4 + j]; a[i][4 + j] = i == j; }
+	for (int c = 0; c < 4; ++c)
+	{
+		int p = c;
+		for (int i = c + 1; i < 4; ++i) if (fabs(a[i][c]) > fabs(a[p][c])) p = i;
+		if (fabs(a[p][c]) < 1e-12) return false;
+		for (int j = 0; j < 8; ++j) { const double t = a[c][j]; a[c][j] = a[p][j]; a[p][j] = t; }
+		const double k = 1 / a[c][c];
+		for (int j = 0; j < 8; ++j) a[c][j] *= k;
+		for (int i = 0; i < 4; ++i)
+		{
+			if (i == c) continue;
+			const double f = a[i][c];
+			for (int j = 0; j < 8; ++j) a[i][j] -= f * a[c][j];
+		}
+	}
+	for (int i = 0; i < 4; ++i)
+		for (int j = 0; j < 4; ++j) out[i * 4 + j] = a[i][4 + j];
+	return true;
+}
+
+bool GlobeCam_SceneConstants(GlobeSceneConstants& c)
+{
+	memset(&c, 0, sizeof(c));
+	if (!s.on) return false;
+	// the view with its origin at the touching point, then the projection
+	double v[16], p[16], u[16];
+	for (int i = 0; i < 16; ++i) v[i] = s.view0[i];
+	for (int j = 0; j < 4; ++j) v[12 + j] += s.tx * v[j] + s.ty * v[4 + j];
+	for (int i = 0; i < 4; ++i)
+		for (int j = 0; j < 4; ++j)
+		{
+			p[i * 4 + j] = 0;
+			for (int k = 0; k < 4; ++k) p[i * 4 + j] += v[i * 4 + k] * s.proj[k * 4 + j];
+		}
+	if (!Invert(p, u)) return false;
+	for (int i = 0; i < 16; ++i) { c.proj[i] = (float)p[i]; c.unproj[i] = (float)u[i]; }
+	double q, r;
+	ToLattice(s.tx, s.ty, q, r);
+	const double w = 5.0 * s.n;
+	q -= floor(q / w) * w;
+	c.latInt[0] = (float)floor(q);
+	c.latInt[1] = (float)floor(r);
+	c.latInt[2] = (float)s.n;
+	c.latInt[3] = (float)s.radius;
+	c.lat[0] = (float)(q - floor(q));
+	c.lat[1] = (float)(r - floor(r));
+	c.lat[2] = (float)(1 / (64.0 * s.sx));
+	c.lat[3] = (float)(1 / (64.0 * s.sy));
+	auto put = [](float* o, const Vec& a, double k) { o[0] = (float)a.x; o[1] = (float)a.y; o[2] = (float)a.z; o[3] = (float)k; };
+	put(c.east, s.east, 0);
+	put(c.north, s.north, 0);
+	put(c.up, s.up, 0);
+	const double l = sqrt(s.eye[0] * s.eye[0] + s.eye[1] * s.eye[1] + s.eye[2] * s.eye[2]);
+	put(c.eyeDir, s.eyeDir, l > s.radius ? cos(acos(s.radius / l) + acos(s.radius / (s.radius + 90.0))) : -1);
+	c.touch[0] = (float)s.tx;
+	c.touch[1] = (float)s.ty;
+	return true;
 }
 
 void GlobeCam_Uninstall()

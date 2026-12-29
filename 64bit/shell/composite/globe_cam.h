@@ -30,5 +30,8 @@ void GlobeCam_Uninstall();
 // This frame's window for the ground overlay (globe_overlay.h), after GlobeCam_OnViews; n 0 when no globe is shown.
 struct GlobeOverlayWindow;
 void GlobeCam_OverlayWindow(GlobeOverlayWindow& w, double& perX, double& perY, double& flatX, double& flatY);
+// The same frame's constants for what the EXE draws into the scene itself (globe_scene.h); false when no globe is shown.
+struct GlobeSceneConstants;
+bool GlobeCam_SceneConstants(GlobeSceneConstants& c);
 // A globe is being shown.
 bool GlobeCam_On();

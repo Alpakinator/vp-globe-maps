@@ -66,7 +66,8 @@ float3 toSphereOf(float2 at, float N, float strip, bool given) {
 float3 toSphere(float2 at, float N) { return toSphereOf(at, N, 0, false); }
 )";
 
-// Macros: V the program's outputs, POS its position; GROUND, MAXV; OVERLAY 1 for the overlay's target.
+// Macros: V the program's outputs, POS its position; GROUND, MAXV; OVERLAY 1 for the overlay's target;
+// SCREEN 1 for draws that may be no part of the world.
 static const char kMain[] = R"(
 struct O {
     V v;
@@ -76,7 +77,9 @@ struct O {
 #if SEAM
     float3 fade : GLOBEFADE0;
 #endif
-    float4 cut : SV_ClipDistance0;
+#if !SCREEN
+    float4 cut : SV_ClipDistance0;                       // the game's own programs may have one themselves
+#endif
 };
 
 struct P {
@@ -133,13 +136,23 @@ void put(inout TriangleStream<O> s, V v, P p, float4 cut) {
 #if SEAM
     o.fade = fadeNow;
 #endif
+#if !SCREEN
     o.cut = cut;
+#endif
     s.Append(o);
 }
 
 // The three corners are three variables: Wine's shader compiler gives an array of structs one place for all of them.
 [maxvertexcount(MAXV)]
 void main(triangle V i[3], inout TriangleStream<O> s) {
+#if SCREEN
+    // not in the world: something laid straight on the screen
+    if (i[0].POS.w == 1 && i[1].POS.w == 1 && i[2].POS.w == 1) {
+        [unroll] for (int k = 0; k < 3; k++) { O o; o.v = i[k]; s.Append(o); }
+        s.RestartStrip();
+        return;
+    }
+#endif
     P a = place(i[0].POS, 0, false);
     P b = place(i[1].POS, 0, false);
     P c = place(i[2].POS, 0, false);
@@ -206,6 +219,17 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
         return;
     }
 #endif
+    // A thing beside a cut may reach over the middle of the gap: it stays whole, on the side its middle is on.
+    {
+        const float N = cLatInt.z;
+        const bool north = max(max(a.lat.y, b.lat.y), c.lat.y) > 2 * N;
+        if (north || min(min(a.lat.y, b.lat.y), c.lat.y) < N) {
+            float2 m = (a.lat + b.lat + c.lat) / 3;
+            if (!north) m = float2(-m.x, 3 * N - m.y);
+            const float k = floor((2 * m.x + m.y - 2 * N) / (2 * N));
+            a = place(i[0].POS, k, true); b = place(i[1].POS, k, true); c = place(i[2].POS, k, true);
+        }
+    }
     put(s, i[0], a, a.front);
     put(s, i[1], b, b.front);
     put(s, i[2], c, c.front);
