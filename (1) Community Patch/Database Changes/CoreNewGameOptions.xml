@@ -10,6 +10,8 @@
 			<Type>GAMEOPTION_GLOBE</Type>
 			<Description>TXT_KEY_GAME_OPTION_GLOBE</Description>
 			<Help>TXT_KEY_GAME_OPTION_GLOBE_HELP</Help>
+			<!-- the setup screens have World Shape instead of a check box -->
+			<SupportsSinglePlayer>false</SupportsSinglePlayer>
 		</Row>
 		<Row>
 			<Type>GAMEOPTION_GLOBE_VIEW</Type>
