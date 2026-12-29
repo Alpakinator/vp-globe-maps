@@ -4689,8 +4689,13 @@ bool Scene::unitShadowStep(ID3D11DeviceContext* ctx, const SceneFrame& f, c5t::O
 	ID3D11ShaderResourceView* merged = m_unitShadow->apply(
 	    ctx, op.shadow.srv, sf.quality, sf.rawWidth, sf.rawHeight,
 	    [&](ID3D11RenderTargetView* r, uint32_t rw, uint32_t rh) {
+		    const bool onGlobe = m_bend && c5r::globe::on();
+		    if(onGlobe)
+			    m_bend->shadow(r, sm0);
 		    if(!su->drawMask(ctx, r, rw, rh, sm0))
 			    maskOk = false;
+		    if(onGlobe)
+			    m_bend->shadow(nullptr, nullptr);
 	    },
 	    w, &fatal);
 	if(fatal)

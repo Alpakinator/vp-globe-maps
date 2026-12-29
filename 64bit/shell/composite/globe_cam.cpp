@@ -290,7 +290,7 @@ bool GlobeCam_Install(uintptr_t base, void (*log)(const char* fmt, ...))
 
 bool GlobeCam_On() { return s.on; }
 
-static bool Invert(const double m[16], double out[16])
+bool GlobeCam_Invert(const double m[16], double out[16])
 {
 	double a[4][8];
 	for (int i = 0; i < 4; ++i)
@@ -329,7 +329,7 @@ bool GlobeCam_SceneConstants(GlobeSceneConstants& c)
 			p[i * 4 + j] = 0;
 			for (int k = 0; k < 4; ++k) p[i * 4 + j] += v[i * 4 + k] * s.proj[k * 4 + j];
 		}
-	if (!Invert(p, u)) return false;
+	if (!GlobeCam_Invert(p, u)) return false;
 	for (int i = 0; i < 16; ++i) { c.proj[i] = (float)p[i]; c.unproj[i] = (float)u[i]; }
 	double q, r;
 	ToLattice(s.tx, s.ty, q, r);

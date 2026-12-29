@@ -36,6 +36,9 @@ public:
     // The scene's picture under globe::frame(); no-ops when the module is off.
     void begin(ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv);
     void end();
+    // Before begin(): draws into rtv, the game's map of shadows under the matrix m, are laid out as globe::unfold says.
+    // Null ends it.
+    void shadow(ID3D11RenderTargetView* rtv, const float m[16]);
     long long draws() const, failures() const;
 
 private:

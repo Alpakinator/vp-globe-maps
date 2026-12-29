@@ -6702,7 +6702,7 @@ static void Do_OMSet(PFN_OMSetRT tr, ID3D11DeviceContext* c, UINT n, ID3D11Rende
 	{
 		if (c == g_ctx) OnOMSet(n, rtvs, dsv); else OnDefOMSet(c, n, rtvs, dsv);
 		GlobeOverlay_OnOMSet(c, n, rtvs);
-		if (g_globeScene) GlobeScene_OnOMSet(c, n && rtvs && dsv && IsSceneTarget(rtvs[0]));
+		if (g_globeScene) GlobeScene_OnOMSet(c, n && rtvs && dsv && IsSceneTarget(rtvs[0]), n && rtvs && ShadowTap_IsCasters(rtvs[0]));
 		if (g_cfg.bakeTap && c == g_ctx) BakeTap_OnOMSet(c, n, rtvs, dsv);   // epic 3200, issue 3204
 		if (g_cfg.overlayTap) OverlayTap_OnOMSet(c, n, rtvs);   // epic 0167, issue 3703 (verify mode only; one flag test otherwise)
 	}

@@ -46,5 +46,6 @@ void GlobeCam_OverlayWindow(GlobeOverlayWindow& w, double& perX, double& perY, d
 // The same frame's constants for what the EXE draws into the scene itself (globe_scene.h); false when no globe is shown.
 struct GlobeSceneConstants;
 bool GlobeCam_SceneConstants(GlobeSceneConstants& c);
+bool GlobeCam_Invert(const double m[16], double out[16]);
 // A globe is being shown.
 bool GlobeCam_On();

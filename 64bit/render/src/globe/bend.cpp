@@ -24,6 +24,7 @@ namespace {
 using globehlsl::kConstants;
 using globehlsl::kMain;
 using globehlsl::kNet;
+using globehlsl::kShadow;
 
 #include "forward.inl"
 
@@ -35,8 +36,8 @@ struct Element {
 struct Stage {   // one output signature with its geometry shaders: whole or cut, plain or with the light
     std::vector<Element> out;
     std::string key, why;
-    ID3D11GeometryShader* gs[8] = {};
-    bool tried[8] = {};
+    ID3D11GeometryShader* gs[9] = {};   // the last: into the map of shadows
+    bool tried[9] = {};
 };
 
 struct Lit {     // a pixel shader that takes the light from the bending stage
@@ -146,7 +147,8 @@ struct Bend::Impl {
     std::mutex lock;   // shaders may be made on another thread
     std::unordered_map<ID3D11DeviceChild*, Stage*> stages;
     std::map<std::string, std::unique_ptr<Stage>> bySignature;
-    ID3D11Buffer* cb = nullptr;
+    ID3D11Buffer *cb = nullptr, *cbShadow = nullptr;
+    ID3D11RenderTargetView* rtvShadow = nullptr;
     ID3D11BlendState* over = nullptr;
     ID3D11SamplerState* edge = nullptr;
     ID3D11VertexShader* vs = nullptr;
@@ -156,7 +158,7 @@ struct Bend::Impl {
     std::unordered_map<ID3D11PixelShader*, Lit> lit;
     ID3D11RenderTargetView* rtv = nullptr;   // the scene's targets, not referenced
     ID3D11DepthStencilView* dsv = nullptr;
-    bool active = false, inScene = false;
+    bool active = false, inScene = false, inShadow = false;
     long long draws = 0, failures = 0;
 
     void say(const char* f, const char* a, const char* b = "") {
@@ -225,12 +227,13 @@ struct Bend::Impl {
     }
 
     void target(ID3D11RenderTargetView* v, ID3D11DepthStencilView* d) {
+        inShadow = v && v == rtvShadow;
         inScene = active && ((v && v == rtv) || (!v && d && d == dsv));
     }
 
     // light: 0, or the register the pixel shader takes it from
-    ID3D11GeometryShader* shader(Stage& st, bool ground, UINT light, UINT seam = 0) {
-        const int w = (ground ? 1 : 0) + (light ? 2 : 0) + (seam ? 4 : 0);
+    ID3D11GeometryShader* shader(Stage& st, bool ground, UINT light, UINT seam = 0, bool shadow = false) {
+        const int w = shadow ? 8 : (ground ? 1 : 0) + (light ? 2 : 0) + (seam ? 4 : 0);
         if (st.tried[w]) return st.gs[w];
         st.tried[w] = true;
         std::string src = std::string(kConstants) + kNet, pos;
@@ -255,7 +258,7 @@ struct Bend::Impl {
             st.why = "no SV_Position";
             return nullptr;
         }
-        src += kMain;
+        src += shadow ? kShadow : kMain;
         const D3D_SHADER_MACRO mac[] = {{"POS", pos.c_str()}, {"GROUND", ground ? "1" : "0"}, {"MAXV", ground ? "6" : "3"}, {"OVERLAY", "0"}, {"LIT", light ? "1" : "0"}, {"SEAM", seam ? "1" : "0"}, {nullptr, nullptr}};
         ID3DBlob *b = nullptr, *err = nullptr;
         HRESULT h = D3DCompile(src.data(), src.size(), "globe_bend.hlsl", mac, nullptr, "main", "gs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &b, &err);
@@ -291,7 +294,7 @@ struct Bend::Impl {
             st.gs[w] = nullptr;
             say("LOUD: globe: CreateGeometryShader failed for outputs [%s]%s", st.key.c_str());
         } else
-            say("globe: bending stage (%s) for outputs [%s]", seam ? "seam" : light ? "lit" : ground ? "ground" : "object", st.key.c_str());
+            say("globe: bending stage (%s) for outputs [%s]", shadow ? "shadow" : seam ? "seam" : light ? "lit" : ground ? "ground" : "object", st.key.c_str());
         b->Release();
         return st.gs[w];
     }
@@ -312,6 +315,10 @@ struct Bend::Impl {
             if (!want || !seamState()) return false;
             wantPs = l->second.seam;
             ctx.r->OMSetBlendState(over, nullptr, 0xFFFFFFFFu);
+        } else if (inShadow) {
+            std::lock_guard<std::mutex> g(lock);
+            const auto it = stages.find(ds ? static_cast<ID3D11DeviceChild*>(ds) : static_cast<ID3D11DeviceChild*>(vs));
+            if (it != stages.end()) want = shader(*it->second, false, 0, 0, true);
         } else if (inScene && s_layer != Layer::Off) {
             ID3D11DeviceChild* last = ds ? static_cast<ID3D11DeviceChild*>(ds) : static_cast<ID3D11DeviceChild*>(vs);
             std::lock_guard<std::mutex> g(lock);
@@ -332,7 +339,7 @@ struct Bend::Impl {
         if (want != bound) {
             ctx.r->GSSetShader(want, nullptr, 0);
             bound = want;
-            if (want) ctx.r->GSSetConstantBuffers(0, 1, &cb);
+            if (want) ctx.r->GSSetConstantBuffers(0, 1, inShadow ? &cbShadow : &cb);
         }
         return true;
     }
@@ -375,6 +382,9 @@ struct Bend::Impl {
         stages.clear();
         if (cb) cb->Release();
         cb = nullptr;
+        if (cbShadow) cbShadow->Release();
+        cbShadow = nullptr;
+        rtvShadow = nullptr;
         if (over) over->Release();
         if (edge) edge->Release();
         over = nullptr;
@@ -386,7 +396,7 @@ struct Bend::Impl {
         vs = nullptr;
         ds = nullptr;
         bound = nullptr;
-        active = inScene = false;
+        active = inScene = inShadow = false;
     }
 };
 
@@ -410,10 +420,7 @@ ID3D11DeviceContext* Bend::context() const { return p_->ctx.r ? &p_->ctx : nullp
 long long Bend::draws() const { return p_->draws; }
 long long Bend::failures() const { return p_->failures; }
 
-void Bend::begin(ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv) {
-    Impl& p = *p_;
-    p.active = p.inScene = false;
-    if (!on() || !p.dev.r) return;
+static Constants constants() {
     const Frame& f = frame();
     Constants c = {};
     for (int i = 0; i < 16; ++i) {
@@ -444,6 +451,14 @@ void Bend::begin(ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv) {
     for (int i = 0; i < 3; ++i) c.eyeAt[i] = static_cast<float>(f.eye[i]);
     c.touch[0] = static_cast<float>(f.tx);
     c.touch[1] = static_cast<float>(f.ty);
+    return c;
+}
+
+void Bend::begin(ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv) {
+    Impl& p = *p_;
+    p.active = p.inScene = false;
+    if (!on() || !p.dev.r) return;
+    const Constants c = constants();
     if (!p.cb) {
         D3D11_BUFFER_DESC d = {};
         d.ByteWidth = sizeof(Constants);
@@ -466,6 +481,34 @@ void Bend::end() {
     if (p.psBound != p.ps && p.ctx.r) p.ctx.r->PSSetShader(p.ps, nullptr, 0);
     p.psBound = p.ps;
     p.bound = nullptr;
+}
+
+void Bend::shadow(ID3D11RenderTargetView* rtv, const float m[16]) {
+    Impl& p = *p_;
+    p.rtvShadow = nullptr;
+    p.inShadow = false;
+    if (!rtv || !on() || !p.dev.r) {
+        if (p.bound && p.ctx.r) p.ctx.r->GSSetShader(nullptr, nullptr, 0);
+        p.bound = nullptr;
+        return;
+    }
+    Constants c = constants();
+    double to[16], back[16];
+    for (int i = 0; i < 16; ++i) to[i] = m[i];
+    for (int j = 0; j < 4; ++j) to[12 + j] += frame().tx * m[j] + frame().ty * m[4 + j];
+    if (!inverse(to, back)) return;
+    for (int i = 0; i < 16; ++i) {
+        c.proj[i] = static_cast<float>(to[i]);
+        c.unproj[i] = static_cast<float>(back[i]);
+    }
+    if (!p.cbShadow) {
+        D3D11_BUFFER_DESC d = {};
+        d.ByteWidth = sizeof(Constants);
+        d.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        if (FAILED(p.dev.r->CreateBuffer(&d, nullptr, &p.cbShadow))) return;
+    }
+    p.ctx.r->UpdateSubresource(p.cbShadow, 0, nullptr, &c, 0, 0);
+    p.rtvShadow = rtv;
 }
 
 const char* netShader() { return kNet; }
