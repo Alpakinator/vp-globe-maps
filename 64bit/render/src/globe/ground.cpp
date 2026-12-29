@@ -23,7 +23,11 @@ cbuffer Ground : register(b0) {
     float4 cNet;                    // N
     float4 cFog, cFog2;             // the fog mask's u and v from the lattice place (q, r, 1)
 };
+#if MULTI
+Texture2DMS<float> Depth : register(t0);       // the world is drawn with several samples to a pixel
+#else
 Texture2D<float> Depth : register(t0);
+#endif
 Texture2D Picture : register(t1);
 Texture2D Fog : register(t2);
 SamplerState Smooth : register(s0);
@@ -71,7 +75,12 @@ float2 latticeOf(float3 p, float N) {
     return float2(at + w.y + w.z, 1 - w.z) * N;
 }
 float4 ps(float4 pos : SV_Position) : SV_Target {
-    const float depth = Depth.Load(int3(pos.xy, 0));
+    const float depth = 
+#if MULTI
+        Depth.Load(int2(pos.xy), 0);
+#else
+        Depth.Load(int3(pos.xy, 0));
+#endif
     const float2 ndc = float2(pos.x * cScreen.x - 1, 1 - pos.y * cScreen.y);
     const float4 h = mul(float4(ndc, min(depth, 0.99999), 1), cUnproj);
     const float R = cEye.w;
@@ -123,7 +132,8 @@ void put(float* o, const GlobeNet::Vec& v, double l) {
 
 struct GroundOverlay::Impl {
     ID3D11VertexShader* vs = nullptr;
-    ID3D11PixelShader* ps = nullptr;
+    ID3D11PixelShader* ps[2] = {};               // [the depth has several samples]
+    bool multi = false;
     ID3D11Buffer* cb = nullptr;
     ID3D11BlendState* over = nullptr;
     ID3D11DepthStencilState* flat = nullptr;
@@ -141,13 +151,16 @@ struct GroundOverlay::Impl {
         ID3DBlob *v = nullptr, *p = nullptr, *e = nullptr;
         D3DCompile(kHlsl, sizeof(kHlsl) - 1, "globe_ground.hlsl", nullptr, nullptr, "vs", "vs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &v, &e);
         rel(e);
-        D3DCompile(kHlsl, sizeof(kHlsl) - 1, "globe_ground.hlsl", nullptr, nullptr, "ps", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &p, &e);
-        if (e) OutputDebugStringA(static_cast<const char*>(e->GetBufferPointer()));
-        rel(e);
+        for (int i = 0; i < 2; ++i) {
+            const D3D_SHADER_MACRO mac[] = {{"MULTI", i ? "1" : "0"}, {nullptr, nullptr}};
+            D3DCompile(kHlsl, sizeof(kHlsl) - 1, "globe_ground.hlsl", mac, nullptr, "ps", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &p, &e);
+            if (e) OutputDebugStringA(static_cast<const char*>(e->GetBufferPointer()));
+            rel(e);
+            if (p) dev->CreatePixelShader(p->GetBufferPointer(), p->GetBufferSize(), nullptr, &ps[i]);
+            rel(p);
+        }
         if (v) dev->CreateVertexShader(v->GetBufferPointer(), v->GetBufferSize(), nullptr, &vs);
-        if (p) dev->CreatePixelShader(p->GetBufferPointer(), p->GetBufferSize(), nullptr, &ps);
         rel(v);
-        rel(p);
         D3D11_BUFFER_DESC bd = {};
         bd.ByteWidth = sizeof(Constants);
         bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
@@ -175,7 +188,7 @@ struct GroundOverlay::Impl {
         s.ComparisonFunc = D3D11_COMPARISON_NEVER;
         s.MaxLOD = D3D11_FLOAT32_MAX;
         dev->CreateSamplerState(&s, &smooth);
-        return ready = vs && ps && cb && over && flat && raster && smooth;
+        return ready = vs && ps[0] && ps[1] && cb && over && flat && raster && smooth;
     }
 
     bool copyDepth(ID3D11Device* dev, ID3D11DeviceContext* ctx, ID3D11DepthStencilView* dsv) {
@@ -188,7 +201,7 @@ struct GroundOverlay::Impl {
         D3D11_TEXTURE2D_DESC d = {}, c = {};
         t->GetDesc(&d);
         if (copy) copy->GetDesc(&c);
-        if (!copy || c.Width != d.Width || c.Height != d.Height || c.Format != d.Format) {
+        if (!copy || c.Width != d.Width || c.Height != d.Height || c.Format != d.Format || c.SampleDesc.Count != d.SampleDesc.Count) {
             rel(depth);
             rel(copy);
             d.Usage = D3D11_USAGE_DEFAULT;
@@ -196,8 +209,9 @@ struct GroundOverlay::Impl {
             d.MiscFlags = 0;
             D3D11_SHADER_RESOURCE_VIEW_DESC v = {};
             v.Format = DXGI_FORMAT_R32_FLOAT;
-            v.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-            v.Texture2D.MipLevels = 1;
+            multi = d.SampleDesc.Count > 1;
+            v.ViewDimension = multi ? D3D11_SRV_DIMENSION_TEXTURE2DMS : D3D11_SRV_DIMENSION_TEXTURE2D;
+            if (!multi) v.Texture2D.MipLevels = 1;
             if (d.Format == DXGI_FORMAT_R32_TYPELESS && SUCCEEDED(dev->CreateTexture2D(&d, nullptr, &copy)))
                 dev->CreateShaderResourceView(copy, &v, &depth);
         }
@@ -274,7 +288,7 @@ struct GroundOverlay::Impl {
             ctx->DSSetShader(nullptr, nullptr, 0);
             ctx->GSSetShader(nullptr, nullptr, 0);
             ctx->VSSetShader(vs, nullptr, 0);
-            ctx->PSSetShader(ps, nullptr, 0);
+            ctx->PSSetShader(ps[multi], nullptr, 0);
             ctx->PSSetConstantBuffers(0, 1, &cb);
             ID3D11ShaderResourceView* v[3] = {depth, in.picture, in.fog};
             ctx->PSSetShaderResources(0, 3, v);
@@ -287,7 +301,7 @@ struct GroundOverlay::Impl {
     }
 
     ~Impl() {
-        rel(vs); rel(ps); rel(cb); rel(over); rel(flat); rel(raster); rel(smooth); rel(depth); rel(copy);
+        rel(vs); rel(ps[0]); rel(ps[1]); rel(cb); rel(over); rel(flat); rel(raster); rel(smooth); rel(depth); rel(copy);
     }
 };
 
