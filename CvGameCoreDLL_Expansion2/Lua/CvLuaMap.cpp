@@ -569,6 +569,20 @@ int CvLuaMap::lRecalculateAreas(lua_State* L)
 	return 0;
 }
 //------------------------------------------------------------------------------
+// On a globe a script may work out a place that is no cell, such as the corner of a region's rectangle. It is measured from
+// the cell that is seen there.
+static void toShownPlot(int& iX, int& iY)
+{
+	const CvMap& kMap = GC.getMap();
+	if (!kMap.isVoidPlot(iX, iY))
+		return;
+	int iTurn;
+	const int iCell = kMap.getGlobe()->shownCell(iX, iY, iTurn);
+	if (iCell < 0)
+		return;
+	iX = kMap.getGlobe()->storageX(iCell);
+	iY = kMap.getGlobe()->storageY(iCell);
+}
 int CvLuaMap::lPlotDistance(lua_State* L)
 {
 	int iX1 = lua_tointeger(L, 1);
@@ -576,6 +590,8 @@ int CvLuaMap::lPlotDistance(lua_State* L)
 	int iX2 = lua_tointeger(L, 3);
 	int iY2 = lua_tointeger(L, 4);
 
+	toShownPlot(iX1, iY1);
+	toShownPlot(iX2, iY2);
 	int iRetVal = plotDistance(iX1, iY1, iX2, iY2);
 
 	lua_pushinteger(L, iRetVal);

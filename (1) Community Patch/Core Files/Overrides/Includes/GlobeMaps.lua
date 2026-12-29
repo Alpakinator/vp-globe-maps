@@ -9,6 +9,12 @@
 
 GlobeMaps = {};
 
+-- the tiles of the globe a flat map of this size turns into, as CvMap::PlanGlobe plans it
+function GlobeMaps.CellsFor(width, height)
+	local n = math.min(math.max(math.floor(math.sqrt(math.max(0, width * height - 2) / 10) + 0.5), 8), 35);
+	return 10 * n * n + 2;
+end
+
 -------------------------------------------------------------------------------
 -- Start places, resources, natural wonders and city states keep their distances with these helpers of
 -- MapmakerUtilities.lua, which count along the rows of the grid. On a globe the way leads from neighbour to neighbour.
@@ -256,6 +262,160 @@ function GlobeMaps.AddRivers()
 	print(string.format("Globe: %d rivers with %d edges", rivers, edges));
 end
 
+-------------------------------------------------------------------------------
+-- GenerateMap calls this before the first step. FractalWorld and MultilayeredFractal slide a finished world up or down until
+-- its emptiest rows lie at the top and bottom edge. A globe has no such edge, and what is slid out over one pole would come in
+-- at the other, so a whole world stays where it is. Sliding it east or west only turns the globe.
+-------------------------------------------------------------------------------
+function GlobeMaps.Begin()
+	if not Map.GetPlannedGlobe or Map.GetPlannedGlobe() == 0 then return; end
+	local script = getfenv(1);
+	local gridWidth, gridHeight = Map.GetGridSize();
+	-- FractalWorld's continents are a fractal of the whole world, which is drawn on the sphere: they need no care at the poles
+	local continents = script.FractalWorld and script.FractalWorld.InitFractal;
+	if continents then
+		function script.FractalWorld:InitFractal(...)
+			continents(self, ...);
+			GlobeMaps.continents = self.continentsFrac;
+		end
+	end
+	for _, name in ipairs({ "FractalWorld", "MultilayeredFractal" }) do
+		local maker = script[name];
+		local flat = maker and maker.DetermineYShift;
+		if flat then
+			function maker:DetermineYShift(width, height)
+				-- MultilayeredFractal does it for each region it makes; one that is only a part of the world has edges
+				if width and (width < gridWidth or height < gridHeight) then return flat(self, width, height); end
+				return 0;
+			end
+		end
+	end
+end
+
+-------------------------------------------------------------------------------
+-- Land that a script made with means of its own (regions, plates, its own noise) ends at the top and bottom row of the flat
+-- map: at a pole it is squeezed into wedges or cut off by a strip of sea. Here the cap around each pole is made anew. The land
+-- and the sea around it grow into it from all sides, with some chance, until the cap has its surroundings' share of land. The
+-- new ground is like the script's own ground nearby. Runs before rivers, start places and resources.
+-------------------------------------------------------------------------------
+local CAP_LATITUDE, BELT_LATITUDE = 66, 54;  -- the cap that is made anew, and the belt it follows
+local SHAPE, DETAIL = 0.4, 0.35;  -- how much chance goes into the course of its coasts (more makes islands) and into their detail
+
+function GlobeMaps.MendPole(sign, shapes, details)
+	local rand = Map.Rand;
+	local cap, belt, donors, beltLand = {}, 0, {}, 0;
+	local capSea, capIce = 0, 0;
+	local height = {};  -- 1 land, 0 sea, in between inside the cap
+	local ice = FeatureTypes.FEATURE_ICE;
+	for _, plot in Plots() do
+		local x, y = plot:GetX(), plot:GetY();
+		if not Map.IsVoidPlot(x, y) then
+			local _, _, z = Map.GetGlobeCellPosition(x, y);
+			local latitude = math.deg(math.asin(math.max(-1, math.min(1, z * sign))));
+			if latitude >= BELT_LATITUDE - 10 then
+				local land = not plot:IsWater();
+				local i = plot:GetPlotIndex();
+				height[i] = land and 1 or 0;
+				if latitude >= CAP_LATITUDE then
+					cap[#cap + 1] = { plot = plot, index = i, land = land, chance = (SHAPE * shapes:GetHeight(x, y) + DETAIL * details:GetHeight(x, y)) / 255 };
+					if not land then
+						capSea = capSea + 1;
+						if plot:GetFeatureType() == ice then capIce = capIce + 1; end
+					end
+				elseif latitude >= BELT_LATITUDE then
+					belt = belt + 1;
+					if land then beltLand = beltLand + 1; end
+				end
+				if land and latitude >= BELT_LATITUDE then
+					local feature = plot:GetFeatureType();
+					if feature == FeatureTypes.FEATURE_FLOOD_PLAINS then feature = FeatureTypes.NO_FEATURE; end
+					donors[#donors + 1] = { latitude = latitude, plotType = plot:GetPlotType(), terrain = plot:GetTerrainType(), feature = feature };
+				end
+			end
+		end
+	end
+	local wanted = math.floor(#cap * beltLand / math.max(1, belt) + 0.5);
+	-- all sea around: whatever lies at the pole is an island and whole
+	if beltLand < belt * 0.05 or #donors == 0 then return 0; end
+
+	-- how much of a cell's surroundings is land, however far away: the mean of its neighbours, over and over
+	for _, cell in ipairs(cap) do
+		cell.near = {};
+		for dir = 0, DirectionTypes.NUM_DIRECTION_TYPES - 1 do
+			local other = Map.PlotDirection(cell.plot:GetX(), cell.plot:GetY(), dir);
+			if other then cell.near[#cell.near + 1] = other:GetPlotIndex(); end
+		end
+		height[cell.index] = beltLand / belt;
+	end
+	for _ = 1, 4 * math.ceil(math.sqrt(#cap)) do
+		for _, cell in ipairs(cap) do
+			local sum = 0;
+			for _, i in ipairs(cell.near) do sum = sum + (height[i] or 0); end
+			height[cell.index] = sum / #cell.near;
+		end
+	end
+	for _, cell in ipairs(cap) do
+		cell.score = height[cell.index] + cell.chance;
+	end
+	table.sort(cap, function(a, b)
+		if a.score ~= b.score then return a.score > b.score; end
+		return a.index < b.index;
+	end);
+
+	local changed = 0;
+	for k, cell in ipairs(cap) do
+		local plot, land = cell.plot, k <= wanted;
+		if land ~= cell.land then
+			changed = changed + 1;
+			plot:SetFeatureType(FeatureTypes.NO_FEATURE, -1);
+			if land then
+				-- of four places nearby the coldest
+				local donor;
+				for _ = 1, 4 do
+					local d = donors[1 + rand(#donors, "Globe pole ground")];
+					if not donor or d.latitude > donor.latitude then donor = d; end
+				end
+				plot:SetPlotType(donor.plotType, false, false);
+				plot:SetTerrainType(donor.terrain, false, false);
+				plot:SetFeatureType(donor.feature, -1);
+			else
+				plot:SetPlotType(PlotTypes.PLOT_OCEAN, false, false);
+				plot:SetTerrainType(TerrainTypes.TERRAIN_OCEAN, false, false);
+				if capSea > 0 and rand(capSea, "Globe pole ice") < capIce then plot:SetFeatureType(ice, -1); end
+			end
+		end
+	end
+	-- the shores of the new land
+	if changed > 0 then
+		for _, cell in ipairs(cap) do
+			if not cell.plot:IsWater() then
+				for _, i in ipairs(cell.near) do
+					local other = Map.GetPlotByIndex(i);
+					if other:GetTerrainType() == TerrainTypes.TERRAIN_OCEAN then other:SetTerrainType(TerrainTypes.TERRAIN_COAST, false, false); end
+				end
+			end
+		end
+		for _, cell in ipairs(cap) do
+			if cell.plot:GetTerrainType() == TerrainTypes.TERRAIN_OCEAN then
+				for _, i in ipairs(cell.near) do
+					if not Map.GetPlotByIndex(i):IsWater() then cell.plot:SetTerrainType(TerrainTypes.TERRAIN_COAST, false, false); break; end
+				end
+			end
+		end
+	end
+	return changed;
+end
+
+function GlobeMaps.MendPoles()
+	-- some scripts make these continents and never look at them
+	if GlobeMaps.continents and GlobeMaps.continents:IsRead() then return; end
+	local width, height = Map.GetGridSize();
+	local shapes = Fractal.Create(width, height, 3, Map.GetFractalFlags(), -1, -1);
+	local details = Fractal.Create(width, height, 5, Map.GetFractalFlags(), -1, -1);
+	local north, south = GlobeMaps.MendPole(1, shapes, details), GlobeMaps.MendPole(-1, shapes, details);
+	print(string.format("Globe: %d cells made anew at the north pole, %d at the south pole", north, south));
+end
+
 -- GenerateMap calls this when the land and its features are done
 function GlobeMaps.Finish()
 	local n = Map.GetPlannedGlobe and Map.GetPlannedGlobe() or 0;
@@ -268,6 +428,7 @@ function GlobeMaps.Finish()
 	end
 	print(string.format("The map is a globe now: GP(%d,0)", n));
 	GlobeMaps.TeachDistances();
+	GlobeMaps.MendPoles();
 	Map.RecalculateAreas();
 	GlobeMaps.AddRivers();
 	-- flood plains follow rivers, so they are chosen again

@@ -119,6 +119,10 @@ CvFractal* CvLuaFractal::CreateFractal(lua_State* L)
 	lua_pushcclosure(L, lBuildRidges, 1);
 	lua_setfield(L, -2, "BuildRidges");
 
+	lua_pushvalue(L, -3);				//push userdata as upvalue
+	lua_pushcclosure(L, lIsRead, 1);
+	lua_setfield(L, -2, "IsRead");
+
 	lua_setfield(L, -2, "__index");
 
 	//__gc
@@ -170,6 +174,14 @@ int CvLuaFractal::lCreateRifts(lua_State* L)
 	const int iFracYExp = luaL_optint(L, 7, CvFractal::DEFAULT_FRAC_Y_EXP);
 
 	pFractal->fracInit(iNewXs, iNewYs, iGrain, rand, flags, pRidgeFrac, iFracXExp, iFracYExp);
+	return 1;
+}
+//------------------------------------------------------------------------------
+// frac:IsRead(): has the height of any place been asked for yet?
+int CvLuaFractal::lIsRead(lua_State* L)
+{
+	luaL_checktype(L, 1, LUA_TUSERDATA);
+	lua_pushboolean(L, static_cast<CvFractal*>(lua_touserdata(L, 1))->isRead());
 	return 1;
 }
 //------------------------------------------------------------------------------

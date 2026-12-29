@@ -759,6 +759,9 @@ function GenerateMap()
 		include(file);
 	end
 
+	-- With the world shape "Globe", the script's tools learn that the world has no top and bottom edge.
+	GlobeMaps.Begin();
+
 	-- Plot types are the core layer of the map, determining land or sea, determining flatland, hills or mountains.
 	GeneratePlotTypes();
 

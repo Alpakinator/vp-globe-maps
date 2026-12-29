@@ -45,6 +45,8 @@ public:
 	int getHeight(int x, int y);
 	int getHeightFromPercent(int iPercent);
 
+	bool isRead() const { return m_bRead; }
+
 	void reset();
 	CvFractal();
 	virtual ~CvFractal();
@@ -90,10 +92,20 @@ protected:
 	int m_iXInc;
 	int m_iYInc;
 
+	// On a map that is or will be a globe, a fractal of the whole map is drawn on the sphere. m_aaiFrac is then a chart of the
+	// sphere: column iX at iX/m_iFracX of a turn to the east, row 0 the south pole, row m_iFracY the north pole.
+	bool m_bSphere;
+	bool m_bRead;	// somebody asked for the height of a place
+
 	int m_aaiFrac[FRACTAL_MAX_DIMS+1][FRACTAL_MAX_DIMS+1]; //[FRAC_X + 1][FRAC_Y + 1];
 	void fracInitInternal(int iNewXs, int iNewYs, int iGrain, CvRandom& random, byte* pbyHints, int iHintsLength, int iFlags, CvFractal* pRifts, int iFracXExp, int iFracYExp);
 	void tectonicAction(CvFractal* pRifts);
 	int yieldX(int iBadX) const;
+
+	void sphereInit(int iGrain, CvRandom& random, const byte* pbyHints, int iHintsLength, CvFractal* pRifts);
+	void sphereRift(const double* pfLongitude, double fWidth);
+	void sphereRidges(CvRandom& random, int iNumVoronoiSeeds, int iRidgeFlags, int iBlendRidge, int iBlendFract);
+	int spherePercent(int iHeight) const;
 
 };
 

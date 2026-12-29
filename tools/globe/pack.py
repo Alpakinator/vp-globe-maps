@@ -47,16 +47,19 @@ def main():
     (source / 'dll-mod.txt').write_text('\n'.join(lines) + '\n')
 
     files = []  # (path in the mod, in the game's file system)
-    for path, vfs in (('Core Files/New Lua/GlobeView.lua', 0), ('Core Files/New Lua/GlobeCamera.lua', 0), ('Core Files/New Lua/GlobeCamera.xml', 0), ('Core Files/New Lua/MinimapShape.lua', 0), ('Core Files/New Lua/MinimapShape.xml', 0), ('Core Files/Overrides/Includes/GlobeMaps.lua', 1), ('Core Files/Overrides/Includes/MapGenerator.lua', 1)):
+    for path, vfs in (('Core Files/New Lua/GlobeView.lua', 0), ('Core Files/New Lua/GlobeCamera.lua', 0), ('Core Files/New Lua/GlobeCamera.xml', 0),
+                      ('Core Files/New Lua/MinimapShape.lua', 0), ('Core Files/New Lua/MinimapShape.xml', 0),
+                      ('Core Files/Overrides/Includes/GlobeMaps.lua', 1), ('Core Files/Overrides/Includes/MapGenerator.lua', 1),
+                      ('Core Files/Overrides/SetCivNames.lua', 1), ('Core Files/New Lua/WorldShape.lua', 1), ('Core Files/New Lua/WorldShape.xml', 1)):
         name = 'Lua/' + Path(path).name
         (out / 'Lua').mkdir(exist_ok=True)
         shutil.copyfile(CP / path, out / name)
         files.append((name, vfs))
     changes = CP / 'Database Changes'
     rows = re.findall(r'<Row>\s*<Type>GAMEOPTION_GLOBE(?:_VIEW)?</Type>.*?</Row>', (changes / 'CoreNewGameOptions.xml').read_text('utf-8'), re.S)
-    text = re.findall(r'<Row Tag="TXT_KEY_GAME_OPTION_GLOBE.*?</Row>', (changes / 'Text/en_US/CoreNewGameOptionText.xml').read_text('utf-8'), re.S)
+    text = re.findall(r'<Row Tag="TXT_KEY_(?:GAME_OPTION_GLOBE|WORLD_SHAPE).*?</Row>', (changes / 'Text/en_US/CoreNewGameOptionText.xml').read_text('utf-8'), re.S)
     text += re.findall(r'<Row Tag="TXT_KEY_(?:MINIMAP_(?:SHOW|WHOLE)|GLOBE_CAMERA)_.*?</Row>', (changes / 'Text/en_US/UI/CoreNewUIText.xml').read_text('utf-8'), re.S)
-    assert len(rows) == 2 and len(text) == 21
+    assert len(rows) == 2 and len(text) == 29
     (out / 'GlobeOption.xml').write_text('<?xml version="1.0" encoding="utf-8"?>\n<GameData>\n\t<GameOptions>\n\t\t' + '\n\t\t'.join(rows) + '\n\t</GameOptions>\n\t<Language_en_US>\n\t\t' + '\n\t\t'.join(text) + '\n\t</Language_en_US>\n</GameData>\n', 'utf-8')
     files.append(('GlobeOption.xml', 0))
     listed = ''.join(f'    <File md5="{hashlib.md5((out / p).read_bytes()).hexdigest().upper()}" import="{v}">{p}</File>\n' for p, v in files)
@@ -66,7 +69,7 @@ def main():
     <Name>{NAME}</Name>
     <Stability>Beta</Stability>
     <Teaser>Play on a globe of hexes and twelve pentagons</Teaser>
-    <Description>Adds the Globe option to the setup of a game. Every random map that wraps from east to west can then be a globe. Needs Vox Populi with the 64-bit patch, installed by the VP launcher.</Description>
+    <Description>Adds World Shape, Flat or Globe, to the setup of a game. Every random map that wraps from east to west can then be a globe. Needs Vox Populi with the 64-bit patch, installed by the VP launcher.</Description>
     <Authors>Alpakinator</Authors>
     <HideSetupGame>0</HideSetupGame>
     <AffectsSavedGames>1</AffectsSavedGames>

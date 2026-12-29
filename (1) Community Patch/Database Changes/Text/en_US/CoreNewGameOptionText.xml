@@ -14,6 +14,30 @@
 		<Row Tag="TXT_KEY_GAME_OPTION_GLOBE_HELP">
 			<Text>The map is a globe of hexes and twelve pentagons, with about as many tiles as the flat map. Units can cross the poles, and no route ends at an edge. Works with every random map that wraps from east to west; other maps stay flat.</Text>
 		</Row>
+		<Row Tag="TXT_KEY_WORLD_SHAPE">
+			<Text>World Shape</Text>
+		</Row>
+		<Row Tag="TXT_KEY_WORLD_SHAPE_FLAT">
+			<Text>Flat</Text>
+		</Row>
+		<Row Tag="TXT_KEY_WORLD_SHAPE_GLOBE">
+			<Text>Globe</Text>
+		</Row>
+		<Row Tag="TXT_KEY_WORLD_SHAPE_TILES">
+			<Text>{1_Shape}: {2_Tiles} tiles</Text>
+		</Row>
+		<Row Tag="TXT_KEY_WORLD_SHAPE_HELP">
+			<Text>Flat: the map you know. Globe: a round world of hexes and twelve pentagons, with about as many tiles. Units can cross the poles, and no route ends at an edge.</Text>
+		</Row>
+		<Row Tag="TXT_KEY_WORLD_SHAPE_MAYBE">
+			<Text>Globe: a round world of hexes and twelve pentagons. It is used if the map wraps from east to west; other maps stay flat.</Text>
+		</Row>
+		<Row Tag="TXT_KEY_WORLD_SHAPE_NO_WRAP">
+			<Text>This map stays flat: it does not wrap from east to west, so it cannot close into a globe.</Text>
+		</Row>
+		<Row Tag="TXT_KEY_WORLD_SHAPE_DRAWN">
+			<Text>This map stays flat: it was drawn by hand. Only random maps can be a globe.</Text>
+		</Row>
 		<Row Tag="TXT_KEY_GAME_OPTION_GLOBE_VIEW">
 			<Text>Whole Globe in View</Text>
 		</Row>

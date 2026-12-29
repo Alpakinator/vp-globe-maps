@@ -1356,6 +1356,129 @@ int CvMap::GetPlannedGlobe()
 	return s_iPlannedGlobeN;
 }
 
+bool CvMap::isRoundWorld(int iGridW, int iGridH) const
+{
+	if (iGridW != m_iGridWidth || iGridH != m_iGridHeight)
+		return false;
+	return m_pGlobe != NULL || (s_iPlannedGlobeN > 0 && m_bWrapX && iGridW == GlobeNet::width(s_iPlannedGlobeN) && iGridH == GlobeNet::height(s_iPlannedGlobeN));
+}
+
+bool CvMap::globeDirection(int iX, int iY, GlobeNet::Vec& kDirection) const
+{
+	if (!isRoundWorld(m_iGridWidth, m_iGridHeight) || iX < 0 || iX >= m_iGridWidth || iY < 0 || iY >= m_iGridHeight)
+		return false;
+	if (m_pGlobe)
+	{
+		const int iCell = m_pGlobe->cellAtStorage(iX, iY);
+		if (iCell < 0)
+			return false;
+		m_pGlobe->position(iCell, kDirection.x, kDirection.y, kDirection.z);
+		return true;
+	}
+	// the middle of the piece of ground that becomeGlobe reads this plot for
+	const double fLatitude = (m_iBottomLatitude + (iY + 0.5) * (m_iTopLatitude - m_iBottomLatitude) / m_iGridHeight) * GlobeNet::PI / 180;
+	const double fLongitude = (iX + ((iY & 1) ? 0.5 : 0.0)) * 2 * GlobeNet::PI / m_iGridWidth;
+	kDirection = GlobeNet::vec(cos(fLatitude) * cos(fLongitude), cos(fLatitude) * sin(fLongitude), sin(fLatitude));
+	return true;
+}
+
+int CvMap::flatPlotUnder(const GlobeNet::Vec& kDirection, int iTurned, int iTopLatitude, int iBottomLatitude) const
+{
+	const double fRows = iTopLatitude > iBottomLatitude ? (double)m_iGridHeight / (iTopLatitude - iBottomLatitude) : 0;
+	const double fLatitude = asin(kDirection.z < -1 ? -1.0 : kDirection.z > 1 ? 1.0 : kDirection.z) * 180.0 / GlobeNet::PI;
+	const double fLongitude = atan2(kDirection.y, kDirection.x) / (2 * GlobeNet::PI);
+	const int iY = range((int)floor((fLatitude - iBottomLatitude) * fRows), 0, m_iGridHeight - 1);
+	// odd rows stand half a hex to the east
+	const int iX = (int)floor((fLongitude + 1) * m_iGridWidth + ((iY & 1) ? 0.0 : 0.5)) + iTurned;
+	return plotNum(iX % m_iGridWidth, iY);
+}
+
+void CvMap::joinOverPoles(bool bLandmasses)
+{
+	const double POLAR = 0.9659258;	// from 75 degrees of latitude; farther out the flat map's neighbours are the globe's
+	if (m_pGlobe || !isRoundWorld(m_iGridWidth, m_iGridHeight))
+		return;
+
+	static int s_iLinksN = 0;
+	static vector<GlobeNet::Vec> s_vkLinks;	// two directions for each pair of neighbouring cells near a pole
+	if (s_iLinksN != s_iPlannedGlobeN)
+	{
+		CvGlobeTopology kGlobe;
+		if (!kGlobe.init(s_iPlannedGlobeN))
+			return;
+		s_vkLinks.clear();
+		for (int iCell = 0; iCell < kGlobe.numCells(); iCell++)
+		{
+			GlobeNet::Vec a, b;
+			kGlobe.position(iCell, a.x, a.y, a.z);
+			if (fabs(a.z) < POLAR)
+				continue;
+			for (int iDir = 0; iDir < NUM_DIRECTION_TYPES; iDir++)
+			{
+				const int iOther = kGlobe.neighbor(iCell, iDir);
+				if (iOther <= iCell)
+					continue;
+				kGlobe.position(iOther, b.x, b.y, b.z);
+				s_vkLinks.push_back(a);
+				s_vkLinks.push_back(b);
+			}
+		}
+		s_iLinksN = s_iPlannedGlobeN;
+	}
+
+	// as calculateAreas, areas are one only where more than a single pair of plots meets; a landmass needs just one
+	const int iNeeded = bLandmasses ? 1 : 2;
+	std::map<std::pair<int, int>, int> mTouching;
+	for (size_t i = 0; i + 1 < s_vkLinks.size(); i += 2)
+	{
+		const CvPlot* pA = plotByIndexUnchecked(flatPlotUnder(s_vkLinks[i], 0, m_iTopLatitude, m_iBottomLatitude));
+		const CvPlot* pB = plotByIndexUnchecked(flatPlotUnder(s_vkLinks[i + 1], 0, m_iTopLatitude, m_iBottomLatitude));
+		if (pA->isWater() != pB->isWater() || (!bLandmasses && (pA->isMountain() != pB->isMountain() || pA->isImpassable() != pB->isImpassable())))
+			continue;
+		const int iA = bLandmasses ? pA->getLandmass() : pA->getArea();
+		const int iB = bLandmasses ? pB->getLandmass() : pB->getArea();
+		if (iA != iB && iA >= 0 && iB >= 0)
+			mTouching[std::make_pair(min(iA, iB), max(iA, iB))]++;
+	}
+
+	std::map<int, int> mBecomes;	// always to a smaller id, so following it ends
+	for (std::map<std::pair<int, int>, int>::const_iterator it = mTouching.begin(); it != mTouching.end(); ++it)
+	{
+		if (it->second < iNeeded)
+			continue;
+		int iA = it->first.first, iB = it->first.second;
+		while (mBecomes.count(iA))
+			iA = mBecomes[iA];
+		while (mBecomes.count(iB))
+			iB = mBecomes[iB];
+		if (iA != iB)
+			mBecomes[max(iA, iB)] = min(iA, iB);
+	}
+	if (mBecomes.empty())
+		return;
+	for (int iPlot = 0; iPlot < numPlots(); iPlot++)
+	{
+		CvPlot* pPlot = plotByIndexUnchecked(iPlot);
+		const int iOld = bLandmasses ? pPlot->getLandmass() : pPlot->getArea();
+		int iNew = iOld;
+		while (mBecomes.count(iNew))
+			iNew = mBecomes[iNew];
+		if (iNew == iOld)
+			continue;
+		if (bLandmasses)
+			pPlot->setLandmass(iNew);
+		else
+			pPlot->setArea(iNew);
+	}
+	for (std::map<int, int>::const_iterator it = mBecomes.begin(); it != mBecomes.end(); ++it)
+	{
+		if (bLandmasses)
+			deleteLandmass(it->first);
+		else
+			deleteArea(it->first);
+	}
+}
+
 bool CvMap::becomeGlobe(int iN)
 {
 	if (m_pGlobe || !m_bWrapX || m_iGridWidth != GlobeNet::width(iN) || m_iGridHeight != GlobeNet::height(iN))
@@ -1436,15 +1559,9 @@ bool CvMap::becomeGlobe(int iN)
 			pPlot->setTerrainType(TERRAIN_OCEAN, false, false);
 			continue;
 		}
-		double x, y, z;
-		m_pGlobe->position(iCell, x, y, z);
-		const double fLatitude = asin(z < -1 ? -1.0 : z > 1 ? 1.0 : z) * 180.0 / GlobeNet::PI;
-		const double fLongitude = atan2(y, x) / (2 * GlobeNet::PI);
-		const int iFlatY = range((int)floor((fLatitude - iBottom) * fRows), 0, m_iGridHeight - 1);
-		// odd rows stand half a hex to the east
-		int iFlatX = (int)floor((fLongitude + 1) * m_iGridWidth + ((iFlatY & 1) ? 0.0 : 0.5)) + iTurned;
-		iFlatX %= m_iGridWidth;
-		const int iFlat = plotNum(iFlatX, iFlatY);
+		GlobeNet::Vec kDirection;
+		m_pGlobe->position(iCell, kDirection.x, kDirection.y, kDirection.z);
+		const int iFlat = flatPlotUnder(kDirection, iTurned, iTop, iBottom);
 		pPlot->setPlotType(vePlot[iFlat], false, false);
 		pPlot->setTerrainType(veTerrain[iFlat], false, false);
 		pPlot->setFeatureType(veFeature[iFlat]);
@@ -2722,6 +2839,7 @@ CvArea* CvMap::nextArea(int* pIterIdx, bool bRev)
 void CvMap::recalculateAreas()
 {
 	calculateAreas();
+	joinOverPoles(false);
 	recalculateLandmasses();
 	recalculateContinents();
 	RecalculateRivers();
@@ -3602,6 +3720,7 @@ void CvMap::recalculateLandmasses()
 	m_landmasses.RemoveAll();
 
 	calculateLandmasses();
+	joinOverPoles(true);
 
 	//associate landmasses and areas
 	for(int iI = 0; iI < iNumPlots; iI++)

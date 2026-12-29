@@ -882,6 +882,7 @@
     <ClInclude Include="CvGameCoreEnums.h" />
     <ClInclude Include="CvGameCoreEnumSerialization.h" />
     <ClInclude Include="CvGameCoreStructs.h" />
+    <ClInclude Include="CvGlobeNoise.h" />
     <ClInclude Include="CvGlobeTopology.h" />
     <ClInclude Include="CvGameCoreUtils.h" />
     <ClInclude Include="CvGameQueries.h" />

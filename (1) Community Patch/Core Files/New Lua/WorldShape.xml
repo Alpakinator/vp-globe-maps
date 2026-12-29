@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The World Shape choice of the setup screens; WorldShape.lua moves each part into its screen -->
+<Context Font="TwCenMT20" FontStyle="Shadow" ColorSet="Beige_Black">
+	<!-- basic setup: in the row of the map size, placed from the picture at its left -->
+	<Container ID="BasicShape" Anchor="L,T" Size="204,27" Offset="350,19" ConsumeMouse="1" Hidden="1">
+		<PullDown ID="BasicPullDown" Style="GenericPullDown" ScrollThreshold="400" Anchor="L,T" Offset="0,0" Size="204,27" SpaceForScroll="0" />
+	</Container>
+	<!-- advanced setup: a row under the map size -->
+	<Container ID="AdvancedShape" Anchor="L,T" Size="450,32" Offset="20,0" Hidden="1">
+		<Label Anchor="L,C" ColorSet="Beige_Black" Font="TwCenMT20" FontStyle="Shadow" String="TXT_KEY_WORLD_SHAPE" />
+		<PullDown ID="AdvancedPullDown" Style="GenericPullDown" ScrollThreshold="400" Offset="150,0" Size="300,27" SpaceForScroll="0" />
+	</Container>
+</Context>
