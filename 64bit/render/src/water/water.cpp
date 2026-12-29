@@ -439,6 +439,11 @@ Status reflectionCamera(const float sceneViewProj[16], ReflectionCamera& out) {
     float mnx, mny, mxx, mxy;
     if (footprintRect(sceneViewProj, mnx, mny, mxx, mxy) != 8)
         return Status::fail(Err::BadLayout, "reflectionCamera: a frustum edge is parallel to the ground (no footprint)");
+    return reflectionCameraOver(mnx, mny, mxx, mxy, out);
+}
+
+Status reflectionCameraOver(float mnx, float mny, float mxx, float mxy, ReflectionCamera& out) {
+    out = ReflectionCamera();
     if (!(mxx > mnx) || !(mxy > mny))
         return Status::fail(Err::BadLayout, "reflectionCamera: the footprint has zero width or height");
     ReflectionCamera r;

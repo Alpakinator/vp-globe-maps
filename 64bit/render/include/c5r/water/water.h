@@ -242,6 +242,8 @@ void reflectionDirection(float out[3]);
 // From the scene's view 0 view-projection (g_View[0] x g_Proj). Errors: BadLayout (matrix not finite, a footprint edge
 // parallel to the ground (no point), a rectangle of zero width or height, a result not finite).
 Status reflectionCamera(const float sceneViewProj[16], ReflectionCamera& out);
+// The same over a ground rectangle that is given.
+Status reflectionCameraOver(float minX, float minY, float maxX, float maxY, ReflectionCamera& out);
 
 // One tapped mesh (CPU bytes from the water tap image, or from a capture for watershot).
 struct Mesh {

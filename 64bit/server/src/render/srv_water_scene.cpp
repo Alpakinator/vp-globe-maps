@@ -2,6 +2,7 @@
 // Written 2026-11-14 for this repository (GPL-3.0-or-later).
 #include "srv_water_scene.h"
 #include "c5r/gamefs/gamefiles.h"
+#include "c5r/globe/globe.h"
 #include "c5r/shaders/shadersection.h"
 #include <algorithm>
 #include <cmath>
@@ -123,6 +124,7 @@ bool Finite(const float* p, int n)
 const size_t kWaterObjBytes = 0xEC;
 const size_t kFieldsFrom = 0x60;        // WaterFields::raw = Water+0x60 .. +0xE8
 const size_t kSpeed = 0xD8, kClockA = 0xDC, kRateB = 0xE0, kClockB = 0xE4, kOceanPass = 0xE8;
+const uint32_t kGlobeReflectionSize = 3072;   // globe maps: the picture is of the whole net
 const uint32_t kReflectionSize = 1024;   // "Reflection Texture Raw" when the ocean pass is not 0 [C 3602, L 3601]
 
 // The tap's wave records (shell/composite/water_tap.cpp Gather, water-system.md 9.4): the Wave_System object (exeOffset 0),
@@ -271,6 +273,7 @@ void WaterScene::init(ID3D11Device* dev, const WaterSceneOptions& o)
 	}
 	m_modOk = true;
 	m_modWhy.clear();
+	m_reflSize = kReflectionSize;
 	{   // t4: "Reflection Texture Raw", (0,0,0,0) at 1024 x 1024 RGBA8; issue 0382: a render target with a D24S8 depth that
 		// the reflection hook draws the ice into (made as stock's: the pass clears colour (0,0,0,0) and depth 1, 0x5A0F80)
 		D3D11_TEXTURE2D_DESC d = {};
@@ -817,9 +820,52 @@ c5r::Status WaterScene::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* r
 	return ds;
 }
 
+// Another side for the reflection target; when it cannot be made the old one stays.
+void WaterScene::reflectionSize(ID3D11DeviceContext* ctx, uint32_t size)
+{
+	if(m_reflSize == size || m_reflFailed == size)
+		return;
+	ID3D11Device* dev = nullptr;
+	ctx->GetDevice(&dev);
+	D3D11_TEXTURE2D_DESC d = {}, dd = {};
+	m_reflTex->GetDesc(&d);
+	m_reflDepth->GetDesc(&dd);
+	d.Width = d.Height = dd.Width = dd.Height = size;
+	ID3D11Texture2D* t = nullptr;
+	ID3D11Texture2D* z = nullptr;
+	ID3D11ShaderResourceView* srv = nullptr;
+	ID3D11RenderTargetView* rtv = nullptr;
+	ID3D11DepthStencilView* dsv = nullptr;
+	const bool ok = dev && SUCCEEDED(dev->CreateTexture2D(&d, nullptr, &t)) && SUCCEEDED(dev->CreateTexture2D(&dd, nullptr, &z)) &&
+	                SUCCEEDED(dev->CreateShaderResourceView(t, nullptr, &srv)) && SUCCEEDED(dev->CreateRenderTargetView(t, nullptr, &rtv)) &&
+	                SUCCEEDED(dev->CreateDepthStencilView(z, nullptr, &dsv)) && m_mod->setTexture(cw::Slot::Reflection, srv).ok();
+	if(ok)
+	{
+		std::swap(t, m_reflTex);
+		std::swap(z, m_reflDepth);
+		std::swap(srv, m_reflSrv);
+		std::swap(rtv, m_reflRtv);
+		std::swap(dsv, m_reflDsv);
+		m_reflSize = size;
+	}
+	else
+	{
+		m_reflFailed = size;
+		RNote("LOUD: water scene: no reflection target of side %u: it stays %u", size, m_reflSize);
+	}
+	SafeRelease(dsv);
+	SafeRelease(rtv);
+	SafeRelease(srv);
+	SafeRelease(z);
+	SafeRelease(t);
+	SafeRelease(dev);
+}
+
 void WaterScene::drawReflection(ID3D11DeviceContext* ctx, const c5r::terrain::Camera& cam, cw::FrameInputs& in)
 {
 	const float clear[4] = {0, 0, 0, 0};
+	const bool globe = c5r::globe::on();
+	reflectionSize(ctx, globe ? kGlobeReflectionSize : kReflectionSize);
 	ctx->ClearRenderTargetView(m_reflRtv, clear);
 	ctx->ClearDepthStencilView(m_reflDsv, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
 	// view 0's view-projection, summed as D3DXMatrixMultiply (the module's ViewProj, WaterFrame 0x000)
@@ -833,7 +879,17 @@ void WaterScene::drawReflection(ID3D11DeviceContext* ctx, const c5r::terrain::Ca
 			s += cam.view[i * 4 + 3] * cam.proj[3 * 4 + j];
 			vp[i * 4 + j] = s;
 		}
-	const c5r::Status rs = cw::reflectionCamera(vp, m_refl);
+	// The water finds its reflection by its flat place. On a globe the ground in view comes from all over the net, so the
+	// picture is of the whole net: both sides of a cut find theirs.
+	c5r::Status rs;
+	if(globe)
+	{
+		const c5r::globe::Frame& g = c5r::globe::frame();
+		const double w = 64.0 * GlobeNet::width(g.n) * g.place.sx, h = 64.0 * (GlobeNet::height(g.n) + 4) * g.place.sy;
+		rs = cw::reflectionCameraOver((float)-g.place.ox, (float)-g.place.oy, (float)(w - g.place.ox), (float)(h - g.place.oy), m_refl);
+	}
+	else
+		rs = cw::reflectionCamera(vp, m_refl);
 	if(!rs.ok())
 	{
 		// a camera without a ground footprint (looking at the horizon): stock's matrix is then not defined either; t4 stays
@@ -854,7 +910,7 @@ void WaterScene::drawReflection(ID3D11DeviceContext* ctx, const c5r::terrain::Ca
 	c5r::terrain::Camera rc;
 	memcpy(rc.view, m_refl.view, sizeof(rc.view));
 	memcpy(rc.proj, m_refl.proj, sizeof(rc.proj));
-	rc.width = rc.height = kReflectionSize;
+	rc.width = rc.height = m_reflSize;
 	// the scene camera's z (inverse(view) row 3, the view being a rotation and a translation)
 	const float* v = cam.view;
 	const float camZ = (float)-((double)v[12] * v[8] + (double)v[13] * v[9] + (double)v[14] * v[10]);
