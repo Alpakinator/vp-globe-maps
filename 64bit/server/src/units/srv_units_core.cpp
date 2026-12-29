@@ -534,6 +534,7 @@ bool passCamera(const UnitsCamera& cam, int k, float waterLevel, cu::PassCamera&
 	out.threshold = waterLevel;
 	float fog[8];
 	c5r::terrain::distanceFogBlock(c5r::terrain::DistanceFog(), eye, fog);
+	fog[5] *= c5r::globe::hazeScale();
 	out.fogColour = {fog[0], fog[1], fog[2], fog[3]};
 	out.fog = {fog[4], fog[5], fog[6], fog[7]};
 	return true;

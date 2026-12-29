@@ -20,6 +20,7 @@
 #include "c5r/shaders/reflect.h"
 #include "c5r/shaders/shadersection.h"
 #include "c5r/terrainsets/lean.h"
+#include "c5r/globe/globe.h"
 #include "c5r/water/water.h"
 
 namespace c5r { namespace ice {
@@ -345,7 +346,7 @@ Status computeIceFrame(const IceFields& f, const FrameInputs& in, uint32_t copy,
         const double d = static_cast<double>(in.fog.density);
         const double x = -(static_cast<double>(z) * d);
         const double e = std::exp2(x * 1.4426950408889634);
-        put1(out, 0x1D4, static_cast<float>(e * (-1.0 / d) * static_cast<double>(in.fog.scale)));
+        put1(out, 0x1D4, static_cast<float>(e * (-1.0 / d) * static_cast<double>(in.fog.scale)) * globe::hazeScale());
     }
     put1(out, 0x1D8, 0.0f);
     put1(out, 0x1DC, in.fog.w < 0.0f ? water::zoomFraction(z) : in.fog.w);

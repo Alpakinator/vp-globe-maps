@@ -130,15 +130,15 @@ cbuffer Cloud : register(b0) {
     float4 cPlace;   // x, y scale; x, y offset
     float4 cGlobe;   // N; radius
 };
-struct V { float4 pos : SV_Position; float3 on : TEXCOORD0; float2 uv : TEXCOORD1; };
+struct V { float4 pos : SV_Position; float2 lat : TEXCOORD0; float2 uv : TEXCOORD1; };
 V vs(float3 p : POSITION, float3 n : NORMAL) {
     const uint slot = (uint)(n.z + 0.5);
     V v;
     v.pos = mul(float4(p, 1), cWvp[slot]);
     const float4 at = mul(float4(p, 1), cWorld[slot]);
-    v.uv = mul(at, cOverlay).xy;
+    v.uv = mul(at, cOverlay).xy * float2(0.5, -0.5) + 0.5;
     const float2 s = at.xy * cPlace.xy + cPlace.zw;
-    v.on = toSphere(float2(s.x - 0.5 * s.y, s.y), cGlobe.x);
+    v.lat = float2(s.x - 0.5 * s.y, s.y);
     return v;
 }
 Texture2D tCloud : register(t0);
@@ -147,12 +147,15 @@ SamplerState sCloud : register(s0);
 SamplerState sMask : register(s1);
 float4 ps(V v) : SV_Target {
     const float m = tMask.Sample(sMask, v.uv).y;
-    const float3 on = normalize(v.on), p = on * cGlobe.y;
+    const float3 on = toSphere(v.lat, cGlobe.x), p = on * cGlobe.y;
+    // the sphere's own slope across the pixel would jump where two of the net's triangles meet: only its size counts
+    const float2 lx = ddx(v.lat), ly = ddy(v.lat);
+    const float3 dx = length(float2(lx.x + 0.5 * lx.y, 0.866 * lx.y)) * 64 * cAnim.x, dy = length(float2(ly.x + 0.5 * ly.y, 0.866 * ly.y)) * 64 * cAnim.x;
     float3 w = pow(abs(on), 5);
     w /= w.x + w.y + w.z;
-    const float4 c = w.x * tCloud.Sample(sCloud, (p.yz + cAnim.zw) * cAnim.xy) +
-                     w.y * tCloud.Sample(sCloud, (p.xz * float2(-1, 1) + cAnim.zw) * cAnim.xy) +
-                     w.z * tCloud.Sample(sCloud, (p.xy + cAnim.zw) * cAnim.xy);
+    const float4 c = w.x * tCloud.SampleGrad(sCloud, (p.yz + cAnim.zw) * cAnim.xy, dx.yz, dy.yz) +
+                     w.y * tCloud.SampleGrad(sCloud, (p.xz * float2(-1, 1) + cAnim.zw) * cAnim.xy, dx.xz, dy.xz) +
+                     w.z * tCloud.SampleGrad(sCloud, (p.xy + cAnim.zw) * cAnim.xy, dx.xy, dy.xy);
     clip(m - 0.01);
     return float4(c.rgb, m * c.a);
 }

@@ -42,7 +42,8 @@ void turnCCW(inout float2 v) { v = float2(-v.y, v.x + v.y); }
 
 float3 corner(float l, float up) { float a = 2 * PI * l / 5; return float3(0.894427191 * cos(a), 0.894427191 * sin(a), up * 0.447213595); }
 
-float3 toSphere(float2 at, float N) {
+// strip: the pole triangle the point belongs to when that is known (given), else the nearest one
+float3 toSphereOf(float2 at, float N, float strip, bool given) {
     float3 w, v0, v1, v2;
     if (at.y >= N && at.y <= 2 * N) {
         float a = at.x / N;
@@ -60,7 +61,7 @@ float3 toSphere(float2 at, float N) {
         const bool north = at.y > 2 * N;
         float2 s = north ? at : float2(-at.x, 3 * N - at.y);
         float x2 = 2 * s.x + s.y - 3 * N;
-        float k = floor((x2 + N) / (2 * N));
+        float k = given ? strip : floor((x2 + N) / (2 * N));
         x2 -= 2 * N * k;
         float2 v = float2(s.x - k * N, s.y - 3 * N);
         float n = 0;
@@ -76,6 +77,7 @@ float3 toSphere(float2 at, float N) {
     w = sin(w * EDGE);
     return normalize(w.x * v0 + w.y * v1 + w.z * v2);
 }
+float3 toSphere(float2 at, float N) { return toSphereOf(at, N, 0, false); }
 )";
 
 const char kMain[] = R"(
@@ -88,12 +90,12 @@ float2 lattice(float3 p) {
     return cLatInt.xy + (cLat.xy + float2(s.x - 0.5 * s.y, s.y));
 }
 
-P place(float4 clip) {
+P place(float4 clip, float strip, bool given) {
     P p;
     float4 w = mul(clip, cUnproj);
     float3 at = w.xyz / w.w;
     p.lat = lattice(at);
-    p.on = toSphere(p.lat, cLatInt.z);
+    p.on = toSphereOf(p.lat, cLatInt.z, strip, given);
     float k = cLatInt.w + at.z;
     float3 b = float3(dot(p.on, cEast.xyz) * k, dot(p.on, cNorth.xyz) * k, dot(p.on, cUp.xyz) * k - cLatInt.w);
     p.pos = mul(float4(b, 1), cProj);
@@ -111,9 +113,9 @@ void put(inout TriangleStream<O> s, V v, float4 pos, float4 cut) {
 // The three corners are three variables: Wine's shader compiler gives an array of structs one place for all of them.
 [maxvertexcount(MAXV)]
 void main(triangle V i[3], inout TriangleStream<O> s) {
-    const P a = place(i[0].POS);
-    const P b = place(i[1].POS);
-    const P c = place(i[2].POS);
+    P a = place(i[0].POS, 0, false);
+    P b = place(i[1].POS, 0, false);
+    P c = place(i[2].POS, 0, false);
     // wholly behind the globe
     if (max(max(dot(a.on, cEyeDir.xyz), dot(b.on, cEyeDir.xyz)), dot(c.on, cEyeDir.xyz)) < cEyeDir.w) return;
 #if GROUND
@@ -128,7 +130,9 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
         const float j = round(((x2.x + x2.y + x2.z) / 3 - 2 * N) / (2 * N));   // the gap nearest the triangle
         const float axis = 2 * j * N + 2 * N;
         const float room = 0.002;
+        const bool both = max(max(x2.x, x2.y), x2.z) > axis && min(min(x2.x, x2.y), x2.z) < axis;
         if (max(max(x2.x, x2.y), x2.z) > axis) {
+            if (both) { a = place(i[0].POS, j, true); b = place(i[1].POS, j, true); c = place(i[2].POS, j, true); }
             const float3 e = q - j * N + room, f = (j + 3) * N - qr + room, h = x2 - axis;
             put(s, i[0], a.pos, float4(e.x, f.x, h.x, 1));
             put(s, i[1], b.pos, float4(e.y, f.y, h.y, 1));
@@ -136,6 +140,7 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
             s.RestartStrip();
         }
         if (min(min(x2.x, x2.y), x2.z) < axis) {
+            if (both) { a = place(i[0].POS, j - 1, true); b = place(i[1].POS, j - 1, true); c = place(i[2].POS, j - 1, true); }
             const float3 e = (j + 2) * N - qr + room, f = q - (j - 1) * N + room, h = axis - x2;
             put(s, i[0], a.pos, float4(e.x, f.x, h.x, 1));
             put(s, i[1], b.pos, float4(e.y, f.y, h.y, 1));

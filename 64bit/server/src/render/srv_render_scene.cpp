@@ -1698,6 +1698,7 @@ c5r::Status Scene::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, I
 	{
 		const float clear[4] = {0, 0, 0, 0};   // transparent outside the terrain
 		ctx->ClearRenderTargetView(rtv, clear);
+		m_globeSky.space(ctx, rtv, w, h);   // globe maps
 		raMay(m_ownTerrain, "Renderer::draw (the terrain's place)");   // ticket 5554 (W5)
 		ds = m_r->draw(ctx, rtv, dsv, cam, op, &fs);
 	}
@@ -4323,6 +4324,7 @@ void Scene::drawEnd(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3D1
 	// a failure is LOUD and counted by the fog scene, the frame stands
 	raMay(m_ownFog, "FowScene::afterWorld (the end's place)");   // ticket 5554 (W5)
 	m_fow.afterWorld(ctx, rtv, dsv, w, h);
+	m_globeSky.air(ctx, rtv, w, h);   // globe maps
 	// ticket 0300 part 2: the move-order path's models at the end of the world pass, after the cloud planes (stock: FluidFOW
 	// 0x602B10 before MovementPath's render 0x519B90, the last call of world pass B; path-models.md 7.2), into the same colour
 	// and depth; a failure is LOUD and counted, the frame stands. Ticket 5553: the fog view read here, the depth decision of

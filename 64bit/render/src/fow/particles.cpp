@@ -4,6 +4,7 @@
 // program is read from the player's EXE and fx_fog_dif.dds, flowfield.dds and FluidFOWSettings.xml from the player's
 // install at run time; nothing of either is in this file.
 #include <c5r/fow/fow.h>
+#include <c5r/globe/bend.h>
 
 #include <windows.h>
 #include <d3d11.h>
@@ -1039,6 +1040,7 @@ Status ParticleRenderer::frame(ID3D11DeviceContext* ctx, const ParticleInput& in
         ctx->HSSetShader(nullptr, nullptr, 0);
         ctx->DSSetShader(nullptr, nullptr, 0);
         ctx->GSSetShader(nullptr, nullptr, 0);
+    globe::LayerScope layer(globe::Layer::Ground);   // globe maps: none twice where the net is cut
         ctx->VSSetShader(p->vs, nullptr, 0);
         ctx->PSSetShader(p->ps, nullptr, 0);
         ctx->VSSetConstantBuffers(0, 1, &p->cb);

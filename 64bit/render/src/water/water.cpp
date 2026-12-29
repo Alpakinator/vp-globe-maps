@@ -326,7 +326,7 @@ Status computeWaterFrame(const FrameInputs& in, uint8_t out[kWaterFrameBytes]) {
     if (in.fog.density != 0.0f) {
         const float x = -(in.fog.density * camPos[2]);
         const double e = std::exp2(static_cast<double>(x) * 1.4426950408889634);
-        put1(out, 0x144, static_cast<float>(e * (-1.0 / static_cast<double>(in.fog.density)) * static_cast<double>(in.fog.scale)));
+        put1(out, 0x144, static_cast<float>(e * (-1.0 / static_cast<double>(in.fog.density)) * static_cast<double>(in.fog.scale)) * globe::hazeScale());
     }
     put1(out, 0x14C, in.fog.w < 0.0f ? zoomFraction(camPos[2]) : in.fog.w);  // 0xD90FAC (issue 3609)
     // 0x150 CameraPos (0xDA1440 + 0x40v: the inverse view's translation)

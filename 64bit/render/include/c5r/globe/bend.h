@@ -43,7 +43,8 @@ private:
 };
 
 // The layer of the draws that follow, of the Bend that is between begin() and end() (one per process).
-// HLSL: float3 toSphere(float2 lattice, float N), for a program that needs the sphere point itself.
+// HLSL: float3 toSphere(float2 lattice, float N), for a program that needs the sphere point itself. Exact on the net; a
+// corner of a shape that reaches over the middle of a gap belongs to the other side: take it per pixel.
 const char* netShader();
 
 void setLayer(Layer l);

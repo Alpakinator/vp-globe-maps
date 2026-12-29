@@ -11,6 +11,7 @@
 #include "c5models/art.h"
 #include "c5r/bake/post.h"
 #include "c5r/gamefs/gamefiles.h"
+#include "c5r/globe/globe.h"
 #include "c5r/landmarks/tap.h"
 
 namespace c5r { namespace landmarks {
@@ -300,7 +301,7 @@ void InstallInputs::fill(const ModelScene& s, uint32_t target, EnvInput& in) {
     };
     for (const DrawItem& it : s.items) add(it.target, it.env);
     for (const CpuDrawItem& it : s.cpuItems) add(it.target, it.env);   // ticket 4879's CPU-built meshes
-    in.frame[0] = ramp_;
+    in.frame[0] = globe::on() ? black_ : ramp_;   // no distance fog on a globe (globe.h hazeScale())
     in.frame[1] = lut6_;
     in.frame[4] = lut9_;
 }

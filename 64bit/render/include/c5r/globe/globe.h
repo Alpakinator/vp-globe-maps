@@ -57,6 +57,8 @@ bool beginFrame(const heightfield::HeightGrid& g, const float view[16], const fl
 void switchOff();
 bool on();
 const Frame& frame();
+// the factor on the game's distance fog: none on a globe, where the ground's flat places say nothing of its distance
+inline float hazeScale() { return on() ? 0.0f : 1.0f; }
 
 // The bent place of a flat world position, in world coordinates.
 void bend(double x, double y, double z, double out[3]);

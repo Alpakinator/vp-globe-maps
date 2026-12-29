@@ -22,6 +22,7 @@
 #include "c5r/gamefs/gamefiles.h"
 #include "c5r/shaders/reflect.h"
 #include "c5r/shaders/shadersection.h"
+#include "c5r/globe/globe.h"
 #include "c5r/water/water.h"
 
 namespace c5r { namespace forest {
@@ -366,7 +367,7 @@ Status computeForestFrame(const FrameInputs& in, uint32_t v, uint8_t out[kFrameB
         const double d = static_cast<double>(in.fog.density);
         const double x = -(d * static_cast<double>(cam[2]));
         const double e = std::exp2(x * 1.4426950408889634);
-        put1(out, 0xE4, static_cast<float>(e * (-1.0 / d) * static_cast<double>(in.fog.scale)));
+        put1(out, 0xE4, static_cast<float>(e * (-1.0 / d) * static_cast<double>(in.fog.scale)) * globe::hazeScale());
     }
     put1(out, 0xE8, 0.0f);
     put1(out, 0xEC, in.fog.w < 0.0f ? water::zoomFraction(cam[2]) : in.fog.w);

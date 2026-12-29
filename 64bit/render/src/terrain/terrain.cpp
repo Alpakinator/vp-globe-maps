@@ -1892,6 +1892,7 @@ Status Renderer::drawPass(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv,
     // DistanceFog (issue 0188): the EXE's block for this camera; visible only with the install's ramp as t2
     float fogBlock[8];
     distanceFogBlock(o.fog, camPos, fogBlock);
+    fogBlock[5] *= globe::hazeScale();
     C5R_TRY(put(*lFog, "FogColor", fogBlock, 4, fog));
     C5R_TRY(put(*lFog, "FogParams", fogBlock + 4, 4, fog));
     C5R_TRY(p.upload(ctx, p.cbFrame, frame.data(), frame.size()));

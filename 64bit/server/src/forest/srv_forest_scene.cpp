@@ -977,7 +977,8 @@ std::vector<ForestVisiblePlot> ForestScene::visiblePlots(const VPShellCamera& ca
 			continue;
 		bool vis = false;
 		if(c5r::globe::on())
-			vis = !c5r::globe::boxHidden(c[0] - 40, c[0] + 40, c[1] - 40, c[1] + 40, 0, c[2] + 30);
+			vis = !c5r::globe::onCopy(c[0], c[1]) &&   // the copies beside the cuts are for the ground only
+			      !c5r::globe::boxHidden(c[0] - 40, c[0] + 40, c[1] - 40, c[1] + 40, 0, c[2] + 30);
 		else for(uint32_t v = 0; v < nv && !vis; v++)
 			vis = ok[v] && InsidePlanes(planes[v], c, kForestViewMargin);
 		if(vis)
