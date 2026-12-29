@@ -26,6 +26,7 @@ struct GlobeCamEnv
 	double slope;                    // a fixed angle in place of those (a setting for tests), 0 none
 	volatile uint32_t* look;         // gets the angle and zoom of this frame (GlobeLook_Pack)
 	void (*log)(const char* fmt, ...);
+	void (*projected)(const float* v, const float* out);   // hears of every place the EXE has projected, and where to
 };
 
 // The EXE has computed its views for a frame (its main thread), before anything uses them.
@@ -47,5 +48,8 @@ void GlobeCam_OverlayWindow(GlobeOverlayWindow& w, double& perX, double& perY, d
 struct GlobeSceneConstants;
 bool GlobeCam_SceneConstants(GlobeSceneConstants& c);
 bool GlobeCam_Invert(const double m[16], double out[16]);
+// A place on the flat map (x, y, height) as this frame shows it on the sphere; the camera, the point in the middle of the
+// view, and the camera's axis pointing back, all in the same frame. False when no globe is shown.
+bool GlobeCam_Place(const float place[3], double out[3], double eye[3], double middle[3], double back[3]);
 // A globe is being shown.
 bool GlobeCam_On();
