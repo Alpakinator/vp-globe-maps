@@ -38,7 +38,7 @@ Vec2 plotCentre(const MapInfo& m, int col, int row)
     return v;
 }
 
-Status validate(const Inputs& in)
+Status validate(const Inputs& in, bool meshes)
 {
     const Panel& p = in.panel;
     if (p.width < 1 || p.width > 4096 || p.height < 1 || p.height > 4096)
@@ -73,6 +73,13 @@ Status validate(const Inputs& in)
         if (d.plot < 0 || (size_t)d.plot >= in.plots.size() || !finite(d.size) || d.size < 0 || d.size > 64)
             return Status::fail(Err::BadLayout, "dot " + std::to_string(i) + ": plot or size out of range");
     }
+    if (in.frame.views < 0 || in.frame.views > kMaxViews)
+        return Status::fail(Err::BadLayout, "frame: view count out of range");
+    for (int v = 0; v < in.frame.views; ++v)
+        for (int k = 0; k < 4; ++k)
+            if (!finite(in.frame.corners[v][k].x) || !finite(in.frame.corners[v][k].y))
+                return Status::fail(Err::BadLayout, "frame: a corner is not finite");
+    if (!meshes) return Status::Ok();
     if (in.iceTriangles.size() % 3)
         return Status::fail(Err::BadLayout, "iceTriangles: not a multiple of 3 points");
     for (const Vec2& v : in.iceTriangles)
@@ -85,12 +92,6 @@ Status validate(const Inputs& in)
     for (const Vec2& v : in.riverTriangles)
         if (!finite(v.x) || !finite(v.y))
             return Status::fail(Err::BadLayout, "riverTriangles: a point is not finite");
-    if (in.frame.views < 0 || in.frame.views > kMaxViews)
-        return Status::fail(Err::BadLayout, "frame: view count out of range");
-    for (int v = 0; v < in.frame.views; ++v)
-        for (int k = 0; k < 4; ++k)
-            if (!finite(in.frame.corners[v][k].x) || !finite(in.frame.corners[v][k].y))
-                return Status::fail(Err::BadLayout, "frame: a corner is not finite");
     return Status::Ok();
 }
 

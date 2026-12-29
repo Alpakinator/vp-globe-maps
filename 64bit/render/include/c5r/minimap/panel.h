@@ -41,7 +41,7 @@ public:
     Status init(const Textures& tex);
     // in: the flat map's inputs (the panel's size and the camera frame in them are not used)
     Status update(const Inputs& in, int n, const GlobeView& v, bool* changed);
-    void invalidate() { net_.invalidate(); drawn_ = false; }
+    void invalidate() { net_.invalidate(); haveNet_ = drawn_ = false; }
     const std::vector<uint8_t>& rgba() const { return out_; }
     int width() const { return w_; }
     int height() const { return h_; }
@@ -52,7 +52,11 @@ private:
     void look(const GlobeNet::Vec& p, float out[3]) const;
     void draw(const Inputs& in, const GlobeView& v);
     struct Place { float x, y; };
+    bool sameNet(const Inputs& in, int n) const;   // the net's picture was made from these plots, colours and meshes
     Minimap net_;
+    Inputs netIn_;                    // what the net was drawn from: the plots beside it stand for the cells across the cut
+    std::vector<Plot> netPlots_;      // the plots as they were given
+    bool haveNet_ = false;
     Texture fog_;
     int n_ = 0;
     float ox_ = 0, oy_ = 0, scaleX_ = 1, scaleY_ = 1, x0_ = 0, y1_ = 0;

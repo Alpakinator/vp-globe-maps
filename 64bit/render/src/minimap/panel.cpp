@@ -324,6 +324,16 @@ void GlobePanel::look(const Vec& p, float out[3]) const
         out[k] = (a[k] * (1 - tx) + a[k + 4] * tx) * (1 - ty) + (b[k] * (1 - tx) + b[k + 4] * tx) * ty;
 }
 
+bool GlobePanel::sameNet(const Inputs& in, int n) const
+{
+    const MapInfo &m = in.map, &o = netIn_.map;
+    return haveNet_ && n == n_ && in.meshKey != 0 && in.meshKey == netIn_.meshKey && m.width == o.width && m.height == o.height &&
+           m.wrapX == o.wrapX && m.gridWorldW == o.gridWorldW && m.gridWorldH == o.gridWorldH && m.ox == o.ox && m.oy == o.oy &&
+           in.plots.size() == netPlots_.size() &&
+           std::memcmp(in.plots.data(), netPlots_.data(), netPlots_.size() * sizeof(Plot)) == 0 &&
+           std::memcmp(in.colours, netIn_.colours, sizeof in.colours) == 0;
+}
+
 Status GlobePanel::update(const Inputs& in, int n, const GlobeView& v, bool* changed)
 {
     *changed = false;
@@ -331,41 +341,54 @@ Status GlobePanel::update(const Inputs& in, int n, const GlobeView& v, bool* cha
         return Status::fail(Err::BadLayout, "minimap: the map is not the net of this globe");
     if (v.width < 32 || v.height < 32 || v.width > 2048 || v.height > 2048)
         return Status::fail(Err::BadLayout, "minimap: the panel's size");
-    // the whole net, every place known; the places beside the net stand for the cells across the cut
-    Inputs a = in;
-    a.fit = Fit::World;
-    a.panel.width = a.panel.drawnWidth = kNetWidth;
-    a.panel.paddingX = 0;
-    a.cities.clear();
-    a.dots.clear();
-    a.frame = Frame();
-    for (int y = 0; y < a.map.height; ++y)
-        for (int x = 0; x < a.map.width; ++x) {
-            int q, r, cx, cy, turn;
-            GlobeNet::toLattice(x, y, q, r);
-            GlobeNet::canonical(n, q, r, cx, cy, turn);
-            if (cx == x && cy == y) continue;
-            Plot& p = a.plots[(size_t)y * a.map.width + x];
-            const uint8_t rivers = p.riverEdges;
-            p = in.plots[(size_t)cy * a.map.width + cx];
-            p.riverEdges = rivers;
-        }
-    const ContentRect c = contentRect(a.map);
-    a.panel.height = std::max(16, (int)(kNetWidth * (c.ymax - c.ymin) / (c.xmax - c.xmin) + 0.5f));
     bool netChanged = false;
-    C5R_TRY(net_.update(a, &netChanged));
-    if (n != n_ || ox_ != a.map.ox || oy_ != a.map.oy) {
-        ox_ = a.map.ox;
-        oy_ = a.map.oy;
-        buildCube(n);
-        netChanged = true;
-    }
-    if (netChanged) {
-        x0_ = c.xmin;
-        y1_ = c.ymax;
-        scaleX_ = a.panel.width / (c.xmax - c.xmin);
-        scaleY_ = a.panel.height / (c.ymax - c.ymin);
-        fillCube();
+    if (!sameNet(in, n)) {
+        // the whole net, every place known; the places beside the net stand for the cells across the cut
+        haveNet_ = false;
+        Inputs& a = netIn_;
+        a.fit = Fit::World;
+        a.map = in.map;
+        a.panel.width = a.panel.drawnWidth = kNetWidth;
+        a.panel.paddingX = 0;
+        const ContentRect c = contentRect(a.map);
+        a.panel.height = std::max(16, (int)(kNetWidth * (c.ymax - c.ymin) / (c.xmax - c.xmin) + 0.5f));
+        std::copy(std::begin(in.colours), std::end(in.colours), std::begin(a.colours));
+        if (in.meshKey == 0 || in.meshKey != a.meshKey) {
+            a.iceTriangles = in.iceTriangles;
+            a.riverMesh = in.riverMesh;
+            a.riverTriangles = in.riverTriangles;
+            a.shoreline = in.shoreline;
+            a.shoreError = in.shoreError;
+            a.meshKey = in.meshKey;
+        }
+        netPlots_ = in.plots;
+        a.plots = in.plots;
+        for (int y = 0; y < a.map.height; ++y)
+            for (int x = 0; x < a.map.width; ++x) {
+                int q, r, cx, cy, turn;
+                GlobeNet::toLattice(x, y, q, r);
+                GlobeNet::canonical(n, q, r, cx, cy, turn);
+                if (cx == x && cy == y) continue;
+                Plot& p = a.plots[(size_t)y * a.map.width + x];
+                const uint8_t rivers = p.riverEdges;
+                p = in.plots[(size_t)cy * a.map.width + cx];
+                p.riverEdges = rivers;
+            }
+        C5R_TRY(net_.update(a, &netChanged));
+        if (n != n_ || ox_ != a.map.ox || oy_ != a.map.oy) {
+            ox_ = a.map.ox;
+            oy_ = a.map.oy;
+            buildCube(n);
+            netChanged = true;
+        }
+        if (netChanged) {
+            x0_ = c.xmin;
+            y1_ = c.ymax;
+            scaleX_ = a.panel.width / (c.xmax - c.xmin);
+            scaleY_ = a.panel.height / (c.ymax - c.ymin);
+            fillCube();
+        }
+        haveNet_ = true;
     }
     std::vector<uint8_t> marks;
     auto put = [&marks](const void* p, size_t s) { marks.insert(marks.end(), (const uint8_t*)p, (const uint8_t*)p + s); };
