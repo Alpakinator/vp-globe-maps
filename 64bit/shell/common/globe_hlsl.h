@@ -122,10 +122,7 @@ P place(float4 clip, float strip, bool given) {
     return p;
 }
 
-#if SEAM
-static float3 fadeNow;
-#endif
-void put(inout TriangleStream<O> s, V v, P p, float4 cut) {
+void put(inout TriangleStream<O> s, V v, P p, float4 cut, float3 fade) {
     O o;
     o.v = v;
     o.v.POS = p.pos;
@@ -134,7 +131,7 @@ void put(inout TriangleStream<O> s, V v, P p, float4 cut) {
     o.eye = p.eye;
 #endif
 #if SEAM
-    o.fade = fadeNow;
+    o.fade = fade;
 #endif
 #if !SCREEN
     o.cut = cut;
@@ -180,9 +177,9 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
         const float3 f = (qr - (j + 2) * N) / wide, h = 2 * j * N + 2 * N - x2;      // 0..1 over the strip; to the gap's middle
         if (max(max(f.x, f.y), f.z) <= 0 || min(min(f.x, f.y), f.z) >= 1 || max(max(h.x, h.y), h.z) <= 0) return;
         a = place(i[0].POS, j - 1, true); b = place(i[1].POS, j - 1, true); c = place(i[2].POS, j - 1, true);
-        fadeNow = float3(1 - f.x, h.x, y.x * 2); put(s, i[0], a, float4(f.x, 1 - f.x, h.x, y.x));
-        fadeNow = float3(1 - f.y, h.y, y.y * 2); put(s, i[1], b, float4(f.y, 1 - f.y, h.y, y.y));
-        fadeNow = float3(1 - f.z, h.z, y.z * 2); put(s, i[2], c, float4(f.z, 1 - f.z, h.z, y.z));
+        put(s, i[0], a, float4(f.x, 1 - f.x, h.x, y.x), float3(1 - f.x, h.x, y.x * 2));
+        put(s, i[1], b, float4(f.y, 1 - f.y, h.y, y.y), float3(1 - f.y, h.y, y.y * 2));
+        put(s, i[2], c, float4(f.z, 1 - f.z, h.z, y.z), float3(1 - f.z, h.z, y.z * 2));
         s.RestartStrip();
         return;
     }
@@ -198,22 +195,22 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
         const float3 q = float3(la.x, lb.x, lc.x), qr = q + float3(la.y, lb.y, lc.y), x2 = q + qr;
         const float j = round(((x2.x + x2.y + x2.z) / 3 - 2 * N) / (2 * N));   // the gap nearest the triangle
         const float axis = 2 * j * N + 2 * N;
-        const float room = 0.002;
+        const float room = 0.02;    // a hair over the cut: the two sides' triangles do not meet at the same points
         const bool both = max(max(x2.x, x2.y), x2.z) > axis && min(min(x2.x, x2.y), x2.z) < axis;
         if (max(max(x2.x, x2.y), x2.z) > axis) {
             if (both) { a = place(i[0].POS, j, true); b = place(i[1].POS, j, true); c = place(i[2].POS, j, true); }
             const float3 e = q - j * N + room, f = (j + 3) * N - qr + room, h = x2 - axis;
-            put(s, i[0], a, float4(e.x, f.x, h.x, a.front));
-            put(s, i[1], b, float4(e.y, f.y, h.y, b.front));
-            put(s, i[2], c, float4(e.z, f.z, h.z, c.front));
+            put(s, i[0], a, float4(e.x, f.x, h.x, a.front), 0);
+            put(s, i[1], b, float4(e.y, f.y, h.y, b.front), 0);
+            put(s, i[2], c, float4(e.z, f.z, h.z, c.front), 0);
             s.RestartStrip();
         }
         if (min(min(x2.x, x2.y), x2.z) < axis) {
             if (both) { a = place(i[0].POS, j - 1, true); b = place(i[1].POS, j - 1, true); c = place(i[2].POS, j - 1, true); }
             const float3 e = (j + 2) * N - qr + room, f = q - (j - 1) * N + room, h = axis - x2;
-            put(s, i[0], a, float4(e.x, f.x, h.x, a.front));
-            put(s, i[1], b, float4(e.y, f.y, h.y, b.front));
-            put(s, i[2], c, float4(e.z, f.z, h.z, c.front));
+            put(s, i[0], a, float4(e.x, f.x, h.x, a.front), 0);
+            put(s, i[1], b, float4(e.y, f.y, h.y, b.front), 0);
+            put(s, i[2], c, float4(e.z, f.z, h.z, c.front), 0);
             s.RestartStrip();
         }
         return;
@@ -230,9 +227,9 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
             a = place(i[0].POS, k, true); b = place(i[1].POS, k, true); c = place(i[2].POS, k, true);
         }
     }
-    put(s, i[0], a, a.front);
-    put(s, i[1], b, b.front);
-    put(s, i[2], c, c.front);
+    put(s, i[0], a, a.front, 0);
+    put(s, i[1], b, b.front, 0);
+    put(s, i[2], c, c.front, 0);
     s.RestartStrip();
 }
 )";

@@ -37,6 +37,7 @@
 namespace c5r { namespace shaders { class ShaderSection; } }
 namespace c5r { namespace gamefs { class GameFiles; } }
 namespace c5r { namespace decal { class DecalPass; struct TileDecalList; } }
+namespace c5r { namespace globe { struct GroundLight; } }
 
 namespace c5r { namespace bake {
 
@@ -109,6 +110,7 @@ struct PostInputs {
     ID3D11Texture2D* blend[3] = {nullptr, nullptr, nullptr};
     bool blendMipsReady = false;            // true: mips 1..9 already generated (by the blend pass)
     ID3D11ShaderResourceView* heightPage = nullptr;  // tile+0xEC: 2D, height / 255 in the alpha channel (A8_UNORM)
+    const globe::GroundLight* light = nullptr;       // on a globe: the normal map and the macro shadow are drawn by it
     int originX = 0, originY = 0;           // tile+0xDC / +0xE0 (height samples)
     const float* gridNormals = nullptr;     // gridW x gridH x 3 floats (terrain-bake-passes.md 5.1)
     uint32_t gridNormalCount = 0;           // must be gridW * gridH

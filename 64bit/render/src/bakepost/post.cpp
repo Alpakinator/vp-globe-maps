@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 #include "c5r/decal/decal.h"
+#include "c5r/globe/groundlight.h"
 #include "c5r/shaders/reflect.h"
 #include "c5r/shaders/shadersection.h"
 
@@ -260,6 +261,7 @@ struct BakePost::Impl {
     ComPtr<ID3D11SamplerState> sampA, sampB;  // linear wrap (id 0), linear clamp (id 5)
     ComPtr<ID3D11Buffer> quadVb, quadIb, gridIb, shadowVb, cacheVb, normalCb, ownCb, frameCb, compressCb;
     Target normal, shadow;                    // 512 RGBA8, 10 mips
+    globe::GroundPaint paint;
     uint32_t sizeClass = 0;
     Target cache[2], blocks[2];               // per size class
 };
@@ -625,7 +627,8 @@ Status BakePost::run(ID3D11DeviceContext* ctx, const PostInputs& in, PostOutputs
     ctx->IASetInputLayout(p.quadLayout.Get());
     ctx->VSSetShader(p.normalVs.Get(), nullptr, 0);
     ctx->PSSetShader(p.normalPs.Get(), nullptr, 0);
-    ctx->DrawIndexed(6, 0, 0);
+    if (in.light) C5R_TRY(p.paint.relief(ctx, *in.light, blendSrv[1].Get(), in.k.normalStep, in.k.normalStrength));
+    else ctx->DrawIndexed(6, 0, 0);
     ctx->OMSetRenderTargets(8, noRt, nullptr);
     ctx->GenerateMips(p.normal.srv.Get());
 
@@ -649,7 +652,20 @@ Status BakePost::run(ID3D11DeviceContext* ctx, const PostInputs& in, PostOutputs
     ctx->IASetInputLayout(p.shadowLayout.Get());
     ctx->VSSetShader(p.shadowVs.Get(), nullptr, 0);
     ctx->PSSetShader(p.shadowPs.Get(), nullptr, 0);
-    for (uint32_t d = 0; d < in.k.shadowDraws; ++d) ctx->DrawIndexed(gridIndices, 0, 0);
+    if (in.light) {
+        globe::ShadowInputs si;
+        si.heightPage = in.heightPage;
+        for (int i = 0; i < 2; ++i) {
+            si.offset[i] = in.k.heightOffset[i];
+            si.texel[i] = in.k.heightTexelScale[i];
+            si.sun[i] = in.k.shadowDir[i];
+        }
+        for (int i = 0; i < 3; ++i) si.scale[i] = in.k.hexScale[i];
+        si.draws = in.k.shadowDraws;
+        C5R_TRY(p.paint.shadow(ctx, *in.light, si));
+        ctx->IASetIndexBuffer(p.gridIb.Get(), DXGI_FORMAT_R16_UINT, 0);
+    } else
+        for (uint32_t d = 0; d < in.k.shadowDraws; ++d) ctx->DrawIndexed(gridIndices, 0, 0);
     ctx->OMSetRenderTargets(8, noRt, nullptr);
     // 3a. "Decal Macro Shadow": the pass-1 decals (tree shadows) into the macro-shadow target, ONE / ONE.
     if (shadowDecals) C5R_TRY(in.decalPass->drawMacroShadow(ctx, in.originX, in.originY, *in.decals, p.shadow.tex.Get()));

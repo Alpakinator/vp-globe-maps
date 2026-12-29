@@ -27,7 +27,7 @@
 #include "c5r/decal/decal.h"
 #include "c5r/gamefs/dds.h"        // ticket 0698: the loader parses and creates the layer textures
 #include "c5r/gamefs/gamefiles.h"
-#include "c5r/globe/globe.h"
+#include "c5r/globe/groundlight.h"
 #include "c5r/shaders/shadersection.h"
 
 namespace c5r {
@@ -1631,26 +1631,14 @@ Status PipelineBaker::Impl::bakeBody(const BakeRequest& req, const Overrides& ov
     p.steps.blendMs = lap(lapAt);
 
     // 2. The passes after the blend (3403), on the same grid (its normals: the products above, size checked by prepCpu).
-    // On a globe they are turned to north, and the shadows' direction the other way: the light of the bake is one for the
+    // On a globe they are turned to north, and the shadows have a pass of their own: the light of the bake is one for the
     // whole map, the pieces of the net are not.
     std::vector<float> turned;
-    float turnC = 1, turnS = 0;
-    const bool globeTile = globe::groundTurn(g, w.ox + (gw - 3) * 0.5, w.oy + (gh - 3) * 0.5, turnC, turnS);
+    globe::GroundLight light;
+    const bool globeTile = globe::groundLight(g, static_cast<int>(w.ox), static_cast<int>(w.oy), gw, gh, light);
     if (globeTile) {
-        const uint32_t kStep = 4;
         turned = pp.normals;
-        for (uint32_t j = 0; j < gh; j += kStep)
-            for (uint32_t i = 0; i < gw; i += kStep) {
-                float c, s;
-                globe::groundTurn(g, w.ox - 1.0 + i + kStep * 0.5, w.oy - 1.0 + j + kStep * 0.5, c, s);
-                for (uint32_t b = j; b < std::min(gh, j + kStep); ++b)
-                    for (uint32_t a = i; a < std::min(gw, i + kStep); ++a) {
-                        float* v = &turned[(static_cast<size_t>(b) * gw + a) * 3];
-                        const float x = v[0], y = v[1];
-                        v[0] = x * c - y * s;
-                        v[1] = x * s + y * c;
-                    }
-            }
+        light.turnNormals(turned);
     }
     const std::vector<float>& normals = globeTile ? turned : pp.normals;
     if (!p.styleLoaded[info.style] && p.loader.running) {
@@ -1689,11 +1677,7 @@ Status PipelineBaker::Impl::bakeBody(const BakeRequest& req, const Overrides& ov
     pin.nearCache[1] = req.nearCache[1];
     lap(lapAt);
     C5R_TRY(p.constants().constants(req.tile, pin.k));
-    if (globeTile) {
-        const float x = pin.k.shadowDir[0], y = pin.k.shadowDir[1];
-        pin.k.shadowDir[0] = x * turnC + y * turnS;
-        pin.k.shadowDir[1] = y * turnC - x * turnS;
-    }
+    if (globeTile) pin.light = &light;
     p.steps.constantsMs = lap(lapAt);
     pin.k.heightOffset[0] = static_cast<float>(page.offsetX);
     pin.k.heightOffset[1] = static_cast<float>(page.offsetY);
