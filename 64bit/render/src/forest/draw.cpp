@@ -397,6 +397,9 @@ struct Renderer::Impl {
     ID3D11Buffer* vb[kEntries][kKinds] = {};
     ID3D11Buffer* ib[kEntries][kKinds] = {};
     CardBuffers bufs[kEntries][kKinds];
+    // on a globe: the same cards turned to the camera, by steps of a circle, made when first needed
+    static const int kTurns = 180;
+    std::map<int, ID3D11Buffer*> turned[kEntries][kKinds];
     std::vector<uint32_t> choice[kEntries][kKinds];
     std::vector<Card> cards[kEntries][kKinds];
     std::vector<std::vector<uint8_t>> frames;
@@ -408,6 +411,7 @@ struct Renderer::Impl {
                 rel(tex[e][k][1]);
                 rel(vb[e][k]);
                 rel(ib[e][k]);
+                dropTurned(e, k);
             }
         rel(vs);
         rel(ps);
@@ -440,6 +444,47 @@ struct Renderer::Impl {
         return Status::Ok();
     }
 
+    void dropTurned(uint32_t e, uint32_t k) {
+        for (auto& t : turned[e][k]) rel(t.second);
+        turned[e][k].clear();
+    }
+
+    // The cards of a block as the camera has to see them. A card keeps its modelled direction, toward the one camera of a
+    // flat map; the pieces of a globe's net lie turned, and there it would be seen from its side.
+    ID3D11Buffer* facing(const Block& b) {
+        if (!globe::on()) return vb[b.entry][b.kind];
+        double x = 0, y = 0;
+        int n = 0;
+        for (uint32_t i = 0; i < kSlots; ++i)
+            if (b.trees[i * 4 + 3] > 0) {
+                x += b.trees[i * 4];
+                y += b.trees[i * 4 + 1];
+                ++n;
+            }
+        if (!n) return vb[b.entry][b.kind];
+        const double step = 2 * 3.14159265358979323846 / kTurns;
+        const int at = (static_cast<int>(std::lround(globe::facing(x / n, y / n) / step)) % kTurns + kTurns) % kTurns;
+        if (!at) return vb[b.entry][b.kind];
+        ID3D11Buffer*& t = turned[b.entry][b.kind][at];
+        if (t) return t;
+        std::vector<uint8_t> v = bufs[b.entry][b.kind].vb;
+        const float c = static_cast<float>(std::cos(at * step)), s = static_cast<float>(std::sin(at * step));
+        for (size_t o = 0; o + kStride <= v.size(); o += kStride)
+            for (size_t part = 0; part < 24; part += 12) {   // the place and the normal
+                float p[2];
+                std::memcpy(p, &v[o + part], 8);
+                const float q[2] = {p[0] * c - p[1] * s, p[0] * s + p[1] * c};
+                std::memcpy(&v[o + part], q, 8);
+            }
+        D3D11_BUFFER_DESC d = {};
+        d.Usage = D3D11_USAGE_IMMUTABLE;
+        d.ByteWidth = static_cast<UINT>(v.size());
+        d.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+        const D3D11_SUBRESOURCE_DATA init = {v.data(), 0, 0};
+        if (FAILED(dev->CreateBuffer(&d, &init, &t))) t = nullptr;
+        return t ? t : vb[b.entry][b.kind];
+    }
+
     Status makeBuffers(uint32_t e, uint32_t k, const std::vector<uint8_t>& vbBytes, const std::vector<uint8_t>& ibBytes) {
         ID3D11Buffer* v = nullptr;
         ID3D11Buffer* i = nullptr;
@@ -459,6 +504,7 @@ struct Renderer::Impl {
         }
         rel(vb[e][k]);
         rel(ib[e][k]);
+        dropTurned(e, k);
         vb[e][k] = v;
         ib[e][k] = i;
         return Status::Ok();
@@ -702,6 +748,7 @@ Status Renderer::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3
     ctx->PSSetConstantBuffers(0, 8, cbs);
     ctx->PSSetSamplers(0, 9, p.samp);
     uint32_t boundE = kEntries, boundK = kKinds;
+    ID3D11Buffer* boundVb = nullptr;
     for (uint32_t v = 0; v < in.numViews; ++v) {
         D3D11_MAPPED_SUBRESOURCE m;
         C5R_TRY(hrOk(ctx->Map(p.cbFrame, 0, D3D11_MAP_WRITE_DISCARD, 0, &m), "Map (tree cb1)"));
@@ -715,11 +762,15 @@ Status Renderer::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3
                                                     in.screenOverlay, in.fogRamp, in.colorKeyLut[li], in.fowMask,
                                                     in.cloudBase, in.fowLut[li]};
                 ctx->PSSetShaderResources(0, 9, srv);
-                const UINT stride = kStride, off = 0;
-                ctx->IASetVertexBuffers(0, 1, &p.vb[k.entry][k.kind], &stride, &off);
                 ctx->IASetIndexBuffer(p.ib[k.entry][k.kind], DXGI_FORMAT_R16_UINT, 0);
                 boundE = k.entry;
                 boundK = k.kind;
+            }
+            ID3D11Buffer* const cards = p.facing(k);
+            if (cards != boundVb) {
+                const UINT stride = kStride, off = 0;
+                ctx->IASetVertexBuffers(0, 1, &cards, &stride, &off);
+                boundVb = cards;
             }
             C5R_TRY(hrOk(ctx->Map(p.cbBlock, 0, D3D11_MAP_WRITE_DISCARD, 0, &m), "Map (tree cb7)"));
             std::memcpy(m.pData, k.trees, kBlockBytes);

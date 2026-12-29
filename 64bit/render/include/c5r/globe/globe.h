@@ -83,6 +83,10 @@ bool groundTurn(const heightfield::HeightGrid& g, double sampleX, double sampleY
 bool unfold(double x, double y, float way[16]);
 bool inverse(const double m[16], double out[16]);
 
+// For what is modelled to face the flat map's one camera (the trees' cards): the turn that makes it face the camera from
+// its place on the globe, counter-clockwise in the flat world, in radians. 0 on a flat map and where the camera looks.
+float facing(double x, double y);
+
 // The plots in view, sorted by the way their surroundings go when the net is unfolded: what has one matrix a draw (the sea)
 // is drawn once a way. Made on the first call of a frame.
 struct Ways {

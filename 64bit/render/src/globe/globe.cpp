@@ -280,6 +280,17 @@ bool groundTurn(const heightfield::HeightGrid& g, double sampleX, double sampleY
 
 bool inverse(const double m[16], double out[16]) { return invert(m, out); }
 
+float facing(double x, double y) {
+    if (!on()) return 0;
+    double q, r;
+    s_f.place.toLattice(x, y, q, r);
+    const Vec up = GlobeNet::toSphere(s_f.n, q, r), ahead = GlobeNet::toSphere(s_f.n, q + 0.01, r);
+    // the flat x and y of that ground, and the picture's own x laid onto it
+    const double d = GlobeNet::dot(ahead, up);
+    const Vec along = GlobeNet::vec(ahead.x - up.x * d, ahead.y - up.y * d, ahead.z - up.z * d);
+    return static_cast<float>(std::atan2(GlobeNet::dot(s_f.east, GlobeNet::cross(up, along)), GlobeNet::dot(s_f.east, along)));
+}
+
 const Ways& ways() {
     Ways& w = s_ways;
     if (!s_waysOld) return w;
