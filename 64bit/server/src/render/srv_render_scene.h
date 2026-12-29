@@ -33,6 +33,8 @@
 #include "c5r/pathmodels/pathmodels.h"   // ticket 0300 part 2
 #include "c5r/ice/ice.h"
 #include "c5r/terrain/terrain.h"
+#include "c5r/globe/bend.h"
+#include "c5r/globe/globe.h"
 #include "c5r/heightfield/heightfield.h"
 #include <memory>
 
@@ -581,6 +583,7 @@ public:
 	// The renderer on this device (shaders from the EXE) and the tile source (render_tiles); the kept field is re-applied
 	// (device rebuild). A tile source that cannot start is LOUD once per device and the scene draws without caches.
 	c5r::Status init(ID3D11Device* dev, ID3D11DeviceContext* ctx, const SceneOptions& o);
+	void setBend(c5r::globe::Bend* b) { m_bend = b; }   // globe maps: the wrapper whose context draw() is given
 	// Device lost or shutdown: every D3D object (the renderer, the tap's textures); the height field copy is kept.
 	void releaseDevice();
 	void detach();
@@ -729,6 +732,7 @@ public:
 	// as the units' job owning the module (R2). draw() joins it before the units' first use (the cast into the shadow map,
 	// or the later begin place); joinFrameJobs() joins whatever is still forked (the host after DrawFrame on every path,
 	// R3; releaseDevice, setUnits and the destructor too). Nothing to do without a unit scene.
+	void globeFrame(const SceneFrame& f);   // globe maps: this frame's globe, before anything is culled
 	void forkFrameJobs(const SceneFrame& f);
 	void joinFrameJobs();
 	FrameJobs* frameJobs() { return m_jobs.get(); }
@@ -1251,6 +1255,7 @@ private:
 	int64_t m_sourceFailures = 0;
 	void releaseSource();
 	int64_t m_plotsChangedNoSource = 0;
+	c5r::globe::Bend* m_bend = nullptr;
 	c5r::heightfield::HeightGrid m_grid;   // kept: a tile-size change and a device rebuild rebuild the tiles from it
 	bool m_haveGrid = false, m_haveField = false;
 	uint32_t m_fieldTilePlots = 0, m_fieldLoadSeq = 0;

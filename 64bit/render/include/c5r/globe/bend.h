@@ -1,0 +1,54 @@
+// bend.h - draws the flat scene on the globe. The renderers keep their own shaders and their flat camera. A device
+// wrapper notes the outputs of every vertex and domain shader; a context wrapper puts one more stage behind them while
+// the scene's own picture is drawn: a geometry shader that takes each corner's clip position back to its flat place,
+// bends it onto the sphere (globe.h) and projects it again. All other outputs pass through untouched, so a pixel shader
+// still sees flat ground: height field, caches, fog and overlay need no change.
+// Ground is cut along the edges of the net; both sides of a cut show the same land there, so the two halves meet.
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include <d3d11.h>
+
+#include <memory>
+#include <string>
+
+namespace c5r {
+namespace globe {
+
+enum class Layer {
+    Ground,   // cut along the net's edges
+    Object,   // whole, wherever its corners are
+    Off       // not in the world (screen space)
+};
+
+class Bend {
+public:
+    Bend();
+    ~Bend();
+    Bend(const Bend&) = delete;
+    Bend& operator=(const Bend&) = delete;
+    typedef void (*LogFn)(const char* line);
+    // Wraps the device and its immediate context (both kept, referenced) until reset().
+    void wrap(ID3D11Device* dev, ID3D11DeviceContext* ctx, LogFn log);
+    void reset();
+    ID3D11Device* device() const;
+    ID3D11DeviceContext* context() const;   // the wrapper: draws into the targets given to begin() are bent
+    // The scene's picture under globe::frame(); no-ops when the module is off.
+    void begin(ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv);
+    void end();
+    long long draws() const, failures() const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> p_;
+};
+
+// The layer of the draws that follow, of the Bend that is between begin() and end() (one per process).
+void setLayer(Layer l);
+struct LayerScope {
+    explicit LayerScope(Layer l);
+    ~LayerScope();
+    Layer before;
+};
+
+}  // namespace globe
+}  // namespace c5r

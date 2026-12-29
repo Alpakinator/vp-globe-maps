@@ -1,0 +1,69 @@
+// globe.h - globe maps. The game's world stays the flat net of CvGlobeNet.h: every renderer keeps drawing flat ground
+// at flat places. This module knows where each flat place is on the sphere. The camera's own spot on the flat map is
+// where the sphere touches it: there, bent and flat space agree (same axes, same units), so the scene's view and
+// projection serve both, and only the positions are bent.
+//
+// The renderers ask it two things: may this box be skipped (instead of testing the flat frustum), and is this object on
+// a cell of its own or on a copy beside a cut. The GPU's half is bend.h.
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include <cstdint>
+
+#include "../../../../../CvGameCoreDLL_Expansion2/CvGlobeNet.h"
+#include "c5r/heightfield/heightfield.h"
+
+namespace c5r {
+namespace globe {
+
+// The globe's size as the game announced it: N of GP(N,0), 0 on a flat map. Any thread.
+void announce(int n);
+int announced();
+
+// The flat world's grid: plot rows of 64 samples with two rows of margin below the map.
+struct Place {
+    double sx = 1, sy = 0.866, ox = 0, oy = 0;
+    void toLattice(double x, double y, double& q, double& r) const {
+        const double Y = ((y + oy) / sy - 128.0) / 64.0;
+        r = Y - GlobeNet::MARGIN;
+        q = ((x + ox) / sx - 32.0) / 64.0 - Y * 0.5;
+    }
+    void toWorld(double q, double r, double& x, double& y) const {
+        const double Y = r + GlobeNet::MARGIN;
+        x = (64.0 * (q + Y * 0.5) + 32.0) * sx - ox;
+        y = (64.0 * Y + 128.0) * sy - oy;
+    }
+};
+
+// One frame's globe under one flat camera.
+struct Frame {
+    int n = 0;                       // 0: flat
+    double radius = 0;
+    Place place;
+    double tx = 0, ty = 0;           // the flat ground point at the middle of the view
+    double q = 0, r = 0;             // the same as a lattice point
+    GlobeNet::Vec east, north, up;   // the sphere's axes there: x, y, z of the bent space
+    float viewProj[16] = {0};        // the scene's flat ViewProj, D3DX row vectors
+    double proj[16] = {0};           // (x, y, z) from the touching point -> clip
+    double unproj[16] = {0};         // its inverse
+    double planes[6][4] = {{0}};     // the frustum in the same space, unit normals pointing in
+    double eye[3] = {0, 0, 0};       // the camera in the same space
+    GlobeNet::Vec eyeDir;            // the sphere point under the camera
+    double cosHorizon = -1;          // ground whose dot with eyeDir is below this is behind the globe
+};
+
+// Takes the view for the calls below. Called by the scene before anything is culled for a frame; a flat map, or a grid
+// that is not the announced globe's, switches the module off.
+bool beginFrame(const heightfield::HeightGrid& g, const float view[16], const float proj[16]);
+void switchOff();
+bool on();
+const Frame& frame();
+
+// The bent place of a flat world position, in world coordinates.
+void bend(double x, double y, double z, double out[3]);
+// True when nothing in the box of flat ground can be seen.
+bool boxHidden(float x0, float x1, float y0, float y1, float z0, float z1);
+// True when the nearest plot is a copy beside a cut (its object is drawn at the cell itself).
+bool onCopy(float x, float y);
+
+}  // namespace globe
+}  // namespace c5r

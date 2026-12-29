@@ -14,6 +14,7 @@
 #include "feed/srv_feed.h"
 #include "srv_power.h"
 #include "srv_options.h"   // ticket 4934, 4940: RoadLayout, RoadJunction, RoadJitter (Vp64Opt::Extra)
+#include "c5r/globe/bend.h"
 #include "vp_pacing.h"     // ticket 0688: the pass's stage timer (shell/common)
 #include <d3d11_1.h>
 #include <dxgi1_6.h>
@@ -514,6 +515,7 @@ struct Host
 	void* frame = nullptr;
 	// device
 	IDXGIAdapter1* adapter = nullptr;
+	c5r::globe::Bend bend;   // globe maps
 	ID3D11Device* dev = nullptr;
 	ID3D11DeviceContext* ctx = nullptr;
 	uint64_t luid = 0, followedLuid = 0;
@@ -1494,6 +1496,7 @@ void ReleaseDevice(Host& h)
 	}
 	DrainD3dDebug(h);   // ticket 0753 (TEST ONLY): what the release said
 	h.minimap.releaseDevice();   // ticket 5203: its shared textures belong to this device
+	h.bend.reset();
 	SafeRelease(h.infoQueue);
 	SafeRelease(h.ctx);
 	SafeRelease(h.dev);
@@ -1623,7 +1626,8 @@ uint32_t CreateDevice(Host& h, std::string& why)
 		so.bake.res.yieldCtx = &h;   // ticket 0414: the Host, for its bake count (was &h.scene)
 	}
 	so.bake.feed = h.recFeed.get();   // epic 0301, issue 3904: the recording feed; null (no recorder) = LiveFeed(), today's
-	const c5r::Status st = h.scene.init(h.dev, h.ctx, so);
+	h.bend.wrap(h.dev, h.ctx, [](const char* line) { RNote("%s", line); });   // globe maps: the scene draws through it
+	const c5r::Status st = h.scene.init(h.bend.device(), h.bend.context(), so);
 	if(!st.ok())
 	{
 		why = "terrain renderer: " + st.str();
@@ -2105,7 +2109,8 @@ bool DrawFrame(Host& h, const SceneFrame& fr, int64_t wakeQpc)
 	const int64_t submit0 = Qpc();   // ticket 0435: the frame's submission, Scene::draw to the sink's end
 	FILETIME cpu0[4] = {};   // ticket 5054: the thread's CPU over the submission (a slow one names its parts)
 	GetThreadTimes(GetCurrentThread(), &cpu0[0], &cpu0[1], &cpu0[2], &cpu0[3]);
-	const c5r::Status ds = h.scene.draw(h.ctx, t.colour, t.depth, t.width, t.height, h.rec ? recFrame : fr, fs);
+	h.scene.setBend(&h.bend);
+	const c5r::Status ds = h.scene.draw(h.bend.context(), t.colour, t.depth, t.width, t.height, h.rec ? recFrame : fr, fs);
 	const int64_t drawEnd = Qpc();
 	h.ctx->OMSetRenderTargets(0, nullptr, nullptr);   // the sink copies from both targets (shell_server unbinds too)
 	if(recIn)

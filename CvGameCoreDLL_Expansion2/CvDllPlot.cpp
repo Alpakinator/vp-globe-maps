@@ -36,6 +36,9 @@ bool CvDllPlot::IsShownRiver(DirectionTypes eGridDirection, bool bOwn) const
 {
 	int iTurn = 0;
 	const CvPlot* pSource = GC.getMap().ghostSource(m_pPlot->GetPlotIndex(), iTurn);
+	// the engine's builder of rivers and fields has no room for a river's bend outside the map's first and last row
+	if (pSource && (m_pPlot->getY() == 0 || m_pPlot->getY() == GC.getMap().getGridHeight() - 1))
+		return false;
 	return pSource ? GC.getMap().isGlobeRiverEdge(pSource, (DirectionTypes)((eGridDirection + iTurn) % NUM_DIRECTION_TYPES)) : bOwn;
 }
 //------------------------------------------------------------------------------
@@ -45,9 +48,9 @@ FlowDirectionTypes CvDllPlot::ShownRiverFlow(DirectionTypes eGridDirection, Flow
 	const CvPlot* pSource = GC.getMap().ghostSource(m_pPlot->GetPlotIndex(), iTurn);
 	if (!pSource)
 		return eOwn;
-	const DirectionTypes eDirection = (DirectionTypes)((eGridDirection + iTurn) % NUM_DIRECTION_TYPES);
-	if (!GC.getMap().isGlobeRiverEdge(pSource, eDirection))
+	if (!IsShownRiver(eGridDirection, false))
 		return NO_FLOWDIRECTION;
+	const DirectionTypes eDirection = (DirectionTypes)((eGridDirection + iTurn) % NUM_DIRECTION_TYPES);
 	return GC.getMap().isGlobeRiverFlowClockwise(pSource, eDirection) ? eClockwise : eCounter;
 }
 //------------------------------------------------------------------------------

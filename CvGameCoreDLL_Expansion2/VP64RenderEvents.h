@@ -33,6 +33,9 @@
 // a3 = the old terrain. One change can send it twice for the same plot (setPlotType and setTerrainType call each other
 // when water turns to land or back).
 #define VP64_RENDER_EVENT_PLOT_CHANGED 1002
+// Globe maps (a mod's kind, far from the numbers above). a0 = N of the globe GP(N,0) whose unfolded net the map is
+// (CvGlobeNet.h), 0 when the map is flat again. Sent when a map is made, loaded or released.
+#define VP64_RENDER_EVENT_GLOBE 1900
 
 #define VP64_RENDER_EVENTS_LAST 1999
 

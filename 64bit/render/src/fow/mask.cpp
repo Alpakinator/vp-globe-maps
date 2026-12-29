@@ -12,6 +12,7 @@
 #include <cstring>
 #include <memory>
 #include <vector>
+#include "c5r/globe/globe.h"
 #include "c5r/shaders/shadersection.h"
 #include "c5r/terrainsets/terrainsets.h"
 
@@ -627,7 +628,7 @@ Status MaskRenderer::build(ID3D11DeviceContext* ctx, const MaskInput& in, MaskSt
             for (int32_t gx = r[0]; gx < r[1]; ++gx)       // stock's order: x outer, y inner [L cb0 slot order]
                 for (int32_t gy = r[2]; gy < r[3]; ++gy) {
                     if (stateAt(m, gx, gy) != pp.state) continue;
-                    if (drawn >= kMaxHexagonsPerPass) { ++st.dropped; continue; }
+                    if (drawn >= kMaxHexagonsPerPass && !globe::on()) { ++st.dropped; continue; }
                     ++drawn;
                     const float hx = static_cast<float>(gx - (gy >> 1)), hy = static_cast<float>(gy), hz = -hx - hy;
                     float* o = batch[inBatch];

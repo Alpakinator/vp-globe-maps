@@ -19,6 +19,7 @@
 #include "CvGameCoreUtils.h"
 #include "CvFractal.h"
 #include "CvGlobeTopology.h"
+#include "VP64RenderEvents.h"
 #include "CvPlot.h"
 #include "CvGameCoreUtils.h"
 #include "CvMap.h"
@@ -1243,6 +1244,64 @@ bool CvMap::initGlobe(int iN)
 	m_iBottomLatitude = -90;
 	CUSTOMLOG("Globe GP(%d,0): %d cells on a %d x %d grid, table hash %08x", iN, pGlobe->numCells(), m_iGridWidth, m_iGridHeight, pGlobe->tableHash());
 	initGlobeGhosts();
+	VP64_RENDER_EVENT(VP64_RENDER_EVENT_GLOBE, -1, iN, 0, 0, 0);
+	return true;
+}
+
+bool CvMap::becomeGlobe(int iN)
+{
+	if (m_pGlobe || !m_bWrapX || m_iGridWidth != GlobeNet::width(iN) || m_iGridHeight != GlobeNet::height(iN))
+		return false;
+
+	// the flat map as the script made it
+	const int iPlots = numPlots();
+	vector<PlotTypes> vePlot(iPlots);
+	vector<TerrainTypes> veTerrain(iPlots);
+	vector<FeatureTypes> veFeature(iPlots);
+	for (int iPlot = 0; iPlot < iPlots; iPlot++)
+	{
+		CvPlot* pPlot = plotByIndexUnchecked(iPlot);
+		vePlot[iPlot] = pPlot->getPlotType();
+		veTerrain[iPlot] = pPlot->getTerrainType();
+		veFeature[iPlot] = pPlot->getFeatureType();
+		// the rivers follow the flat map's edges; the script's river step runs again on the globe
+		pPlot->setWOfRiver(false, NO_FLOWDIRECTION);
+		pPlot->setNWOfRiver(false, NO_FLOWDIRECTION);
+		pPlot->setNEOfRiver(false, NO_FLOWDIRECTION);
+		pPlot->setFeatureType(NO_FEATURE);
+	}
+
+	const int iTop = m_iTopLatitude;
+	const int iBottom = m_iBottomLatitude;
+	if (!initGlobe(iN))
+		return false;
+	PrecalcNeighbors();
+
+	// each cell takes the flat plot at its longitude and latitude
+	for (int iPlot = 0; iPlot < iPlots; iPlot++)
+	{
+		CvPlot* pPlot = plotByIndexUnchecked(iPlot);
+		const int iCell = m_pGlobe->cellAtStorage(pPlot->getX(), pPlot->getY());
+		if (iCell < 0)
+		{
+			pPlot->setPlotType(PLOT_OCEAN, false, false);
+			pPlot->setTerrainType(TERRAIN_OCEAN, false, false);
+			continue;
+		}
+		double x, y, z;
+		m_pGlobe->position(iCell, x, y, z);
+		const double fLatitude = asin(z < -1 ? -1.0 : z > 1 ? 1.0 : z) * 180.0 / GlobeNet::PI;
+		const double fLongitude = atan2(y, x) / (2 * GlobeNet::PI);
+		const double fRow = iTop > iBottom ? (fLatitude - iBottom) / (iTop - iBottom) : 0.5;
+		const int iFlatY = range((int)floor(fRow * m_iGridHeight), 0, m_iGridHeight - 1);
+		// odd rows stand half a hex to the east
+		int iFlatX = (int)floor((fLongitude + 1) * m_iGridWidth + ((iFlatY & 1) ? 0.0 : 0.5));
+		iFlatX %= m_iGridWidth;
+		const int iFlat = plotNum(iFlatX, iFlatY);
+		pPlot->setPlotType(vePlot[iFlat], false, false);
+		pPlot->setTerrainType(veTerrain[iFlat], false, false);
+		pPlot->setFeatureType(veFeature[iFlat]);
+	}
 	return true;
 }
 
@@ -1426,6 +1485,8 @@ void CvMap::uninit()
 	SAFE_DELETE_ARRAY(m_pIsImpassable);
 	SAFE_DELETE_ARRAY(m_pPlotNeighbors);
 	SAFE_DELETE_ARRAY(m_pIsStrategic);
+	if (m_pGlobe)
+		VP64_RENDER_EVENT(VP64_RENDER_EVENT_GLOBE, -1, 0, 0, 0, 0);
 	SAFE_DELETE(m_pGlobe);
 	m_vGlobeRiver.clear();
 	m_viGhostSource.clear();

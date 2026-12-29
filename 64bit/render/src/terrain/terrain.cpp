@@ -44,6 +44,7 @@
 #include "c5r/bake/heightpage.h"
 #include "c5r/bake/post.h"
 #include "c5r/gamefs/dds.h"
+#include "c5r/globe/globe.h"
 #include "c5r/gamefs/gamefiles.h"
 #include "c5r/shaders/shadersection.h"
 #include "c5r/terrainsets/terrainsets.h"
@@ -1998,7 +1999,8 @@ Status Renderer::drawPass(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv,
     // issue 4314: the copies at the EXE's wrap period (3583 on Tiny), as the EXE's wrap views; samplesX * sx (3584) put
     // the ground across the seam, its overlay and its shadow one world unit east of stock (terrain-surface.md 13.6, 13.8)
     const float wrapW = wrapPeriod(p.samplesX, p.sx);
-    const int copies = p.wrapX ? 1 : 0;
+    const bool onGlobe = globe::on();   // the globe has no copies: its places repeat by themselves
+    const int copies = p.wrapX && !onGlobe ? 1 : 0;
     // ticket 0707: the coarse cull's blocks (their z ranges from the tiles' as the tile test forms them, every draw)
     const uint32_t bW = (p.grid.tilesX + kCullBlock - 1) / kCullBlock, bH = (p.grid.tilesY + kCullBlock - 1) / kCullBlock;
     const bool coarse =
@@ -2061,7 +2063,7 @@ Status Renderer::drawPass(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv,
                     const float y0 = (static_cast<float>(tyA * p.P) - 1) * p.sy - p.oy;
                     const float y1 = (static_cast<float>(tyB * p.P) + 1) * p.sy - p.oy;
                     const size_t bi = static_cast<size_t>(by) * bW + bx;
-                    p.blockCulled[bi] = boxOutsideByMargin(vp, x0, x1, y0, y1, p.blockZ0[bi], p.blockZ1[bi]) ? 1 : 0;
+                    p.blockCulled[bi] = (onGlobe ? globe::boxHidden(x0, x1, y0, y1, p.blockZ0[bi], p.blockZ1[bi]) : boxOutsideByMargin(vp, x0, x1, y0, y1, p.blockZ0[bi], p.blockZ1[bi])) ? 1 : 0;
                 }
         }
         for (uint32_t ty = 0; ty < p.grid.tilesY; ++ty)
@@ -2082,7 +2084,8 @@ Status Renderer::drawPass(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv,
                 const float y1 = (static_cast<float>((ty + 1) * p.P) + 1) * p.sy - p.oy;
                 const float z0 = t.zmin - 1.0f, z1 = t.zmax + 1.0f;
                 int out[6] = {0};
-                for (int c = 0; c < 8; ++c) {
+                if (onGlobe) out[0] = globe::boxHidden(x0, x1, y0, y1, z0, z1) ? 8 : 0;
+                else for (int c = 0; c < 8; ++c) {
                     const float w[4] = {(c & 1) ? x1 : x0, (c & 2) ? y1 : y0, (c & 4) ? z1 : z0, 1};
                     float cl[4];
                     for (int j = 0; j < 4; ++j) cl[j] = w[0] * vp[j] + w[1] * vp[4 + j] + w[2] * vp[8 + j] + w[3] * vp[12 + j];

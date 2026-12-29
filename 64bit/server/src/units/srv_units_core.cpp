@@ -2,6 +2,7 @@
 // Written 2026-11-15 for this repository (GPL-3.0-or-later). No EXE code (D83): the rules are the knowledge base's
 // (unit-server-scene.md 3, 5, 10; unit-renderer.md 3, 10.3; unit-draws.md 3).
 #include "srv_units_core.h"
+#include "c5r/globe/globe.h"
 
 #include <algorithm>
 #include <cmath>
@@ -468,6 +469,8 @@ CullCamera CullOf(const UnitsCamera& cam)
 
 bool boxInView(const float vp[16], float x0, float y0, float z0, float x1, float y1, float z1)
 {
+	if(c5r::globe::on())
+		return !c5r::globe::boxHidden(x0, x1, y0, y1, z0, z1);
 	// clip = (x, y, z, 1) x vp; outside a plane when every corner is: x < -w, x > w, y < -w, y > w, z < 0, z > w
 	int out[6] = {0, 0, 0, 0, 0, 0};
 	for(int i = 0; i < 8; ++i)

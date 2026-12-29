@@ -227,6 +227,8 @@ public:
 	void updateYield();
 	void updateAdjacency();
 	bool initGlobe(int iN);
+	// a finished flat map on a globe's grid turns into that globe; for map scripts, before starts and resources
+	bool becomeGlobe(int iN);
 	void initGlobeGhosts();
 
 	void verifyUnitValidPlot(PlayerTypes eForSpecificPlayer = NO_PLAYER);

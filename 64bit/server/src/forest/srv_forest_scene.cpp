@@ -2,6 +2,7 @@
 // Written 2026-11-16 for this repository (GPL-3.0-or-later). What it does: srv_forest_scene.h; the design and the
 // measurements behind each rule: research/05-graphics-composition/trees.md 2, 9, 10, 11 and 13.
 #include "srv_forest_scene.h"
+#include "c5r/globe/globe.h"
 #include "c5r/gamefs/gamefiles.h"
 #include "c5r/bake/post.h"
 #include "c5r/shaders/shadersection.h"
@@ -975,7 +976,9 @@ std::vector<ForestVisiblePlot> ForestScene::visiblePlots(const VPShellCamera& ca
 		if(!centre(r.plotX, r.plotY, c))
 			continue;
 		bool vis = false;
-		for(uint32_t v = 0; v < nv && !vis; v++)
+		if(c5r::globe::on())
+			vis = !c5r::globe::boxHidden(c[0] - 40, c[0] + 40, c[1] - 40, c[1] + 40, 0, c[2] + 30);
+		else for(uint32_t v = 0; v < nv && !vis; v++)
 			vis = ok[v] && InsidePlanes(planes[v], c, kForestViewMargin);
 		if(vis)
 		{

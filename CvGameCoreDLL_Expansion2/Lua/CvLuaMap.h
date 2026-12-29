@@ -68,6 +68,7 @@ protected:
 
 	// globe maps
 	static int lSetGlobe(lua_State* L);
+	static int lBecomeGlobe(lua_State* L);
 	static int lIsGlobe(lua_State* L);
 	static int lGetGlobeSize(lua_State* L);
 	static int lIsVoidPlot(lua_State* L);

@@ -14,6 +14,7 @@
 
 #include "c5r/bake/post.h"      // createNearCache, nearCacheBytes (issue 0332)
 #include "c5r/bake/standin.h"   // cacheBytes
+#include "c5r/globe/globe.h"
 #include "c5r/heightfield/heightfield.h"
 #include "c5r/terrain/terrain.h"
 
@@ -937,6 +938,7 @@ struct Residency::Impl {
                 m[i * 4 + j] = static_cast<float>(a);
             }
         auto culled = [&](float x0, float x1, float y0, float y1, float z0, float z1) {
+            if (globe::on()) return globe::boxHidden(x0, x1, y0, y1, z0, z1);
             int out[6] = {};
             for (int c = 0; c < 8; ++c) {
                 const float x = (c & 1) ? x1 : x0, y = (c & 2) ? y1 : y0, z = (c & 4) ? z1 : z0;
@@ -958,7 +960,7 @@ struct Residency::Impl {
         std::memcpy(vp, m, sizeof(vp));
         // issue 0371 (from 0169 / 4314): the copies at the EXE's wrap period (3583 on Tiny), as the renderer draws them
         const float W = terrain::wrapPeriod(samplesX, sx);
-        const int copies = wrap ? 3 : 1;
+        const int copies = wrap && !globe::on() ? 3 : 1;
         const float shift[3] = {0.0f, -W, W};
         std::vector<std::pair<float, uint32_t>> vis;
         const uint32_t B = 8;
@@ -1033,6 +1035,7 @@ struct Residency::Impl {
         out.clear();
         const float* m = vp;
         auto culled = [&](float x0, float x1, float y0, float y1, float z0, float z1) {
+            if (globe::on()) return globe::boxHidden(x0, x1, y0, y1, z0, z1);
             int o[6] = {};
             for (int c = 0; c < 8; ++c) {
                 const float x = (c & 1) ? x1 : x0, y = (c & 2) ? y1 : y0, z = (c & 4) ? z1 : z0;
@@ -1053,7 +1056,7 @@ struct Residency::Impl {
         };
         const float z0 = -1.0f, z1 = 255.0f * sz + 1.0f;
         const float W = samplesX * sx;
-        const int copies = wrap ? 3 : 1;
+        const int copies = wrap && !globe::on() ? 3 : 1;
         const float shift[3] = {0.0f, -W, W};
         std::vector<std::pair<float, uint32_t>> found;
         const uint32_t B = 8;

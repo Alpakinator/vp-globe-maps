@@ -1345,6 +1345,11 @@ bool Scene::decide(SceneFrame& out)
 	}
 	out.cam = m_cam;
 	out.frameId = m_cam.frameStamp;
+	if(c5r::globe::announced() && m_haveGrid)
+	{	// a globe has no wrap views and no copies: every place is drawn once
+		out.cam.numViews = 1;
+		out.cam.wrapPeriod = 0;
+	}
 	return true;
 }
 
@@ -1376,6 +1381,7 @@ c5r::Status Scene::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, I
 		      "fork's camera is used (ticket 0711; said once)",
 		      (long long)m_unitsForkFrame, m_unitsForkNowMs, (long long)f.frameId, f.nowMs);
 	}
+	globeFrame(f);
 	if(!m_unitsForked)
 		forkFrameJobs(f);
 	struct JoinAtEnd
@@ -1418,6 +1424,7 @@ c5r::Status Scene::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, I
 	op.pass = m_opt.pass;
 	op.tessFactor = (float)m_opt.tess;
 	op.tileD4 = (uint32_t)m_opt.tileD4;
+	const bool onGlobe = m_bend && c5r::globe::on();
 	// issue 0191: the EXE's LOD (c5r::terrain kLodExe, the default) scales by the EXE's back-buffer width [0x301056C]: the
 	// camera block's viewport width (D3DVIEWPORT9 0x2DD1FB8, back-buffer pixels) [I that the two are equal], else the target's
 	op.lodWidth = f.cam.vpW ? f.cam.vpW : w;
@@ -1634,7 +1641,7 @@ c5r::Status Scene::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, I
 		}
 		const c5r::water::World wd = c5r::water::worldFromGrid(m_grid);
 		ii.worldWidth = wd.width;
-		ii.wrapX = m_grid.wrapX && wd.width > 0;
+		ii.wrapX = m_grid.wrapX && wd.width > 0 && !onGlobe;
 		ii.fogRamp = m_r->fogRamp();
 		ii.fowLut = m_r->fowLut(0);   // [0xD90E60]: the Generic TerrainFOW volume
 		m_iceWanted = true;
@@ -1658,11 +1665,18 @@ c5r::Status Scene::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, I
 	// it lost that request, so a still camera stopped drawing them (pan-coherence.md 5.20.10). Nothing between here and the
 	// terrain's place sets it otherwise (the feeds and polls run outside the draw).
 	m_dirty = false;
-	if(m_raOn)
+	if(m_raOn && !onGlobe)
 		recordAhead(rtv, dsv, w, h, f, cam, op);
 	const bool unitsBegun = unitShadowStep(ctx, f, op);
 	vppacing::PassMark(vppacing::kStTerrain, &Qpc);
 	// ticket 5554 (W6): T joined at the terrain's place (a join that would wait records E first, W4); its hand-back counted
+	struct BendEnd
+	{
+		c5r::globe::Bend* b;
+		~BendEnd() { if(b) b->end(); }
+	} bendEnd{onGlobe ? m_bend : nullptr};
+	if(onGlobe)
+		m_bend->begin(rtv, dsv);   // from here every draw into the scene's targets is bent onto the sphere
 	raJoin(kSceneListT, {&m_raJobE}, true);
 	if(m_ra[kSceneListT].list)
 		raCheckPrediction(op, f.frameId);   // ticket 0753: a missed prediction drops T (drawn inline below; 5553: T only)
@@ -1809,6 +1823,7 @@ c5r::Status Scene::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, I
 	if(m_iceWanted && !m_iceDrawnFrame)
 		IceHook(this, ctx, rtv, dsv);
 	vppacing::PassMark(vppacing::kStDraw, &Qpc);   // ticket 0688: the arc, the extras, the path's depth
+	c5r::globe::setLayer(c5r::globe::Layer::Object);
 	raJoin(kSceneListM, {&m_raJobE}, true);   // ticket 5554 (W6): M joined at the middle's place (W4: E recorded first if queued)
 	const bool midListed = raTake(kSceneListM, f.frameId, "the arc to the trees");   // ticket 0753 (step 2): as recorded
 	if(midListed)
@@ -3748,8 +3763,17 @@ bool Scene::unitShadowStep(ID3D11DeviceContext* ctx, const SceneFrame& f, c5t::O
 // The fork: the fog's plot states and plot table are final before decide (they change only in the feed's drain and the fog's
 // init, pan-coherence.md 5.16 item 1), so handing them here copies the values the begin got at its place before 0711. Then
 // the units' head on this thread and their body as the job, with the camera and ONE clock value by value (R1, R9).
+void Scene::globeFrame(const SceneFrame& f)
+{
+	if(m_haveGrid)
+		c5r::globe::beginFrame(m_grid, f.cam.view[0], f.cam.proj);
+	else
+		c5r::globe::switchOff();
+}
+
 void Scene::forkFrameJobs(const SceneFrame& f)
 {
+	globeFrame(f);
 	if(!m_units || m_unitsForked)
 		return;
 	vppacing::StageScope pace(vppacing::kStUnits, &Qpc);   // the head counts to the units' stage

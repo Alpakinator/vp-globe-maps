@@ -1,6 +1,7 @@
 // srv_fow_scene.cpp - the fog of war of the renderer inside server.exe (epic 0168, task 3954). Origin: srv_fow_scene.h.
 // Written 2026-11-14 for this repository (GPL-3.0-or-later).
 #include "srv_fow_scene.h"
+#include "c5r/globe/globe.h"
 #include "srv_render_scene.h"
 #include "c5r/water/water.h"   // worldFromGrid: the world box bit-equal to the EXE's globals
 #include "c5r/shaders/shadersection.h"   // ticket 0870: the FOWCell programs
@@ -1465,6 +1466,13 @@ ID3D11ShaderResourceView* FowScene::beforeWorld(ID3D11DeviceContext* ctx, const 
 		cf::View& vw = m_views[v];
 		vw = cf::View();
 		memcpy(vw.overlayProj, m_winProj[v], sizeof(vw.overlayProj));
+		if(c5r::globe::on())
+		{
+			vw.x0 = -1;
+			vw.x1 = (int32_t)m_w + 1;
+			vw.y0 = -2;
+			vw.y1 = (int32_t)m_h + 2;
+		}
 		Mul(cam.view[std::min(v, camViews - 1)], cam.proj, vw.viewProj);
 	}
 	cf::MaskInput in;
@@ -1577,6 +1585,18 @@ bool FowScene::chooseWindow(const VPShellCamera& cam, uint32_t camViews)
 {
 	m_winViews = m_pairViews;
 	memcpy(m_winProj, m_pairProj, sizeof(m_winProj));
+	if(c5r::globe::on())   // a globe shows ground from all over the net: one window over the whole of it
+	{
+		const c5r::globe::Frame& g = c5r::globe::frame();
+		double x0, y0, x1, y1;
+		g.place.toWorld(0, -(double)GlobeNet::MARGIN - 1, x0, y0);
+		g.place.toWorld(0, 3 * g.n + (double)GlobeNet::MARGIN + 1, x1, y1);
+		x0 = -g.place.ox - 32;
+		x1 = x0 + 64.0 * g.place.sx * (5 * g.n + 1);
+		m_winViews = 1;
+		cf::windowProjFromBox(x0, x1, y0, y1, m_winProj[0]);
+		return true;
+	}
 	if(!m_opt.maskWindowCamera)
 		return false;
 	cf::Footprint fp[VPSHELL_OVERLAY_MAX_VIEWS];

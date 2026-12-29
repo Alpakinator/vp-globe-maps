@@ -6,6 +6,7 @@
 //
 // The arithmetic below follows the EXE's operation order in single precision where the EXE uses SSE (so that the
 // results are bit-equal), and double precision where the EXE uses the x87 unit (rounded to float where it stores).
+#include "c5r/globe/globe.h"
 #include "c5r/water/water.h"
 
 #include <windows.h>
@@ -490,14 +491,30 @@ Status buildOceanGeometry(const World& w, const Footprint* views, uint32_t viewC
         r.by0 = std::max(ry0 / 64, 0);
         r.bx1 = std::min(rx1 / 64 + 1, static_cast<int>(w.samplesX) - 1);
         r.by1 = std::min(ry1 / 64 + 1, static_cast<int>(w.samplesY) - 1);
+        if (globe::on()) {   // ground from all over the net; hidden blocks are left out below
+            r.bx0 = r.by0 = 0;
+            r.bx1 = static_cast<int>(w.samplesX) / 64;
+            r.by1 = static_cast<int>(w.samplesY) / 64;
+        }
         ranges[v] = r;
     }
+    std::vector<uint8_t> hidden;
+    const size_t across = w.samplesX / 64;
+    if (globe::on()) {
+        hidden.assign(across * (w.samplesY / 64), 0);
+        for (size_t i = 0; i < hidden.size(); ++i) {
+            const float x = static_cast<float>(i % across) * 64 * w.sx + w.minX, y = static_cast<float>(i / across) * 64 * w.sy + w.minY;
+            hidden[i] = globe::boxHidden(x, x + 64 * w.sx, y, y + 64 * w.sy, 0, 20);
+        }
+    }
+    auto skip = [&](int bx, int by) { return !hidden.empty() && hidden[static_cast<size_t>(by) * across + bx]; };
     // counts per (view, page), then the start of each group in (view, page) order
     std::vector<uint32_t> count(static_cast<size_t>(viewCount) * 256, 0), start(count.size(), 0);
     for (uint32_t v = 0; v < viewCount; ++v) {
         const Range& r = ranges[v];
         for (int bx = r.bx0; bx < r.bx1; ++bx)
             for (int by = r.by0; by < r.by1; ++by) {
+                if (skip(bx, by)) continue;
                 const int px = bx * 64 / 896, py = by * 64 / 896;
                 if (px > 15 || py > 15) return Status::fail(Err::Unsupported, "buildOceanGeometry: page index past 16 x 16");
                 ++count[v * 256 + static_cast<uint32_t>(py * 16 + px)];
@@ -521,6 +538,7 @@ Status buildOceanGeometry(const World& w, const Footprint* views, uint32_t viewC
         for (int bx = r.bx0; bx < r.bx1; ++bx) {
             const int px = bx * 64 / 896;
             for (int by = r.by0; by < r.by1; ++by) {
+                if (skip(bx, by)) continue;
                 const int py = by * 64 / 896;
                 const uint32_t g = v * 256 + static_cast<uint32_t>(py * 16 + px);
                 const uint32_t q = start[g] + fill[g]++;
@@ -1180,7 +1198,7 @@ Status Renderer::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3
     // views: the camera, and the map-wrap copies T(-+width) * view as the EXE's views 1, 2 [C structure, I order]
     float shifts[3] = {0, 0, 0};
     uint32_t views = 1;
-    if (o.wrapCopies && fin.world.wrapX) {
+    if (o.wrapCopies && fin.world.wrapX && !globe::on()) {
         shifts[1] = -fin.world.width;
         shifts[2] = fin.world.width;
         views = 3;

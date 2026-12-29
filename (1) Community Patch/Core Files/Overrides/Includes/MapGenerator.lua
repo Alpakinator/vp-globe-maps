@@ -7,6 +7,7 @@
 --	Copyright (c) 2010 Firaxis Games, Inc. All rights reserved.
 ------------------------------------------------------------------------------
 
+include("GlobeMaps");
 include("AssignStartingPlots");
 
 -- Modpacks can insert files to this table to have them be included
@@ -778,6 +779,9 @@ function GenerateMap()
 
 	-- Feature Ice is impassable and therefore requires another area recalculation.
 	Map.RecalculateAreas();
+
+	-- With the world shape "Globe", the land made so far is laid around a sphere.
+	GlobeMaps.Finish();
 
 	-- Assign Starting Plots, Place Natural Wonders, and Distribute Resources.
 	-- This system was designed and programmed for Civ5 by Bob Thomas.

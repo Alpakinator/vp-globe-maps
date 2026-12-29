@@ -40,6 +40,7 @@ void CvLuaMap::CreateFunctable(lua_State* L)
 	Method(GetFractalFlags);
 	Method(GetGridSize);
 	Method(SetGlobe);
+	Method(BecomeGlobe);
 	Method(IsGlobe);
 	Method(GetGlobeSize);
 	Method(IsVoidPlot);
@@ -340,6 +341,15 @@ int CvLuaMap::lSetGlobe(lua_State* L)
 int CvLuaMap::lIsGlobe(lua_State* L)
 {
 	lua_pushboolean(L, GC.getMap().isGlobe());
+	return 1;
+}
+//------------------------------------------------------------------------------
+// Map.BecomeGlobe(N): the flat map a script has just made (Width 5N, Height 3N+7, WrapX) turns into a GP(N,0) globe:
+// every cell takes the plot, terrain and feature at its longitude and latitude. Rivers are taken off. True when done.
+int CvLuaMap::lBecomeGlobe(lua_State* L)
+{
+	const int iN = luaL_checkint(L, 1);
+	lua_pushboolean(L, iN >= CvGlobeTopology::MIN_N && iN <= CvGlobeTopology::MAX_N && GC.getMap().becomeGlobe(iN));
 	return 1;
 }
 //------------------------------------------------------------------------------

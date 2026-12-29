@@ -1,0 +1,241 @@
+// globe.cpp - see c5r/globe/globe.h
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "c5r/globe/globe.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstring>
+#include <vector>
+
+namespace c5r {
+namespace globe {
+namespace {
+
+using GlobeNet::Vec;
+
+const double kTallest = 90.0;   // nothing on the ground stands higher (world units)
+
+std::atomic<int> s_announced{0};
+std::atomic<bool> s_on{false};
+Frame s_f;
+
+// per plot of the storage grid (height(N) + the engine's 4 margin rows): the sphere point of its centre, how many steps
+// it is from the drawn net (0 inside), and whether it is a cell's own place
+struct Table {
+    int n = 0, w = 0, h = 0;
+    std::vector<float> p;
+    std::vector<uint8_t> away, own;
+} s_t;
+
+void build(int n) {
+    Table& t = s_t;
+    t.n = n;
+    t.w = GlobeNet::width(n);
+    t.h = GlobeNet::height(n);
+    const size_t c = static_cast<size_t>(t.w) * t.h;
+    t.p.assign(c * 3, 0);
+    t.away.assign(c, 0);
+    t.own.assign(c, 0);
+    for (int y = 0; y < t.h; ++y)
+        for (int x = 0; x < t.w; ++x) {
+            int q, r;
+            GlobeNet::toLattice(x, y, q, r);
+            const Vec v = GlobeNet::toSphere(n, q, r);
+            const size_t i = static_cast<size_t>(y) * t.w + x;
+            t.p[i * 3] = static_cast<float>(v.x);
+            t.p[i * 3 + 1] = static_cast<float>(v.y);
+            t.p[i * 3 + 2] = static_cast<float>(v.z);
+            int cx, cy, turn;
+            GlobeNet::canonical(n, q, r, cx, cy, turn);
+            t.own[i] = cx == x && cy == y;
+            // steps to the net: rows beyond a pole, and hexes east or west of the cap's triangle
+            const int a = r > 2 * n ? q : -q, b = r > 2 * n ? r : 3 * n - r;
+            if (b > 2 * n) {
+                int m = 2 * a + b - 3 * n;   // half steps from the first apex
+                m = ((m % (2 * n)) + 2 * n) % (2 * n);
+                if (m > n) m = 2 * n - m;
+                const int half = b <= 3 * n ? 3 * n - b : 0;
+                const int side = m > half ? (m - half + 1) / 2 : 0;
+                t.away[i] = static_cast<uint8_t>(std::min(255, std::max(side, b - 3 * n)));
+            }
+        }
+}
+
+bool invert(const double m[16], double out[16]) {
+    double a[4][8];
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j) {
+            a[i][j] = m[i * 4 + j];
+            a[i][j + 4] = i == j;
+        }
+    for (int c = 0; c < 4; ++c) {
+        int p = c;
+        for (int i = c + 1; i < 4; ++i)
+            if (std::fabs(a[i][c]) > std::fabs(a[p][c])) p = i;
+        if (!(std::fabs(a[p][c]) > 1e-12)) return false;
+        std::swap_ranges(a[c], a[c] + 8, a[p]);
+        const double d = a[c][c];
+        for (double& v : a[c]) v /= d;
+        for (int i = 0; i < 4; ++i)
+            if (i != c) {
+                const double k = a[i][c];
+                for (int j = 0; j < 8; ++j) a[i][j] -= k * a[c][j];
+            }
+    }
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j) out[i * 4 + j] = a[i][j + 4];
+    return true;
+}
+
+inline void fromSphereAxes(const Frame& f, const Vec& p, double h, double out[3]) {
+    const double k = f.radius + h;
+    out[0] = GlobeNet::dot(p, f.east) * k;
+    out[1] = GlobeNet::dot(p, f.north) * k;
+    out[2] = GlobeNet::dot(p, f.up) * k - f.radius;
+}
+
+}  // namespace
+
+void announce(int n) { s_announced.store(n >= GlobeNet::MIN_N && n <= GlobeNet::MAX_N ? n : 0); }
+int announced() { return s_announced.load(); }
+void switchOff() { s_on.store(false); }
+bool on() { return s_on.load(std::memory_order_relaxed); }
+const Frame& frame() { return s_f; }
+
+bool beginFrame(const heightfield::HeightGrid& g, const float view[16], const float proj[16]) {
+    const int n = announced();
+    if (!n || !heightfield::gridFitsMap(g, GlobeNet::width(n), GlobeNet::height(n)) || !g.wrapX) {
+        switchOff();
+        return false;
+    }
+    if (s_t.n != n) build(n);
+    Frame f;
+    f.n = n;
+    f.radius = GlobeNet::radius(n);
+    f.place.sx = g.sx;
+    f.place.sy = g.sy;
+    f.place.ox = g.ox;
+    f.place.oy = g.oy;
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j) {
+            float a = 0;
+            for (int k = 0; k < 4; ++k) a += view[i * 4 + k] * proj[k * 4 + j];
+            f.viewProj[i * 4 + j] = a;
+        }
+    double v[16], iv[16];
+    for (int i = 0; i < 16; ++i) v[i] = view[i];
+    if (!invert(v, iv)) {
+        switchOff();
+        return false;
+    }
+    // the ray through the middle of the view meets the ground
+    const double ex = iv[12], ey = iv[13], ez = iv[14];
+    double dx = iv[8], dy = iv[9], dz = iv[10];
+    if (dz > 0) { dx = -dx; dy = -dy; dz = -dz; }
+    const double s = dz < -1e-3 ? ez / -dz : 0;
+    f.tx = ex + dx * s;
+    f.ty = ey + dy * s;
+    f.place.toLattice(f.tx, f.ty, f.q, f.r);
+    f.up = GlobeNet::toSphere(n, f.q, f.r);
+    // north up everywhere; exactly on a pole the longitude of the net's own column stands in
+    Vec e = GlobeNet::vec(-f.up.y, f.up.x, 0);
+    if (GlobeNet::dot(e, e) < 1e-16) {
+        const double l = 2 * GlobeNet::PI * (std::floor((f.q + 0.5) / n) + 0.5 + (f.r > 1.5 * n ? 1 : 0)) / 5;
+        e = GlobeNet::vec(-std::sin(l), std::cos(l), 0);
+    }
+    f.east = GlobeNet::unit(e);
+    f.north = GlobeNet::cross(f.up, f.east);
+    double p[16];
+    for (int i = 0; i < 16; ++i) p[i] = proj[i];
+    // the view matrix with the origin moved to the touching point, in double: the translation cancels before rounding
+    double vt[16];
+    std::memcpy(vt, v, sizeof vt);
+    for (int j = 0; j < 4; ++j) vt[12 + j] = f.tx * v[j] + f.ty * v[4 + j] + v[12 + j];
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j) {
+            double a = 0;
+            for (int k = 0; k < 4; ++k) a += vt[i * 4 + k] * p[k * 4 + j];
+            f.proj[i * 4 + j] = a;
+        }
+    if (!invert(f.proj, f.unproj)) {
+        switchOff();
+        return false;
+    }
+    for (int k = 0; k < 6; ++k) {
+        for (int i = 0; i < 4; ++i) {
+            const double x = f.proj[i * 4], y = f.proj[i * 4 + 1], z = f.proj[i * 4 + 2], w = f.proj[i * 4 + 3];
+            f.planes[k][i] = k == 0 ? w + x : k == 1 ? w - x : k == 2 ? w + y : k == 3 ? w - y : k == 4 ? z : w - z;
+        }
+        const double l = std::sqrt(f.planes[k][0] * f.planes[k][0] + f.planes[k][1] * f.planes[k][1] + f.planes[k][2] * f.planes[k][2]);
+        if (l > 0)
+            for (double& a : f.planes[k]) a /= l;
+    }
+    f.eye[0] = ex - f.tx;
+    f.eye[1] = ey - f.ty;
+    f.eye[2] = ez;
+    const double c[3] = {f.eye[0], f.eye[1], f.eye[2] + f.radius};
+    const double d = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
+    f.eyeDir = GlobeNet::vec((c[0] * f.east.x + c[1] * f.north.x + c[2] * f.up.x) / d,
+                             (c[0] * f.east.y + c[1] * f.north.y + c[2] * f.up.y) / d,
+                             (c[0] * f.east.z + c[1] * f.north.z + c[2] * f.up.z) / d);
+    f.cosHorizon = d > f.radius ? std::cos(std::min(GlobeNet::PI, std::acos(f.radius / d) + std::acos(f.radius / (f.radius + kTallest)))) : -1;
+    s_f = f;
+    s_on.store(true);
+    return true;
+}
+
+void bend(double x, double y, double z, double out[3]) {
+    const Frame& f = s_f;
+    double q, r;
+    f.place.toLattice(x, y, q, r);
+    fromSphereAxes(f, GlobeNet::toSphere(f.n, q, r), z, out);
+    out[0] += f.tx;
+    out[1] += f.ty;
+}
+
+namespace {
+// the storage plot nearest a flat place; rows beyond the table are held at its first and last
+size_t plotAt(const Frame& f, double x, double y) {
+    double q, r;
+    f.place.toLattice(x, y, q, r);
+    int iq = static_cast<int>(std::floor(q + 0.5)), ir = static_cast<int>(std::floor(r + 0.5));
+    const double s = -q - r;
+    const int is = static_cast<int>(std::floor(s + 0.5));
+    const double dq = std::fabs(iq - q), dr = std::fabs(ir - r), ds = std::fabs(is - s);
+    if (dq > dr && dq > ds) iq = -ir - is;
+    else if (dr > ds) ir = -iq - is;
+    ir = std::min(std::max(ir, -static_cast<int>(GlobeNet::MARGIN)), s_t.h - 1 - GlobeNet::MARGIN);
+    int px, py;
+    GlobeNet::toStorage(f.n, iq, ir, px, py);
+    return static_cast<size_t>(py) * s_t.w + px;
+}
+}  // namespace
+
+bool boxHidden(float x0, float x1, float y0, float y1, float z0, float z1) {
+    const Frame& f = s_f;
+    const double hx = (x1 - x0) * 0.5, hy = (y1 - y0) * 0.5, hz = (z1 - z0) * 0.5;
+    const double flat = std::sqrt(hx * hx + hy * hy);
+    const size_t i = plotAt(f, (x0 + x1) * 0.5, (y0 + y1) * 0.5);
+    if (s_t.away[i] > 1 + flat / 55.0) return true;   // wholly in a gap of the net
+    const Vec p = GlobeNet::vec(s_t.p[i * 3], s_t.p[i * 3 + 1], s_t.p[i * 3 + 2]);
+    // the box as a ball around its plot's centre: up to 40 from the box's middle, and hexes are stretched up to a fifth
+    const double reach = (flat + 40.0) * 1.25;
+    const double lean = reach / f.radius;
+    if (lean < 1) {
+        const double c = GlobeNet::dot(p, f.eyeDir);
+        const double horizon = std::acos(std::max(-1.0, std::min(1.0, f.cosHorizon))) + lean * 1.05;
+        if (horizon < GlobeNet::PI && c < std::cos(horizon)) return true;
+    } else return false;
+    double b[3];
+    fromSphereAxes(f, p, (z0 + z1) * 0.5, b);
+    const double ball = std::sqrt(reach * reach + hz * hz) + reach * lean * 0.5;
+    for (const double* k : f.planes)
+        if (k[0] * b[0] + k[1] * b[1] + k[2] * b[2] + k[3] < -ball) return true;
+    return false;
+}
+
+bool onCopy(float x, float y) { return !s_t.own[plotAt(s_f, x, y)]; }
+
+}  // namespace globe
+}  // namespace c5r
