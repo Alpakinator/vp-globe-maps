@@ -83,59 +83,68 @@ float3 toSphere(float2 at) {
 const char kMain[] = R"(
 struct O { V v; float4 cut : SV_ClipDistance0; };
 
-struct P { float3 at; float2 lat; float3 on; float4 pos; };
+struct P { float2 lat; float3 on; float4 pos; };
 
 P place(float4 clip) {
     P p;
     float4 w = mul(clip, cUnproj);
-    p.at = w.xyz / w.w;
-    p.lat = lattice(p.at);
+    float3 at = w.xyz / w.w;
+    p.lat = lattice(at);
     p.on = toSphere(p.lat);
-    float k = cLatInt.w + p.at.z;
+    float k = cLatInt.w + at.z;
     float3 b = float3(dot(p.on, cEast.xyz) * k, dot(p.on, cNorth.xyz) * k, dot(p.on, cUp.xyz) * k - cLatInt.w);
     p.pos = mul(float4(b, 1), cProj);
     return p;
 }
 
+void put(inout TriangleStream<O> s, V v, float4 pos, float4 cut) {
+    O o;
+    o.v = v;
+    o.v.POS = pos;
+    o.cut = cut;
+    s.Append(o);
+}
+
+// The three corners are three variables: Wine's shader compiler gives an array of structs one place for all of them.
 [maxvertexcount(MAXV)]
 void main(triangle V i[3], inout TriangleStream<O> s) {
-    P p[3];
-    int k;
-    [unroll] for (k = 0; k < 3; k++) p[k] = place(i[k].POS);
+    const P a = place(i[0].POS);
+    const P b = place(i[1].POS);
+    const P c = place(i[2].POS);
     // wholly behind the globe
-    if (max(max(dot(p[0].on, cEyeDir.xyz), dot(p[1].on, cEyeDir.xyz)), dot(p[2].on, cEyeDir.xyz)) < cEyeDir.w) return;
-    O o;
+    if (max(max(dot(a.on, cEyeDir.xyz), dot(b.on, cEyeDir.xyz)), dot(c.on, cEyeDir.xyz)) < cEyeDir.w) return;
 #if GROUND
     const float N = cLatInt.z;
-    const float top = max(max(p[0].lat.y, p[1].lat.y), p[2].lat.y), low = min(min(p[0].lat.y, p[1].lat.y), p[2].lat.y);
+    const float top = max(max(a.lat.y, b.lat.y), c.lat.y), low = min(min(a.lat.y, b.lat.y), c.lat.y);
     if (top > 2 * N || low < N) {
         const bool north = top > 2 * N;
-        float2 c[3];
-        [unroll] for (k = 0; k < 3; k++) c[k] = north ? p[k].lat : float2(-p[k].lat.x, 3 * N - p[k].lat.y);
-        const float3 x2 = float3(2 * c[0].x + c[0].y, 2 * c[1].x + c[1].y, 2 * c[2].x + c[2].y);
+        const float2 la = north ? a.lat : float2(-a.lat.x, 3 * N - a.lat.y);
+        const float2 lb = north ? b.lat : float2(-b.lat.x, 3 * N - b.lat.y);
+        const float2 lc = north ? c.lat : float2(-c.lat.x, 3 * N - c.lat.y);
+        const float3 q = float3(la.x, lb.x, lc.x), qr = q + float3(la.y, lb.y, lc.y), x2 = q + qr;
         const float j = round(((x2.x + x2.y + x2.z) / 3 - 2 * N) / (2 * N));   // the gap nearest the triangle
         const float axis = 2 * j * N + 2 * N;
         const float room = 0.002;
         if (max(max(x2.x, x2.y), x2.z) > axis) {
-            [unroll] for (k = 0; k < 3; k++) {
-                o.v = i[k]; o.v.POS = p[k].pos;
-                o.cut = float4(c[k].x - j * N + room, (j + 3) * N - c[k].x - c[k].y + room, x2[k] - axis, 1);
-                s.Append(o);
-            }
+            const float3 e = q - j * N + room, f = (j + 3) * N - qr + room, h = x2 - axis;
+            put(s, i[0], a.pos, float4(e.x, f.x, h.x, 1));
+            put(s, i[1], b.pos, float4(e.y, f.y, h.y, 1));
+            put(s, i[2], c.pos, float4(e.z, f.z, h.z, 1));
             s.RestartStrip();
         }
         if (min(min(x2.x, x2.y), x2.z) < axis) {
-            [unroll] for (k = 0; k < 3; k++) {
-                o.v = i[k]; o.v.POS = p[k].pos;
-                o.cut = float4((j + 2) * N - c[k].x - c[k].y + room, c[k].x - (j - 1) * N + room, axis - x2[k], 1);
-                s.Append(o);
-            }
+            const float3 e = (j + 2) * N - qr + room, f = q - (j - 1) * N + room, h = axis - x2;
+            put(s, i[0], a.pos, float4(e.x, f.x, h.x, 1));
+            put(s, i[1], b.pos, float4(e.y, f.y, h.y, 1));
+            put(s, i[2], c.pos, float4(e.z, f.z, h.z, 1));
             s.RestartStrip();
         }
         return;
     }
 #endif
-    [unroll] for (k = 0; k < 3; k++) { o.v = i[k]; o.v.POS = p[k].pos; o.cut = 1; s.Append(o); }
+    put(s, i[0], a.pos, 1);
+    put(s, i[1], b.pos, 1);
+    put(s, i[2], c.pos, 1);
     s.RestartStrip();
 }
 )";

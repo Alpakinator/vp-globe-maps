@@ -831,10 +831,10 @@ static ID3D11Texture2D* SlotTexture(ID3D11Device* dev, uint32_t i, const VPShell
 	return t;
 }
 
-// The mask's description: square, 512 or 1024, the full mip chain, R8G8B8A8 typeless (as the server's and stock's)
+// The mask's description: square, 512 or 1024 (4096 on a globe), the full mip chain, R8G8B8A8 typeless (as the server's and stock's)
 static bool MaskDescOk(const D3D11_TEXTURE2D_DESC& d)
 {
-	const uint32_t mips = d.Width == 1024 ? 11u : d.Width == 512 ? 10u : 0u;
+	const uint32_t mips = d.Width == 4096 ? 13u : d.Width == 1024 ? 11u : d.Width == 512 ? 10u : 0u;
 	return d.Width == d.Height && mips && d.MipLevels == mips && d.ArraySize == 1 && d.SampleDesc.Count == 1 &&
 		d.Format == DXGI_FORMAT_R8G8B8A8_TYPELESS;
 }
