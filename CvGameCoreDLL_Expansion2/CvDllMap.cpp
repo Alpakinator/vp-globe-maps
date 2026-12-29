@@ -212,6 +212,8 @@ void CvDllMap::RecalculateLandmasses()
 		KeptCityYields(viSums, false);
 	m_pMap->recalculateLandmasses();
 	if (bFromSave)
+		m_pMap->recountRevealedPlots();
+	if (bFromSave)
 		KeptCityYields(viSums, true);
 }
 //------------------------------------------------------------------------------

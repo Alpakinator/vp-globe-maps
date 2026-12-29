@@ -267,6 +267,9 @@ public:
 		return m_iGridSize;
 	}
 
+	// how many tiles the world has: fewer than numPlots() on a globe, whose storage grid has void plots
+	int numWorldPlots() const;
+
 	inline int plotNum(int iX, int iY) const
 	{
 		if (iX == INVALID_PLOT_COORD || iY == INVALID_PLOT_COORD)
@@ -327,7 +330,12 @@ public:
 	int flatPlotUnder(const GlobeNet::Vec& kDirection, int iTurned, int iTopLatitude, int iBottomLatitude) const;
 	int plotCell(int iX, int iY) const;     // the globe cell of a plot, -1 for a void plot (globe only)
 	CvPlot* cellPlot(int iCell) const;      // the plot of a globe cell (globe only)
-	bool isVoidPlot(int iX, int iY) const;  // false on flat maps
+	// The one question whether a plot of the storage grid is no place of the world. Such a plot is never revealed, visible or
+	// owned, has no yields, and belongs to no area, landmass or continent. False on flat maps.
+	bool isVoidPlot(int iX, int iY) const;
+	bool isVoidPlot(const CvPlot* pPlot) const;
+	void clearVoidPlots();  // after loading: saves of older versions have revealed void plots
+	void recountRevealedPlots();  // and counted them for the teams
 	// A map script asks for a globe of GP(iN,0) in its GetMapInitData, which must then return a 5N x (3N+7) grid
 	// (GlobeNet::width, height). The request is consumed by the next map reset.
 	// The flat 3D engine draws the grid as it lies, so the void plots near a cut of the net answer it as the cells one

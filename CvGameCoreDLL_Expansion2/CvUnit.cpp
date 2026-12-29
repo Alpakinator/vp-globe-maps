@@ -33714,7 +33714,7 @@ int CvUnit::AI_promotionValue(PromotionTypes ePromotion)
 		else if (bRecon)
 		{
 			iTerrainCount = GC.getMap().GetTerrainPlotCount(eTerrain);
-			iPlotCount = bWater ? iWorldWaterCount : GC.getMap().numPlots() - iWorldWaterCount;
+			iPlotCount = bWater ? iWorldWaterCount : GC.getMap().numWorldPlots() - iWorldWaterCount;
 		}
 		else
 		{

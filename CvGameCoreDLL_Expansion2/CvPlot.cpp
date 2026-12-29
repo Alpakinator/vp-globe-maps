@@ -6684,6 +6684,24 @@ bool CvPlot::isPotentialCityWork() const
 
 
 //	--------------------------------------------------------------------------------
+void CvPlot::clearVoid()
+{
+	for (int iI = 0; iI < MAX_TEAMS; ++iI)
+	{
+		m_aiVisibilityCount[iI] = 0;
+		m_aiVisibilityCountThisTurnMax[iI] = 0;
+	}
+	m_bfRevealed.ClearAll();
+	for (int iI = 0; iI < NUM_YIELD_TYPES; ++iI)
+		m_aiYield[iI] = 0;
+	m_iArea = -1;
+	m_iLandmass = -1;
+	m_iContinent = -1;
+	m_bIsLake = false;
+}
+
+
+//	--------------------------------------------------------------------------------
 bool CvPlot::isPotentialCityWorkForArea(CvArea* pArea) const
 {
 	for (int iI = 0; iI < MAX_CITY_PLOTS; ++iI)
@@ -6771,6 +6789,9 @@ void CvPlot::updatePotentialCityWork()
 //	--------------------------------------------------------------------------------
 void CvPlot::setOwner(PlayerTypes eNewValue, int iAcquiringCityID, bool bCheckUnits, bool, bool bFoundingCity)
 {
+	if (GC.getMap().isVoidPlot(this))
+		return;
+
 	CvString strBuffer;
 	int iI = 0;
 	
@@ -10329,6 +10350,9 @@ void CvPlot::changeYield(YieldTypes eYield, int iChange)
 
 int CvPlot::calculateNatureYield(YieldTypes eYield, PlayerTypes ePlayer, FeatureTypes eFeature, ResourceTypes eResource, ImprovementTypes eImprovement, const CvCity* pOwningCity, bool bDisplay) const
 {
+	if (GC.getMap().isVoidPlot(this))
+		return 0;
+
 	int iYield = 0;
 	TeamTypes eTeam = (ePlayer != NO_PLAYER) ? GET_PLAYER(ePlayer).getTeam() : NO_TEAM;
 
@@ -11555,7 +11579,7 @@ int CvPlot::calculateYieldFast(YieldTypes eYield, bool bDisplay, const CvCity* p
 	RouteTypes eRoute = NO_ROUTE;
 	PlayerTypes ePlayer = NO_PLAYER;
 
-	if (getTerrainType() == NO_TERRAIN)
+	if (getTerrainType() == NO_TERRAIN || GC.getMap().isVoidPlot(this))
 		return 0;
 
 	if (MOD_CORE_NO_YIELD_ICE && isIce())
@@ -11676,7 +11700,13 @@ void CvPlot::updateYieldFast(CvCity* pWorkingCity, const CvReligion* pMajorityRe
 {
 	bool bChange = false;
 	if(getArea() == -1)
+	{
+		// what a void plot had before the flat map became a globe
+		if (GC.getMap().isVoidPlot(this))
+			for (int iI = 0; iI < NUM_YIELD_TYPES; ++iI)
+				m_aiYield[iI] = 0;
 		return;
+	}
 
 	for(int iI = 0; iI < NUM_YIELD_TYPES; ++iI)
 	{
@@ -11879,7 +11909,7 @@ PlotVisibilityChangeResult CvPlot::changeVisibilityCount(TeamTypes eTeam, int iC
 	PRECONDITION(eTeam < MAX_TEAMS, "eTeam is expected to be within maximum bounds (invalid Index)");
 
 	PlotVisibilityChangeResult eResult = VISIBILTY_CHANGE_NONE;
-	if (iChange == 0)
+	if (iChange == 0 || GC.getMap().isVoidPlot(this))
 		return eResult;
 
 	bool bOldVisibility = (m_aiVisibilityCount[eTeam] > 0);
@@ -12390,6 +12420,9 @@ void CvPlot::SetJammingActive(PlayerTypes ePlayer, bool bValue)
 //	--------------------------------------------------------------------------------
 bool CvPlot::setRevealed(TeamTypes eTeam, bool bNewValue, CvUnit* pUnit, bool bTerrainOnly, TeamTypes eFromTeam)
 {
+	if (GC.getMap().isVoidPlot(this))
+		return false;
+
 	int iI = 0;
 
 	// We need to capture this value here, as a Natural Wonder may update it before we need it

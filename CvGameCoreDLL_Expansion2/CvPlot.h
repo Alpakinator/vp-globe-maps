@@ -410,6 +410,7 @@ public:
 	bool hasCoastAtSECorner() const;
 
 	bool isPotentialCityWork() const;
+	void clearVoid();  // for CvMap::clearVoidPlots only
 	bool isPotentialCityWorkForArea(CvArea* pArea) const;
 	bool IsResourceImprovedForOwner(bool bIgnoreTechPrereqs = false, bool bFoundingCity = false);
 	void updatePotentialCityWork();
