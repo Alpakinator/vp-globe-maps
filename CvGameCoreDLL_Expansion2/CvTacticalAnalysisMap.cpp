@@ -561,12 +561,14 @@ void CvTacticalDominanceZone::AddNeighboringZone(int iZoneID)
 void CvTacticalAnalysisMap::EstablishZoneNeighborhood()
 {
 #if defined(VP64_SPEED_P4)
-	VP64P4::Neighborhood(*this);
+	if (!GC.getMap().isGlobe())  // it links grid neighbours, which on a globe are not map neighbours
+		VP64P4::Neighborhood(*this);
 #if defined(VP64_SPEED_P4_VERIFY)
 	std::vector< std::vector<int> > vP4Fast;
 	VP64P4::TakeNeighbors(*this, vP4Fast);
 #else
-	return;
+	if (!GC.getMap().isGlobe())
+		return;
 #endif
 #endif
 #line 540
@@ -985,7 +987,7 @@ void CvTacticalAnalysisMap::CalculateMilitaryStrengths()
 	//can be within iMaxDistance of a unit on row y. Otherwise every zone city is tested.
 	const CvMap& kMap = GC.getMap();
 	int iGridHeight = kMap.getGridHeight();
-	bool bUseRows = iMaxDistance >= 0 && !kMap.isWrapY() &&
+	bool bUseRows = iMaxDistance >= 0 && !kMap.isWrapY() && !kMap.isGlobe() &&
 		(!kMap.isWrapX() || (int)(((unsigned int)kMap.getGridWidth()) >> 1) > iMaxDistance);
 	vector< vector<int> > vRowZoneCities;
 	if (bUseRows)

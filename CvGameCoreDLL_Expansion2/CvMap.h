@@ -227,6 +227,7 @@ public:
 	void updateYield();
 	void updateAdjacency();
 	bool initGlobe(int iN);
+	void initGlobeGhosts();
 
 	void verifyUnitValidPlot(PlayerTypes eForSpecificPlayer = NO_PLAYER);
 	void verifyUnitValidPlot(vector<TeamTypes>& vAffectedTeams);
@@ -307,8 +308,16 @@ public:
 	int plotCell(int iX, int iY) const;     // the globe cell of a plot, -1 for a void plot (globe only)
 	CvPlot* cellPlot(int iCell) const;      // the plot of a globe cell (globe only)
 	bool isVoidPlot(int iX, int iY) const;  // false on flat maps
-	// A map script asks for a globe of GP(iN,0) in its GetMapInitData, which must then return a 5N x (2N+1) grid
-	// without wrap. The request is consumed by the next map reset.
+	// A map script asks for a globe of GP(iN,0) in its GetMapInitData, which must then return a 5N x (3N+7) grid
+	// (GlobeNet::width, height). The request is consumed by the next map reset.
+	// The flat 3D engine draws the grid as it lies, so the void plots near a cut of the net answer it as the cells one
+	// would reach by walking on across the cut: ghosts. ghostSource is the plot a void plot shows, NULL if it shows none;
+	// direction d in the grid there is direction (d + iTurn) % 6 of that plot. firstGhost and nextGhost list the plot
+	// indices that show a plot, -1 at the end. Only the engine's interface reads these, never a rule.
+	CvPlot* ghostSource(int iPlotIndex, int& iTurn) const;
+	int firstGhost(int iPlotIndex) const { return m_viGhostFirst.empty() ? -1 : m_viGhostFirst[iPlotIndex]; }
+	int nextGhost(int iPlotIndex) const { return m_viGhostNext[iPlotIndex]; }
+	CvPlot* gridNeighbor(int iX, int iY, DirectionTypes eDirection) const;  // the grid's own neighbour, void plots included
 	static void SetPendingGlobe(int iN);
 	static int GetPendingGlobe();
 	// Globe rivers. A flat plot keeps its E, SE and SW edges and reads the others from its neighbours, which a seam's
@@ -500,6 +509,10 @@ protected:
 	CvPlot* m_pMapPlots;
 	CvGlobeTopology* m_pGlobe;			//globe maps only; owned
 	vector<unsigned short> m_vGlobeRiver;	//globe maps only: per plot, bit d a river on edge d, bit 8+d its flow clockwise
+	vector<int> m_viGhostSource;			//globe maps only, not saved: see ghostSource
+	vector<int> m_viGhostTurn;
+	vector<int> m_viGhostFirst;
+	vector<int> m_viGhostNext;
 	CvPlot** m_pPlotNeighbors;			//precomputed neighbors for each plot
 	CvPlot* m_apShuffledNeighbors[6];	//scratchpad for shuffled access to neighbors
 	vector<int> m_vVisibilityScratchpad;

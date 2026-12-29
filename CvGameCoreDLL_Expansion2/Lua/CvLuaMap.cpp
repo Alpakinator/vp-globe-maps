@@ -327,8 +327,8 @@ int CvLuaMap::lIsPlot(lua_State* L)
 }
 //------------------------------------------------------------------------------
 //------------------------------------------------------------------------------
-// Map.SetGlobe(N): a map script's GetMapInitData asks for a GP(N,0) globe; it must return Width 5N, Height 2N+1,
-// WrapX false. Map.SetGlobe(0) cancels.
+// Map.SetGlobe(N): a map script's GetMapInitData asks for a GP(N,0) globe; it must return Width 5N, Height 3N+7,
+// WrapX true. Map.SetGlobe(0) cancels.
 int CvLuaMap::lSetGlobe(lua_State* L)
 {
 	const int iN = luaL_checkint(L, 1);

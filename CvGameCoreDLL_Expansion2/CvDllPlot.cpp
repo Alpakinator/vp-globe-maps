@@ -23,6 +23,34 @@ CvDllPlot::~CvDllPlot()
 {
 }
 //------------------------------------------------------------------------------
+// The plot whose ground the engine sees here: this one, or on a globe the cell across the cut that a void plot shows
+// (CvMap::ghostSource). Cities, units, resources and improvements are not shown twice.
+const CvPlot* CvDllPlot::Shown() const
+{
+	int iTurn = 0;
+	const CvPlot* pSource = GC.getMap().ghostSource(m_pPlot->GetPlotIndex(), iTurn);
+	return pSource ? pSource : m_pPlot;
+}
+//------------------------------------------------------------------------------
+bool CvDllPlot::IsShownRiver(DirectionTypes eGridDirection, bool bOwn) const
+{
+	int iTurn = 0;
+	const CvPlot* pSource = GC.getMap().ghostSource(m_pPlot->GetPlotIndex(), iTurn);
+	return pSource ? GC.getMap().isGlobeRiverEdge(pSource, (DirectionTypes)((eGridDirection + iTurn) % NUM_DIRECTION_TYPES)) : bOwn;
+}
+//------------------------------------------------------------------------------
+FlowDirectionTypes CvDllPlot::ShownRiverFlow(DirectionTypes eGridDirection, FlowDirectionTypes eClockwise, FlowDirectionTypes eCounter, FlowDirectionTypes eOwn) const
+{
+	int iTurn = 0;
+	const CvPlot* pSource = GC.getMap().ghostSource(m_pPlot->GetPlotIndex(), iTurn);
+	if (!pSource)
+		return eOwn;
+	const DirectionTypes eDirection = (DirectionTypes)((eGridDirection + iTurn) % NUM_DIRECTION_TYPES);
+	if (!GC.getMap().isGlobeRiverEdge(pSource, eDirection))
+		return NO_FLOWDIRECTION;
+	return GC.getMap().isGlobeRiverFlowClockwise(pSource, eDirection) ? eClockwise : eCounter;
+}
+//------------------------------------------------------------------------------
 void* CvDllPlot::QueryInterface(GUID guidInterface)
 {
 	if(guidInterface == ICvUnknown::GetInterfaceId() ||
@@ -82,12 +110,12 @@ CvPlot* CvDllPlot::GetInstance()
 //------------------------------------------------------------------------------
 TeamTypes CvDllPlot::GetTeam() const
 {
-	return m_pPlot->getTeam();
+	return Shown()->getTeam();
 }
 //------------------------------------------------------------------------------
 FogOfWarModeTypes CvDllPlot::GetActiveFogOfWarMode() const
 {
-	return m_pPlot->GetActiveFogOfWarMode();
+	return Shown()->GetActiveFogOfWarMode();
 }
 //------------------------------------------------------------------------------
 void CvDllPlot::UpdateCenterUnit()
@@ -103,12 +131,12 @@ bool CvDllPlot::IsAdjacent(ICvPlot1* pPlot) const
 //------------------------------------------------------------------------------
 bool CvDllPlot::IsRiver() const
 {
-	return m_pPlot->isRiver();
+	return Shown()->isRiver();
 }
 //------------------------------------------------------------------------------
 ICvPlot1* CvDllPlot::GetNeighboringPlot(DirectionTypes eDirection) const
 {
-	CvPlot* pkPlot = m_pPlot->getNeighboringPlot(eDirection);
+	CvPlot* pkPlot = GC.getMap().isGlobe() ? GC.getMap().gridNeighbor(m_pPlot->getX(), m_pPlot->getY(), eDirection) : m_pPlot->getNeighboringPlot(eDirection);
 	return (NULL != pkPlot)? new CvDllPlot(pkPlot) : NULL;
 }
 //------------------------------------------------------------------------------
@@ -119,7 +147,7 @@ int CvDllPlot::GetBuildTime(BuildTypes eBuild, PlayerTypes ePlayer) const
 //------------------------------------------------------------------------------
 bool CvDllPlot::IsVisible(TeamTypes eTeam, bool bDebug) const
 {
-	return m_pPlot->isVisible(eTeam, bDebug);
+	return Shown()->isVisible(eTeam, bDebug);
 }
 //------------------------------------------------------------------------------
 bool CvDllPlot::IsCity() const
@@ -148,10 +176,10 @@ bool CvDllPlot::IsTradeRoute(PlayerTypes ePlayer) const
 //------------------------------------------------------------------------------
 bool CvDllPlot::IsImpassable() const
 {
-	if (m_pPlot->getOwner() != NO_PLAYER)
-		return m_pPlot->isImpassable(GET_PLAYER(m_pPlot->getOwner()).getTeam());
+	if (Shown()->getOwner() != NO_PLAYER)
+		return Shown()->isImpassable(GET_PLAYER(Shown()->getOwner()).getTeam());
 
-	return m_pPlot->isImpassable(BARBARIAN_TEAM);
+	return Shown()->isImpassable(BARBARIAN_TEAM);
 }
 //------------------------------------------------------------------------------
 void CvDllPlot::GetPosition(int& iX, int& iY) const
@@ -162,72 +190,72 @@ void CvDllPlot::GetPosition(int& iX, int& iY) const
 //------------------------------------------------------------------------------
 bool CvDllPlot::IsNEOfRiver() const
 {
-	return m_pPlot->isNEOfRiver();
+	return IsShownRiver(DIRECTION_SOUTHWEST, m_pPlot->isNEOfRiver());
 }
 //------------------------------------------------------------------------------
 bool CvDllPlot::IsWOfRiver() const
 {
-	return m_pPlot->isWOfRiver();
+	return IsShownRiver(DIRECTION_EAST, m_pPlot->isWOfRiver());
 }
 //------------------------------------------------------------------------------
 bool CvDllPlot::IsNWOfRiver() const
 {
-	return m_pPlot->isNWOfRiver();
+	return IsShownRiver(DIRECTION_SOUTHEAST, m_pPlot->isNWOfRiver());
 }
 //------------------------------------------------------------------------------
 FlowDirectionTypes CvDllPlot::GetRiverEFlowDirection() const
 {
-	return m_pPlot->getRiverEFlowDirection();
+	return ShownRiverFlow(DIRECTION_EAST, FLOWDIRECTION_SOUTH, FLOWDIRECTION_NORTH, m_pPlot->getRiverEFlowDirection());
 }
 //------------------------------------------------------------------------------
 FlowDirectionTypes CvDllPlot::GetRiverSEFlowDirection() const
 {
-	return m_pPlot->getRiverSEFlowDirection();
+	return ShownRiverFlow(DIRECTION_SOUTHEAST, FLOWDIRECTION_SOUTHWEST, FLOWDIRECTION_NORTHEAST, m_pPlot->getRiverSEFlowDirection());
 }
 //------------------------------------------------------------------------------
 FlowDirectionTypes CvDllPlot::GetRiverSWFlowDirection() const
 {
-	return m_pPlot->getRiverSWFlowDirection();
+	return ShownRiverFlow(DIRECTION_SOUTHWEST, FLOWDIRECTION_NORTHWEST, FLOWDIRECTION_SOUTHEAST, m_pPlot->getRiverSWFlowDirection());
 }
 //------------------------------------------------------------------------------
 PlayerTypes CvDllPlot::GetOwner() const
 {
-	return m_pPlot->getOwner();
+	return Shown()->getOwner();
 }
 //------------------------------------------------------------------------------
 PlotTypes CvDllPlot::GetPlotType() const
 {
-	return m_pPlot->getPlotType();
+	return Shown()->getPlotType();
 }
 //------------------------------------------------------------------------------
 bool CvDllPlot::IsWater() const
 {
-	return m_pPlot->isWater();
+	return Shown()->isWater();
 }
 //------------------------------------------------------------------------------
 bool CvDllPlot::IsHills() const
 {
-	return m_pPlot->isHills();
+	return Shown()->isHills();
 }
 //------------------------------------------------------------------------------
 bool CvDllPlot::IsOpenGround() const
 {
-	return m_pPlot->isOpenGround();
+	return Shown()->isOpenGround();
 }
 //------------------------------------------------------------------------------
 bool CvDllPlot::IsMountain() const
 {
-	return m_pPlot->isMountain();
+	return Shown()->isMountain();
 }
 //------------------------------------------------------------------------------
 TerrainTypes CvDllPlot::GetTerrainType() const
 {
-	return m_pPlot->getTerrainType();
+	return Shown()->getTerrainType();
 }
 //------------------------------------------------------------------------------
 FeatureTypes CvDllPlot::GetFeatureType() const
 {
-	return m_pPlot->getFeatureType();
+	return Shown()->getFeatureType();
 }
 //------------------------------------------------------------------------------
 ResourceTypes CvDllPlot::GetResourceType(TeamTypes eTeam) const
@@ -262,12 +290,12 @@ int CvDllPlot::GetWorldAnchorData() const
 //------------------------------------------------------------------------------
 RouteTypes CvDllPlot::GetRouteType() const
 {
-	return m_pPlot->getRouteType();
+	return Shown()->getRouteType();
 }
 //------------------------------------------------------------------------------
 bool CvDllPlot::IsRoutePillaged() const
 {
-	return m_pPlot->IsRoutePillaged();
+	return Shown()->IsRoutePillaged();
 }
 //------------------------------------------------------------------------------
 ICvCity1* CvDllPlot::GetPlotCity() const
@@ -284,7 +312,7 @@ ICvCity1* CvDllPlot::GetWorkingCity() const
 //------------------------------------------------------------------------------
 bool CvDllPlot::IsRevealed(TeamTypes eTeam, bool bDebug) const
 {
-	return m_pPlot->isRevealed(eTeam, bDebug);
+	return Shown()->isRevealed(eTeam, bDebug);
 }
 //------------------------------------------------------------------------------
 ImprovementTypes CvDllPlot::GetRevealedImprovementType(TeamTypes eTeam, bool bDebug) const
@@ -376,7 +404,7 @@ int CvDllPlot::GetPlotIndex() const
 //------------------------------------------------------------------------------
 char CvDllPlot::GetContinentType() const
 {
-	return m_pPlot->GetContinentType();
+	return Shown()->GetContinentType();
 }
 //------------------------------------------------------------------------------
 FAutoArchive& CvDllPlot::GetSyncArchive()

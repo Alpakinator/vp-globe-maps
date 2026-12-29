@@ -516,8 +516,14 @@ void CvPlot::updateFog(bool bDefer)
 
 	if(!bDefer)
 	{
+		const CvMap& kMap = GC.getMap();
+		int iTurn = 0;
+		if (kMap.isGlobe() && kMap.ghostSource(GetPlotIndex(), iTurn))
+			return;  // a ghost: its fog is sent with the plot it shows
 		//apparently this hides/reveals any units as well. no need to touch them manually. in fact it can lead to infinity recursion?
 		gDLL->GameplayFOWChanged(getX(), getY(), eFOWMode, false);
+		for (int iGhost = kMap.firstGhost(GetPlotIndex()); iGhost >= 0; iGhost = kMap.nextGhost(iGhost))
+			gDLL->GameplayFOWChanged(iGhost % kMap.getGridWidth(), iGhost / kMap.getGridWidth(), eFOWMode, false);
 	}
 	else
 	{
@@ -6384,6 +6390,8 @@ void CvPlot::setStartingPlot(bool bNewValue)
 //	--------------------------------------------------------------------------------
 bool CvPlot::isNEOfRiver() const
 {
+	if (GC.getMap().isGlobe())
+		return GC.getMap().isGlobeRiverEdge(this, DIRECTION_SOUTHWEST);
 	return m_bNEOfRiver;
 }
 
@@ -6391,6 +6399,14 @@ bool CvPlot::isNEOfRiver() const
 //	--------------------------------------------------------------------------------
 void CvPlot::setNEOfRiver(bool bNewValue, FlowDirectionTypes eRiverDir)
 {
+	if (GC.getMap().isGlobe())
+	{
+		// a globe keeps its river edges in the map, on both sides
+		if (isNEOfRiver() != bNewValue || eRiverDir != getRiverSWFlowDirection())
+			GC.getMap().setGlobeRiverEdge(this, DIRECTION_SOUTHWEST, bNewValue, eRiverDir == FLOWDIRECTION_NORTHWEST);
+		return;
+	}
+
 	// Nothing is being changed here
 	if (isNEOfRiver() == bNewValue && eRiverDir == getRiverSWFlowDirection())
 		return;
@@ -6436,6 +6452,8 @@ void CvPlot::setNEOfRiver(bool bNewValue, FlowDirectionTypes eRiverDir)
 //	--------------------------------------------------------------------------------
 bool CvPlot::isWOfRiver() const
 {
+	if (GC.getMap().isGlobe())
+		return GC.getMap().isGlobeRiverEdge(this, DIRECTION_EAST);
 	return m_bWOfRiver;
 }
 
@@ -6443,6 +6461,14 @@ bool CvPlot::isWOfRiver() const
 //	--------------------------------------------------------------------------------
 void CvPlot::setWOfRiver(bool bNewValue, FlowDirectionTypes eRiverDir)
 {
+	if (GC.getMap().isGlobe())
+	{
+		// a globe keeps its river edges in the map, on both sides
+		if (isWOfRiver() != bNewValue || eRiverDir != getRiverEFlowDirection())
+			GC.getMap().setGlobeRiverEdge(this, DIRECTION_EAST, bNewValue, eRiverDir == FLOWDIRECTION_SOUTH);
+		return;
+	}
+
 	// Nothing is being changed here
 	if (isWOfRiver() == bNewValue && eRiverDir == getRiverEFlowDirection())
 		return;
@@ -6487,6 +6513,8 @@ void CvPlot::setWOfRiver(bool bNewValue, FlowDirectionTypes eRiverDir)
 //	--------------------------------------------------------------------------------
 bool CvPlot::isNWOfRiver() const
 {
+	if (GC.getMap().isGlobe())
+		return GC.getMap().isGlobeRiverEdge(this, DIRECTION_SOUTHEAST);
 	return m_bNWOfRiver;
 }
 
@@ -6494,6 +6522,14 @@ bool CvPlot::isNWOfRiver() const
 //	--------------------------------------------------------------------------------
 void CvPlot::setNWOfRiver(bool bNewValue, FlowDirectionTypes eRiverDir)
 {
+	if (GC.getMap().isGlobe())
+	{
+		// a globe keeps its river edges in the map, on both sides
+		if (isNWOfRiver() != bNewValue || eRiverDir != getRiverSEFlowDirection())
+			GC.getMap().setGlobeRiverEdge(this, DIRECTION_SOUTHEAST, bNewValue, eRiverDir == FLOWDIRECTION_SOUTHWEST);
+		return;
+	}
+
 	// Nothing is being changed here
 	if (isNWOfRiver() == bNewValue && eRiverDir == getRiverSEFlowDirection())
 		return;
@@ -6538,6 +6574,12 @@ void CvPlot::setNWOfRiver(bool bNewValue, FlowDirectionTypes eRiverDir)
 //	--------------------------------------------------------------------------------
 FlowDirectionTypes CvPlot::getRiverEFlowDirection() const
 {
+	if (GC.getMap().isGlobe())
+	{
+		if (!isWOfRiver())
+			return NO_FLOWDIRECTION;
+		return GC.getMap().isGlobeRiverFlowClockwise(this, DIRECTION_EAST) ? FLOWDIRECTION_SOUTH : FLOWDIRECTION_NORTH;
+	}
 	return (FlowDirectionTypes)m_eRiverEFlowDirection;
 }
 
@@ -6545,12 +6587,24 @@ FlowDirectionTypes CvPlot::getRiverEFlowDirection() const
 //	--------------------------------------------------------------------------------
 FlowDirectionTypes CvPlot::getRiverSEFlowDirection() const
 {
+	if (GC.getMap().isGlobe())
+	{
+		if (!isNWOfRiver())
+			return NO_FLOWDIRECTION;
+		return GC.getMap().isGlobeRiverFlowClockwise(this, DIRECTION_SOUTHEAST) ? FLOWDIRECTION_SOUTHWEST : FLOWDIRECTION_NORTHEAST;
+	}
 	return (FlowDirectionTypes)m_eRiverSEFlowDirection;
 }
 
 //	--------------------------------------------------------------------------------
 FlowDirectionTypes CvPlot::getRiverSWFlowDirection() const
 {
+	if (GC.getMap().isGlobe())
+	{
+		if (!isNEOfRiver())
+			return NO_FLOWDIRECTION;
+		return GC.getMap().isGlobeRiverFlowClockwise(this, DIRECTION_SOUTHWEST) ? FLOWDIRECTION_NORTHWEST : FLOWDIRECTION_SOUTHEAST;
+	}
 	return (FlowDirectionTypes)m_eRiverSWFlowDirection;
 }
 
@@ -7258,6 +7312,11 @@ void CvPlot::setOwner(PlayerTypes eNewValue, int iAcquiringCityID, bool bCheckUn
 
 		CvInterfacePtr<ICvPlot1> pDllPlot = GC.WrapPlotPointer(this);
 		GC.GetEngineUserInterface()->UpdateCountryBorder(pDllPlot.get());
+		for (int iGhost = GC.getMap().firstGhost(GetPlotIndex()); iGhost >= 0; iGhost = GC.getMap().nextGhost(iGhost))
+		{
+			CvInterfacePtr<ICvPlot1> pDllGhost(new CvDllPlot(GC.getMap().plotByIndexUnchecked(iGhost)));
+			GC.GetEngineUserInterface()->UpdateCountryBorder(pDllGhost.get());
+		}
 		GC.GetEngineUserInterface()->setDirty(NationalBorders_DIRTY_BIT, true);
 		updateSymbols();
 		setOwningCity(eNewValue, iAcquiringCityID);
@@ -7602,6 +7661,8 @@ void CvPlot::setPlotType(PlotTypes eNewValue, bool bRecalculate, bool bRebuildGr
 	if (!bRebuildGraphics && GC.IsGraphicsInitialized())
 	{
 		VP64_RENDER_EVENT(VP64_RENDER_EVENT_PLOT_CHANGED, GetPlotIndex(), getPlotType(), getTerrainType(), eVp64OldPlot, eVp64OldTerrain);
+		for (int iGhost = GC.getMap().firstGhost(GetPlotIndex()); iGhost >= 0; iGhost = GC.getMap().nextGhost(iGhost))
+			VP64_RENDER_EVENT(VP64_RENDER_EVENT_PLOT_CHANGED, iGhost, getPlotType(), getTerrainType(), eVp64OldPlot, eVp64OldTerrain);
 	}
 #endif
 }
@@ -7730,6 +7791,8 @@ void CvPlot::setTerrainType(TerrainTypes eNewValue, bool bRecalculate, bool bReb
 		if (GC.IsGraphicsInitialized())
 		{
 			VP64_RENDER_EVENT(VP64_RENDER_EVENT_PLOT_CHANGED, GetPlotIndex(), getPlotType(), getTerrainType(), eVp64OldPlot, eOldValue);
+			for (int iGhost = GC.getMap().firstGhost(GetPlotIndex()); iGhost >= 0; iGhost = GC.getMap().nextGhost(iGhost))
+				VP64_RENDER_EVENT(VP64_RENDER_EVENT_PLOT_CHANGED, iGhost, getPlotType(), getTerrainType(), eVp64OldPlot, eOldValue);
 		}
 #endif
 	}
@@ -7762,6 +7825,11 @@ void CvPlot::setFeatureType(FeatureTypes eNewValue)
 
 		CvInterfacePtr<ICvPlot1> pDllPlot(new CvDllPlot(this));
 		gDLL->GameplayFeatureChanged(pDllPlot.get(), eNewValue);
+		for (int iGhost = GC.getMap().firstGhost(GetPlotIndex()); iGhost >= 0; iGhost = GC.getMap().nextGhost(iGhost))
+		{
+			CvInterfacePtr<ICvPlot1> pDllGhost(new CvDllPlot(GC.getMap().plotByIndexUnchecked(iGhost)));
+			gDLL->GameplayFeatureChanged(pDllGhost.get(), eNewValue);
+		}
 
 		if (MOD_EVENTS_TERRAFORMING) {
 			GAMEEVENTINVOKE_HOOK(GAMEEVENT_TerraformingPlot, TERRAFORMINGEVENT_FEATURE, m_iX, m_iY, 0, eNewValue, m_eFeatureType, -1, -1);
@@ -14268,6 +14336,10 @@ bool CvPlot::RepairCityArt()
 //	--------------------------------------------------------------------------------
 void CvPlot::updateLayout(bool bDebug)
 {
+	int iTurn = 0;
+	if (GC.getMap().ghostSource(GetPlotIndex(), iTurn))
+		return;  // a globe's ghost: its state is sent with the plot it shows
+
 	TeamTypes eActiveTeam = GC.getGame().getActiveTeam();
 
 	FogOfWarModeTypes eFOWMode = GetActiveFogOfWarMode();
@@ -14412,6 +14484,12 @@ void CvPlot::updateLayout(bool bDebug)
 	    eRoute,
 	    eRoadTypeValue
 	);
+	// a globe's ghosts carry the route, for the piece of road up to the cut; things standing on the plot are drawn once
+	for (int iGhost = GC.getMap().firstGhost(GetPlotIndex()); iGhost >= 0; iGhost = GC.getMap().nextGhost(iGhost))
+	{
+		CvInterfacePtr<ICvPlot1> pDllGhost(new CvDllPlot(GC.getMap().plotByIndexUnchecked(iGhost)));
+		gDLL->GameplayPlotStateChange(pDllGhost.get(), NO_RESOURCE, NO_IMPROVEMENT, 2, eRoute, eRoadTypeValue);
+	}
 }
 
 //	--------------------------------------------------------------------------------

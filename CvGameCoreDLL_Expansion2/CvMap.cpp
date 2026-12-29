@@ -1193,6 +1193,29 @@ namespace
 	const int GLOBE_LATITUDE_MARK = -1000;
 }
 
+namespace
+{
+	// one step in the grid as it lies, whatever the map's topology; false past the top or bottom row
+	bool gridStep(const CvMap& kMap, int iX, int iY, DirectionTypes eDirection, int& iX2, int& iY2)
+	{
+		if (eDirection < 0 || eDirection >= NUM_DIRECTION_TYPES)
+			return false;
+		const int iQ = iX - (iY >> 1) + GlobeNet::stepQ(eDirection);
+		iY2 = iY + GlobeNet::stepR(eDirection);
+		if (iY2 < 0 || iY2 >= kMap.getGridHeight())
+			return false;
+		const int iW = kMap.getGridWidth();
+		iX2 = iQ + (iY2 >> 1);
+		if (iX2 < 0 || iX2 >= iW)
+		{
+			if (!kMap.isWrapX())
+				return false;
+			iX2 = (iX2 % iW + iW) % iW;
+		}
+		return true;
+	}
+}
+
 void CvMap::SetPendingGlobe(int iN)
 {
 	s_iPendingGlobeN = iN;
@@ -1214,12 +1237,81 @@ bool CvMap::initGlobe(int iN)
 		return false;
 	}
 	m_pGlobe = pGlobe;
-	m_bWrapX = false;
+	m_bWrapX = true;  // the band between the polar triangles is closed
 	m_bWrapY = false;
 	m_iTopLatitude = 90;
 	m_iBottomLatitude = -90;
 	CUSTOMLOG("Globe GP(%d,0): %d cells on a %d x %d grid, table hash %08x", iN, pGlobe->numCells(), m_iGridWidth, m_iGridHeight, pGlobe->tableHash());
+	initGlobeGhosts();
 	return true;
+}
+
+void CvMap::initGlobeGhosts()
+{
+	// how far beyond a cut the drawing of a real cell can look: height field blends, rivers, coasts, roads, fog edges
+	const int GHOST_RANGE = 4;
+	const int iPlots = m_iGridWidth * m_iGridHeight;
+	m_viGhostSource.assign(iPlots, -1);
+	m_viGhostTurn.assign(iPlots, 0);
+	m_viGhostFirst.assign(iPlots, -1);
+	m_viGhostNext.assign(iPlots, -1);
+
+	vector<int> viRange(iPlots, -1);
+	vector<int> viQueue;
+	for (int iPlot = 0; iPlot < iPlots; iPlot++)
+	{
+		if (m_pGlobe->cellAtStorage(iPlot % m_iGridWidth, iPlot / m_iGridWidth) >= 0)
+		{
+			viRange[iPlot] = 0;
+			viQueue.push_back(iPlot);
+		}
+	}
+	for (size_t iNext = 0; iNext < viQueue.size(); iNext++)
+	{
+		const int iPlot = viQueue[iNext];
+		const int iX = iPlot % m_iGridWidth;
+		const int iY = iPlot / m_iGridWidth;
+		if (viRange[iPlot] > 0)
+		{
+			int iTurn = 0;
+			const int iCell = m_pGlobe->shownCell(iX, iY, iTurn);
+			if (iCell >= 0)
+			{
+				const int iSource = m_pGlobe->storageY(iCell) * m_iGridWidth + m_pGlobe->storageX(iCell);
+				m_viGhostSource[iPlot] = iSource;
+				m_viGhostTurn[iPlot] = iTurn;
+				m_viGhostNext[iPlot] = m_viGhostFirst[iSource];
+				m_viGhostFirst[iSource] = iPlot;
+			}
+		}
+		if (viRange[iPlot] == GHOST_RANGE)
+			continue;
+		for (int iDir = 0; iDir < NUM_DIRECTION_TYPES; iDir++)
+		{
+			int iX2 = 0, iY2 = 0;
+			if (!gridStep(*this, iX, iY, (DirectionTypes)iDir, iX2, iY2))
+				continue;
+			const int iPlot2 = iY2 * m_iGridWidth + iX2;
+			if (viRange[iPlot2] >= 0)
+				continue;
+			viRange[iPlot2] = viRange[iPlot] + 1;
+			viQueue.push_back(iPlot2);
+		}
+	}
+}
+
+CvPlot* CvMap::ghostSource(int iPlotIndex, int& iTurn) const
+{
+	if (m_viGhostSource.empty() || iPlotIndex < 0 || iPlotIndex >= (int)m_viGhostSource.size() || m_viGhostSource[iPlotIndex] < 0)
+		return NULL;
+	iTurn = m_viGhostTurn[iPlotIndex];
+	return m_pMapPlots + m_viGhostSource[iPlotIndex];
+}
+
+CvPlot* CvMap::gridNeighbor(int iX, int iY, DirectionTypes eDirection) const
+{
+	int iX2 = 0, iY2 = 0;
+	return gridStep(*this, iX, iY, eDirection, iX2, iY2) ? m_pMapPlots + plotNum(iX2, iY2) : NULL;
 }
 
 int CvMap::plotCell(int iX, int iY) const
@@ -1336,6 +1428,10 @@ void CvMap::uninit()
 	SAFE_DELETE_ARRAY(m_pIsStrategic);
 	SAFE_DELETE(m_pGlobe);
 	m_vGlobeRiver.clear();
+	m_viGhostSource.clear();
+	m_viGhostTurn.clear();
+	m_viGhostFirst.clear();
+	m_viGhostNext.clear();
 
 	m_iGridWidth = 0;
 	m_iGridHeight = 0;
@@ -1410,10 +1506,10 @@ void CvMap::reset(CvMapInitData* pInitInfo)
 	SetPendingGlobe(0);
 	if (iGlobeN > 0)
 	{
-		if (m_iGridWidth == 5 * iGlobeN && m_iGridHeight == 2 * iGlobeN + 1)
+		if (m_iGridWidth == GlobeNet::width(iGlobeN) && m_iGridHeight == GlobeNet::height(iGlobeN))
 			initGlobe(iGlobeN);
 		else
-			CUSTOMLOG("Globe GP(%d,0) asked for, but the grid is %d x %d, not %d x %d: flat map", iGlobeN, m_iGridWidth, m_iGridHeight, 5 * iGlobeN, 2 * iGlobeN + 1);
+			CUSTOMLOG("Globe GP(%d,0) asked for, but the grid is %d x %d, not %d x %d: flat map", iGlobeN, m_iGridWidth, m_iGridHeight, GlobeNet::width(iGlobeN), GlobeNet::height(iGlobeN));
 	}
 
 	PRECONDITION((0 < GC.getNumResourceInfos()), "GC.getNumResourceInfos() is not greater than zero but an array is being allocated in CvMap::reset");

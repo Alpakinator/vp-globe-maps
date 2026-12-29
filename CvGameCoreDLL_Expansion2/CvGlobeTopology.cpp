@@ -5,10 +5,8 @@
 
 #include <cmath>
 #include <algorithm>
-#include <map>
 
-// See CvGlobeTopology.h. The construction follows the Python prototype in civ5-headless/notes/globe/proto (gp.py,
-// charts.py, global_dist.py), which verified it against breadth-first search for N = 4..32.
+// See CvGlobeTopology.h, and CvGlobeNet.h for the grid's layout.
 
 namespace
 {
@@ -141,7 +139,7 @@ void CvGlobeTopology::clear()
 	m_iNumCells = 0;
 	m_iDiameter = 0;
 	m_aiNeighbor.clear(); m_aiBack.clear(); m_aiDegree.clear(); m_aiKey.clear(); m_afPos.clear();
-	m_aiLatitude.clear(); m_aiLongitude.clear(); m_aiStorageX.clear(); m_aiStorageY.clear(); m_aiStorageCell.clear();
+	m_aiLatitude.clear(); m_aiLongitude.clear(); m_aiStorageX.clear(); m_aiStorageY.clear(); m_aiStorageCell.clear(); m_aiGhostCell.clear(); m_aiGhostTurn.clear();
 	m_aiCellFaceStart.clear(); m_aiCellFace.clear(); m_aUnfoldings.clear(); m_asChart.clear();
 	m_aiCellFaceWeight.clear();
 }
@@ -192,15 +190,6 @@ void CvGlobeTopology::chartIndexOffset(int iIndex, int& iDX, int& iDY)
 	iDY = s_aiChartDY[iIndex];
 }
 
-int CvGlobeTopology::keyOf(int iDiamond, int iI, int iJ) const
-{
-	const int* dm = g_aaiDiamond[iDiamond];
-	const int N = m_iN;
-	if (iI >= iJ)
-		return packKey(dm[0], N - iI, dm[1], iI - iJ, dm[3], iJ);
-	return packKey(dm[0], N - iJ, dm[2], iJ - iI, dm[3], iI);
-}
-
 int CvGlobeTopology::cellWeight(int iCell, int iVertex) const
 {
 	int iKey = m_aiKey[iCell];
@@ -248,185 +237,96 @@ bool CvGlobeTopology::init(int iN)
 void CvGlobeTopology::buildCells()
 {
 	const int N = m_iN;
-	const int C = m_iNumCells;
-	m_aiKey.resize(C);
-	m_afPos.resize(C * 3);
-	m_aiLatitude.resize(C);
-	m_aiLongitude.resize(C);
-	m_aiStorageX.resize(C);
-	m_aiStorageY.resize(C);
-	m_aiStorageCell.assign(storageWidth() * storageHeight(), NO_CELL);
+	const int W = storageWidth(), H = storageHeight();
+	m_aiStorageCell.assign(W * H, NO_CELL);
+	m_aiGhostCell.assign(W * H, NO_CELL);
+	m_aiGhostTurn.assign(W * H, 0);
 
-	for (int d = 0; d < 10; d++)
-		for (int i = 0; i < N; i++)
-			for (int j = 0; j < N; j++)
-			{
-				const int c = d * N * N + i * N + j;
-				m_aiKey[c] = keyOf(d, i, j);
-				m_aiStorageX[c] = (d % 5) * N + i;
-				m_aiStorageY[c] = (d / 5) * N + j;
-			}
-	m_aiKey[C - 2] = packKey(NORTH, N, 0, 0, 0, 0);
-	m_aiKey[C - 1] = packKey(SOUTH, N, 0, 0, 0, 0);
-	m_aiStorageX[C - 2] = 0; m_aiStorageY[C - 2] = 2 * N;
-	m_aiStorageX[C - 1] = 1; m_aiStorageY[C - 1] = 2 * N;
-
-	for (int c = 0; c < C; c++)
-	{
-		m_aiStorageCell[m_aiStorageY[c] * storageWidth() + m_aiStorageX[c]] = c;
-
-		Vec3 p;
-		for (int v = 0; v < NUM_VERTICES; v++)
+	// the cells are the net's points that stand for themselves, numbered in the grid's order
+	for (int y = 0; y < H; y++)
+		for (int x = 0; x < W; x++)
 		{
-			int w = cellWeight(c, v);
-			if (w)
-				p = p + g_aVertex[v] * (double)w;
-		}
-		p = p.unit();
-		m_afPos[c * 3 + 0] = p.x;
-		m_afPos[c * 3 + 1] = p.y;
-		m_afPos[c * 3 + 2] = p.z;
+			int q, r, cx, cy, t;
+			GlobeNet::toLattice(x, y, q, r);
+			GlobeNet::canonical(N, q, r, cx, cy, t);
+			m_aiGhostTurn[y * W + x] = t;
+			if (cx != x || cy != y)
+				continue;
+			const int c = (int)m_aiStorageX.size();
+			m_aiStorageCell[y * W + x] = c;
+			m_aiStorageX.push_back(x);
+			m_aiStorageY.push_back(y);
 
-		double fLat = std::asin(std::max(-1.0, std::min(1.0, p.z))) * 180.0 / PI;
-		double fLon = std::atan2(p.y, p.x) * 180.0 / PI;
-		int iLat = (int)std::floor(fLat + 0.5);
-		int iLon = (int)std::floor(fLon + 0.5);
-		if (iLon >= 180) iLon -= 360;
-		m_aiLatitude[c] = iLat;
-		m_aiLongitude[c] = iLon;
-	}
+			int iTurn, iRegion, iColumn, iType, k;
+			GlobeNet::resolve(N, q, r, iTurn, iRegion, iColumn);
+			double w[3];
+			GlobeNet::faceOf(N, q, r, iRegion, iColumn, iType, k, w);
+			int aiV[3];
+			switch (iType)
+			{
+			case 0: aiV[0] = U(k + 1); aiV[1] = U(k + 2); aiV[2] = NORTH; break;
+			case 1: aiV[0] = L(k); aiV[1] = L(k + 1); aiV[2] = U(k + 1); break;
+			case 2: aiV[0] = U(k + 1); aiV[1] = U(k + 2); aiV[2] = L(k + 1); break;
+			default: aiV[0] = L(k); aiV[1] = L(k + 1); aiV[2] = SOUTH; break;
+			}
+			int aiW[3];
+			for (int i = 0; i < 3; i++)
+				aiW[i] = (int)std::floor(w[i] * N + 0.5);
+			m_aiKey.push_back(packKey(aiV[0], aiW[0], aiV[1], aiW[1], aiV[2], aiW[2]));
+
+			const GlobeNet::Vec p = GlobeNet::toSphere(N, q, r);
+			m_afPos.push_back(p.x);
+			m_afPos.push_back(p.y);
+			m_afPos.push_back(p.z);
+			int iLat = (int)std::floor(std::asin(std::max(-1.0, std::min(1.0, p.z))) * 180.0 / PI + 0.5);
+			int iLon = (int)std::floor(std::atan2(p.y, p.x) * 180.0 / PI + 0.5);
+			if (iLon >= 180) iLon -= 360;
+			m_aiLatitude.push_back(iLat);
+			m_aiLongitude.push_back(iLon);
+		}
+
+	for (int y = 0; y < H; y++)
+		for (int x = 0; x < W; x++)
+		{
+			int q, r, cx, cy, t;
+			GlobeNet::toLattice(x, y, q, r);
+			GlobeNet::canonical(N, q, r, cx, cy, t);
+			m_aiGhostCell[y * W + x] = m_aiStorageCell[cy * W + cx];
+		}
 }
 
 bool CvGlobeTopology::buildNeighbors()
 {
 	const int N = m_iN;
 	const int C = m_iNumCells;
-
-	std::map<int, int> keyToCell;
-	for (int c = 0; c < C; c++)
-	{
-		if (!keyToCell.insert(std::make_pair(m_aiKey[c], c)).second)
-			return false;  // two cells with one lattice point: the ownership rule is broken
-	}
-
-	// adjacency from the closed diamonds: every lattice edge lies inside some closed diamond
-	std::vector< std::vector<int> > adj(C);
-	const int aiStep[3][2] = { { 1, 0 }, { 0, 1 }, { 1, 1 } };
-	for (int d = 0; d < 10; d++)
-		for (int i = 0; i <= N; i++)
-			for (int j = 0; j <= N; j++)
-			{
-				std::map<int, int>::const_iterator ia = keyToCell.find(keyOf(d, i, j));
-				if (ia == keyToCell.end())
-					return false;  // a lattice point with no owner
-				const int a = ia->second;
-				for (int s = 0; s < 3; s++)
-				{
-					const int i2 = i + aiStep[s][0], j2 = j + aiStep[s][1];
-					if (i2 > N || j2 > N)
-						continue;
-					std::map<int, int>::const_iterator ib = keyToCell.find(keyOf(d, i2, j2));
-					if (ib == keyToCell.end())
-						return false;
-					const int b = ib->second;
-					if (std::find(adj[a].begin(), adj[a].end(), b) == adj[a].end())
-					{
-						adj[a].push_back(b);
-						adj[b].push_back(a);
-					}
-				}
-			}
+	if ((int)m_aiStorageX.size() != C)
+		return false;
 
 	m_aiNeighbor.assign(C * 6, NO_CELL);
 	m_aiBack.assign(C * 6, -1);
 	m_aiDegree.assign(C, 0);
-
 	for (int c = 0; c < C; c++)
 	{
-		const std::vector<int>& nb = adj[c];
-		const int iDeg = (int)nb.size();
-		if (iDeg != 5 && iDeg != 6)
-			return false;
-
-		const Vec3 p(m_afPos[c * 3], m_afPos[c * 3 + 1], m_afPos[c * 3 + 2]);
-		int iRef = NO_CELL;
-		if (c < C - 2)
+		int* nb = &m_aiNeighbor[c * 6];
+		for (int d = 0; d < 6; d++)
 		{
-			const int d = c / (N * N), i = (c / N) % N, j = c % N;
-			iRef = keyToCell[keyOf(d, i + 1, j)];
-		}
-		else
-			iRef = *std::min_element(nb.begin(), nb.end());
-		if (std::find(nb.begin(), nb.end(), iRef) == nb.end())
-			return false;
-
-		// tangent frame at p with e1 toward the reference neighbour; angles counterclockwise seen from outside
-		const Vec3 pr(m_afPos[iRef * 3], m_afPos[iRef * 3 + 1], m_afPos[iRef * 3 + 2]);
-		Vec3 e1 = pr - p;
-		e1 = (e1 - p * e1.dot(p)).unit();
-		const Vec3 e2 = p.cross(e1);
-
-		std::vector< std::pair<double, int> > order;
-		for (int k = 0; k < iDeg; k++)
-		{
-			const int q = nb[k];
-			double fAng = 0;
-			if (q != iRef)
-			{
-				const Vec3 v = Vec3(m_afPos[q * 3], m_afPos[q * 3 + 1], m_afPos[q * 3 + 2]) - p;
-				fAng = std::atan2(v.dot(e2), v.dot(e1));
-				if (fAng < 0)
-					fAng += 2 * PI;
-			}
-			order.push_back(std::make_pair(fAng, q));
-		}
-		std::sort(order.begin(), order.end());
-		if (order[0].second != iRef)
-			return false;
-		// the neighbours sit about 60 (or 72) degrees apart; a gap under 30 means the order is not safe
-		for (int k = 0; k < iDeg; k++)
-		{
-			double fNext = (k + 1 < iDeg) ? order[k + 1].first : 2 * PI;
-			if (fNext - order[k].first < PI / 6)
+			int x, y, b;
+			GlobeNet::neighbor(N, m_aiStorageX[c], m_aiStorageY[c], d, x, y, b);
+			const int q = cellAtStorage(x, y);
+			if (q == NO_CELL || q == c)
 				return false;
+			// a pentagon meets one neighbour from both sides of its gap: the later direction is the missing one
+			bool bSeen = false;
+			for (int e = 0; e < d; e++)
+				if (nb[e] == q)
+					bSeen = true;
+			if (bSeen)
+				continue;
+			nb[d] = q;
+			m_aiDegree[c]++;
 		}
-
-		int aiSlotOf[6];
-		if (iDeg == 6)
-		{
-			for (int k = 0; k < 6; k++)
-				aiSlotOf[k] = k;
-		}
-		else
-		{
-			// pentagon: keep slot 0 on the reference and leave out the slot that fits the five angles worst
-			double fBest = 1e30, fSecond = 1e30;
-			int iBestNull = -1;
-			for (int iNull = 1; iNull < 6; iNull++)
-			{
-				double fErr = 0;
-				int k = 0;
-				for (int s = 0; s < 6; s++)
-				{
-					if (s == iNull)
-						continue;
-					double e = order[k].first - (PI / 3) * s;
-					fErr += e * e;
-					k++;
-				}
-				if (fErr < fBest) { fSecond = fBest; fBest = fErr; iBestNull = iNull; }
-				else if (fErr < fSecond) fSecond = fErr;
-			}
-			if (fSecond - fBest < 0.05)
-				return false;
-			int k = 0;
-			for (int s = 0; s < 6; s++)
-				if (s != iBestNull)
-					aiSlotOf[k++] = s;
-		}
-		for (int k = 0; k < iDeg; k++)
-			m_aiNeighbor[c * 6 + dirOfSlot(aiSlotOf[k])] = order[k].second;
-		m_aiDegree[c] = iDeg;
+		if (m_aiDegree[c] != 5 && m_aiDegree[c] != 6)
+			return false;
 	}
 
 	for (int c = 0; c < C; c++)
@@ -435,12 +335,7 @@ bool CvGlobeTopology::buildNeighbors()
 			const int q = m_aiNeighbor[c * 6 + dir];
 			if (q == NO_CELL)
 				continue;
-			for (int t = 0; t < 6; t++)
-				if (m_aiNeighbor[q * 6 + t] == c)
-				{
-					m_aiBack[c * 6 + dir] = t;
-					break;
-				}
+			m_aiBack[c * 6 + dir] = directionTo(q, c);
 			if (m_aiBack[c * 6 + dir] < 0)
 				return false;
 		}
@@ -757,25 +652,20 @@ int CvGlobeTopology::cellAtStorage(int iX, int iY) const
 	return m_aiStorageCell[iY * storageWidth() + iX];
 }
 
+int CvGlobeTopology::shownCell(int iX, int iY, int& iTurn) const
+{
+	iTurn = 0;
+	if (iX < 0 || iY < 0 || iX >= storageWidth() || iY >= storageHeight())
+		return NO_CELL;
+	iTurn = m_aiGhostTurn[iY * storageWidth() + iX];
+	return m_aiGhostCell[iY * storageWidth() + iX];
+}
+
 void CvGlobeTopology::position(int iCell, double& x, double& y, double& z) const
 {
 	x = m_afPos[iCell * 3];
 	y = m_afPos[iCell * 3 + 1];
 	z = m_afPos[iCell * 3 + 2];
-}
-
-void CvGlobeTopology::address(int iCell, int& iDiamond, int& iI, int& iJ) const
-{
-	const int N = m_iN;
-	if (iCell >= 10 * N * N)
-	{
-		iDiamond = (iCell == 10 * N * N) ? -1 : -2;
-		iI = iJ = 0;
-		return;
-	}
-	iDiamond = iCell / (N * N);
-	iI = (iCell / N) % N;
-	iJ = iCell % N;
 }
 
 unsigned int CvGlobeTopology::tableHash() const

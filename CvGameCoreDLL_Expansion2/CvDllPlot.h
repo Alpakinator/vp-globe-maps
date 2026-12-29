@@ -83,6 +83,9 @@ public:
 
 private:
 	void DLLCALL Destroy();
+	const CvPlot* Shown() const;
+	bool IsShownRiver(DirectionTypes eGridDirection, bool bOwn) const;
+	FlowDirectionTypes ShownRiverFlow(DirectionTypes eGridDirection, FlowDirectionTypes eClockwise, FlowDirectionTypes eCounter, FlowDirectionTypes eOwn) const;
 
 	unsigned int m_uiRefCount;
 	CvPlot* m_pPlot;

@@ -26,7 +26,7 @@ function GetMapInitData(worldSize)
 	local world = GameInfo.Worlds[worldSize];
 	local N = (world and GLOBE_N[world.Type]) or 20;
 	Map.SetGlobe(N);
-	return { Width = 5 * N, Height = 2 * N + 1, WrapX = false, WrapY = false };
+	return { Width = 5 * N, Height = 3 * N + 7, WrapX = true, WrapY = false };
 end
 
 -------------------------------------------------------------------------------

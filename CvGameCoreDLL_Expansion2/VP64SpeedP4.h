@@ -348,7 +348,8 @@ struct VP64P4
 				int iRowLo = 0, iRowHi = -1;
 				if (iMaxDistance >= 0)
 				{
-					if (bWrapY || iMaxDistance >= iH)
+					// on a globe the rows of the grid say nothing about distance
+					if (bWrapY || iMaxDistance >= iH || kGrid.isGlobe())
 					{
 						iRowLo = 0;
 						iRowHi = iH - 1;
