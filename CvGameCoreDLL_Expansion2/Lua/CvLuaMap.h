@@ -79,6 +79,9 @@ protected:
 	static int lGetGlobeUnitRange(lua_State* L);
 	static int lSetGlobeCamera(lua_State* L);
 	static int lGetGlobeCamera(lua_State* L);
+	static int lSetMinimapPanel(lua_State* L);
+	static int lGetMinimapPlot(lua_State* L);
+	static int lSpinMinimap(lua_State* L);
 
 	static int lGetIndexAfterLastArea(lua_State* L);
 

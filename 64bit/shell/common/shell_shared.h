@@ -963,7 +963,8 @@ struct VPShellMinimapLive   // in the main section at VPSHELL_MMLIVE_OFFSET
 	volatile int64_t heartbeatQpc;   // every render loop pass (outside the seqlock: one 64-bit interlocked store)
 	uint64_t pictures;           // slots published since the server started
 	uint64_t skipped;            // pictures not published: no slot free (both held or the newest)
-	uint32_t reservedS[4];
+	uint32_t texHandle[2];       // the two textures' NT handles in the server (vp_shared_tex.h; 0: by name only)
+	uint32_t reservedS[2];
 	// ---- compositor, single stores (offset 184) ----
 	volatile uint32_t copyState;     // VPShellMmCopyState
 	volatile uint32_t ackServerPid;

@@ -327,7 +327,7 @@ Status Minimap::update(const Inputs& in, bool* changed)
                   shore_.size() == in.shoreline.size() &&
                   (shore_.empty() || std::memcmp(shore_.data(), in.shoreline.data(), shore_.size() * sizeof(ShoreEdge)) == 0);
     }
-    bool under = !haveBase_ || !iceSame || uk != underKey_;
+    bool under = !haveBase_ || in.fit != fit_ || !iceSame || uk != underKey_;
     bool base = under || bk != baseKey_;
     if (!base && fk == frameKey_) {
         ++counters_.unchanged;
@@ -337,6 +337,7 @@ Status Minimap::update(const Inputs& in, bool* changed)
     h_ = in.panel.height;
     if (base) {
         drawBase(in, under);
+        fit_ = in.fit;
         if (under) {
             underKey_.swap(uk);
             meshKey_ = in.meshKey;
@@ -587,6 +588,7 @@ void Minimap::drawBase(const Inputs& in, bool redrawUnder)
         float rho = std::max((float)ft.mips[0].w / (float)P.drawnWidth, (float)ft.mips[0].h / (float)P.height);
         PolyBuilder pb{in, grid, kListFog, vr.curvePoints, nullptr};
         auto f = [&](int x, int y, float, float, float) {
+            if (opt_.fogAsAlpha) { base_[4 * ((size_t)y * P.width + x) + 3] = 0; return; }
             float u = ((float)x + 0.5f - (float)P.paddingX) / (float)P.drawnWidth, v = ((float)y + 0.5f) / (float)P.height;
             float s[4];
             sample(ft, u, v, rho, srgb, s);
