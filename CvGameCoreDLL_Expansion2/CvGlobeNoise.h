@@ -12,6 +12,10 @@ namespace GlobeNoise
 {
 	using GlobeNet::Vec;
 
+	enum { REACH = 2 };	// cubes to each side whose bumps can reach a place
+	const double RADIUS = 1.25;	// of a bump, in cubes
+	const double HEIGHT = 0.86;	// brings the heights to the spread that the game's flat fractals have
+
 	inline unsigned int mix(unsigned int h)
 	{
 		h ^= h >> 16; h *= 0x85ebca6bu;
@@ -19,32 +23,48 @@ namespace GlobeNoise
 		return h ^ (h >> 16);
 	}
 
-	// Random values at the corners of a lattice of cubes, blended in between: -1 to 1, features about one cube wide.
+	// Round bumps, up and down, at one random place in every cube of a lattice; a place's height is the sum of the bumps that
+	// reach it. About -1 to 1, features about one cube wide. Values blended between the corners of the cubes would be quicker,
+	// but make land in the shape of boxes.
 	struct Lattice
 	{
 		unsigned int uSeed;
 		double fPerUnit;  // cubes per unit of length
 		Vec kOffset;
 
-		double corner(int x, int y, int z) const
-		{
-			const unsigned int h = mix(mix(mix(uSeed + 0x9e3779b9u * (unsigned int)x) + 0x7f4a7c15u * (unsigned int)y) + 0x94d049bbu * (unsigned int)z);
-			return (double)(h >> 8) / 8388607.5 - 1;
-		}
-		static double fade(double t) { return t * t * (3 - 2 * t); }
+		static double part(unsigned int h) { return (double)(h >> 8) / 16777216.0; }
+		// how far, squared, a place lies outside a cube along one axis
+		static double beside(double t) { return t < 0 ? t * t : t > 1 ? (t - 1) * (t - 1) : 0; }
 		double at(const Vec& p) const
 		{
 			const double x = p.x * fPerUnit + kOffset.x, y = p.y * fPerUnit + kOffset.y, z = p.z * fPerUnit + kOffset.z;
 			const int ix = (int)std::floor(x), iy = (int)std::floor(y), iz = (int)std::floor(z);
-			const double u = fade(x - ix), v = fade(y - iy), w = fade(z - iz);
-			double a[2];
-			for (int k = 0; k < 2; k++)
+			double fSum = 0;
+			for (int i = ix - REACH; i <= ix + REACH; i++)
 			{
-				const double b = corner(ix, iy, iz + k) * (1 - u) + corner(ix + 1, iy, iz + k) * u;
-				const double c = corner(ix, iy + 1, iz + k) * (1 - u) + corner(ix + 1, iy + 1, iz + k) * u;
-				a[k] = b * (1 - v) + c * v;
+				const double ax = beside(x - i);
+				const unsigned int hx = mix(uSeed + 0x9e3779b9u * (unsigned int)i);
+				for (int j = iy - REACH; j <= iy + REACH; j++)
+				{
+					const double ay = ax + beside(y - j);
+					if (ay >= RADIUS * RADIUS)
+						continue;
+					const unsigned int hy = mix(hx + 0x7f4a7c15u * (unsigned int)j);
+					for (int k = iz - REACH; k <= iz + REACH; k++)
+					{
+						if (ay + beside(z - k) >= RADIUS * RADIUS)
+							continue;
+						unsigned int h = mix(hy + 0x94d049bbu * (unsigned int)k);
+						const double dx = i + part(h) - x; h = mix(h + 0x9e3779b9u);
+						const double dy = j + part(h) - y; h = mix(h + 0x9e3779b9u);
+						const double dz = k + part(h) - z;
+						const double t = 1 - (dx * dx + dy * dy + dz * dz) / (RADIUS * RADIUS);
+						if (t > 0)
+							fSum += t * t * t * (2 * part(mix(h + 0x9e3779b9u)) - 1);
+					}
+				}
 			}
-			return a[0] * (1 - w) + a[1] * w;
+			return fSum * HEIGHT;
 		}
 	};
 

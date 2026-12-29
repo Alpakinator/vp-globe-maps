@@ -9,6 +9,12 @@
 
 GlobeMaps = {};
 
+-- the tiles of the globe a flat map of this size turns into, as CvMap::PlanGlobe plans it
+function GlobeMaps.CellsFor(width, height)
+	local n = math.min(math.max(math.floor(math.sqrt(math.max(0, width * height - 2) / 10) + 0.5), 8), 35);
+	return 10 * n * n + 2;
+end
+
 -------------------------------------------------------------------------------
 -- Start places, resources, natural wonders and city states keep their distances with these helpers of
 -- MapmakerUtilities.lua, which count along the rows of the grid. On a globe the way leads from neighbour to neighbour.
@@ -292,9 +298,10 @@ end
 -- and the sea around it grow into it from all sides, with some chance, until the cap has its surroundings' share of land. The
 -- new ground is like the script's own ground nearby. Runs before rivers, start places and resources.
 -------------------------------------------------------------------------------
-local CAP_LATITUDE, BELT_LATITUDE = 70, 58;  -- the cap that is made anew, and the belt it follows
+local CAP_LATITUDE, BELT_LATITUDE = 66, 54;  -- the cap that is made anew, and the belt it follows
+local SHAPE, DETAIL = 0.4, 0.35;  -- how much chance goes into the course of its coasts (more makes islands) and into their detail
 
-function GlobeMaps.MendPole(sign, shapes)
+function GlobeMaps.MendPole(sign, shapes, details)
 	local rand = Map.Rand;
 	local cap, belt, donors, beltLand = {}, 0, {}, 0;
 	local capSea, capIce = 0, 0;
@@ -310,7 +317,7 @@ function GlobeMaps.MendPole(sign, shapes)
 				local i = plot:GetPlotIndex();
 				height[i] = land and 1 or 0;
 				if latitude >= CAP_LATITUDE then
-					cap[#cap + 1] = { plot = plot, index = i, land = land, shape = shapes:GetHeight(x, y) };
+					cap[#cap + 1] = { plot = plot, index = i, land = land, chance = (SHAPE * shapes:GetHeight(x, y) + DETAIL * details:GetHeight(x, y)) / 255 };
 					if not land then
 						capSea = capSea + 1;
 						if plot:GetFeatureType() == ice then capIce = capIce + 1; end
@@ -348,7 +355,7 @@ function GlobeMaps.MendPole(sign, shapes)
 		end
 	end
 	for _, cell in ipairs(cap) do
-		cell.score = height[cell.index] + cell.shape / 255 * 0.8;
+		cell.score = height[cell.index] + cell.chance;
 	end
 	table.sort(cap, function(a, b)
 		if a.score ~= b.score then return a.score > b.score; end
@@ -404,7 +411,8 @@ function GlobeMaps.MendPoles()
 	if GlobeMaps.continents and GlobeMaps.continents:IsRead() then return; end
 	local width, height = Map.GetGridSize();
 	local shapes = Fractal.Create(width, height, 3, Map.GetFractalFlags(), -1, -1);
-	local north, south = GlobeMaps.MendPole(1, shapes), GlobeMaps.MendPole(-1, shapes);
+	local details = Fractal.Create(width, height, 5, Map.GetFractalFlags(), -1, -1);
+	local north, south = GlobeMaps.MendPole(1, shapes, details), GlobeMaps.MendPole(-1, shapes, details);
 	print(string.format("Globe: %d cells made anew at the north pole, %d at the south pole", north, south));
 end
 
