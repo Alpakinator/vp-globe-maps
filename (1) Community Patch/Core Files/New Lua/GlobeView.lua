@@ -68,9 +68,7 @@ local function PlotsInView(cam, plots)
 	end
 end
 
-local viewTaken = false;
 local function TakeCameraView()
-	if viewTaken or not Map.GetGlobePlotsInView or not debug or not debug.getregistry then return; end
 	for _, value in pairs(debug.getregistry()) do
 		local env = type(value) == "function" and debug.getfenv(value);
 		if type(env) == "table" and env.CountViewportPlots then
@@ -83,20 +81,32 @@ local function TakeCameraView()
 					place[name] = i;
 				end
 				if place.update_3d_view and place.should_update then
-					viewTaken = true;
 					debug.setupvalue(task.callback, place.update_3d_view, PlotsInView);
 					debug.setupvalue(task.callback, place.should_update, true);
 					Events.CameraViewChanged.Add(function()
 						debug.setupvalue(task.callback, place.should_update, true);
 					end);
-					return;
+					return true;
 				end
 			end
 		end
 	end
-	print("GlobeView: CameraView.lua not found, so yield icons may be missing beside the cuts");
+	return false;
 end
-Events.LoadScreenClose.Add(TakeCameraView);  -- its timer starts after all scripts are loaded
+
+-- its timer starts some time after the scripts are loaded, later than LoadScreenClose
+if Map.GetGlobePlotsInView and debug and debug.getregistry then
+	local wait, tries = 0, 0;
+	ContextPtr:SetUpdate(function(seconds)
+		wait = wait + seconds;
+		if wait < 0.5 then return; end
+		wait, tries = 0, tries + 1;
+		local taken = TakeCameraView();
+		if not taken and tries < 240 then return; end
+		ContextPtr:ClearUpdate();
+		print(taken and "CameraView.lua goes by the globe" or "CameraView.lua not found: yield icons may be missing beside the cuts");
+	end);
+end
 
 -------------------------------------------------------------------------------
 local rangeOwner, rangeUnit = -1, -1;
