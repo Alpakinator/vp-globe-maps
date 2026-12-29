@@ -73,7 +73,7 @@ local function TakeCameraView()
 	if viewTaken or not Map.GetGlobePlotsInView or not debug or not debug.getregistry then return; end
 	for _, value in pairs(debug.getregistry()) do
 		local env = type(value) == "function" and debug.getfenv(value);
-		if type(env) == "table" and rawget(env, "CountViewportPlots") then
+		if type(env) == "table" and env.CountViewportPlots then
 			local timer = env.ContextPtr[env.CPK.Util.Timer.Symbol];
 			for _, task in pairs(timer and timer.entries or {}) do
 				local place = {};
