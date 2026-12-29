@@ -223,12 +223,17 @@ bool GlobeScene_Begin(ID3D11DeviceContext* c)
 	ID3D11Buffer* const cb = shadow ? s_cbShadow : s_cb;
 	if (fresh && shadow)
 	{	// the net's place to the map and back, from the touching point
-		float m[16];
+		float m[16], turned[16];
 		if (!ShadowTap_Matrix(m)) return false;
-		double to[16], back[16];
-		for (int i = 0; i < 16; ++i) to[i] = m[i];
-		for (int j = 0; j < 4; ++j) to[12 + j] += (double)k.touch[0] * m[j] + (double)k.touch[1] * m[4 + j];
-		if (!GlobeCam_Invert(to, back)) return false;
+		GlobeCam_SlantShadow(m, turned);
+		double from[16], to[16], back[16];
+		for (int i = 0; i < 16; ++i) { from[i] = m[i]; to[i] = turned[i]; }
+		for (int j = 0; j < 4; ++j)
+		{
+			from[12 + j] += (double)k.touch[0] * m[j] + (double)k.touch[1] * m[4 + j];
+			to[12 + j] += (double)k.touch[0] * turned[j] + (double)k.touch[1] * turned[4 + j];
+		}
+		if (!GlobeCam_Invert(from, back)) return false;
 		for (int i = 0; i < 16; ++i) { k.proj[i] = (float)to[i]; k.unproj[i] = (float)back[i]; }
 	}
 	if (fresh) c->UpdateSubresource(cb, 0, nullptr, &k, 0, 0);

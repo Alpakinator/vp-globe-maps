@@ -48,6 +48,9 @@ void GlobeCam_OverlayWindow(GlobeOverlayWindow& w, double& perX, double& perY, d
 struct GlobeSceneConstants;
 bool GlobeCam_SceneConstants(GlobeSceneConstants& c);
 bool GlobeCam_Invert(const double m[16], double out[16]);
+// The game's matrix of its map of shadows, slanted so that they fall as they do on a flat map in the picture, however the
+// net is turned under the middle of the view. For what casts and what is cast on alike. Flat maps: the matrix as it is.
+void GlobeCam_SlantShadow(const float m[16], float out[16]);
 // A place on the flat map (x, y, height) as this frame shows it on the sphere; the camera, the point in the middle of the
 // view, and the camera's axis pointing back, all in the same frame. False when no globe is shown.
 bool GlobeCam_Place(const float place[3], double out[3], double eye[3], double middle[3], double back[3]);

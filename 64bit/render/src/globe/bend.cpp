@@ -280,12 +280,12 @@ struct Bend::Impl {
         }
         if (same && light) {
             D3D11_SIGNATURE_PARAMETER_DESC a = {}, c = {};
-            same = SUCCEEDED(rf->GetOutputParameterDesc(static_cast<UINT>(e.size()), &a)) && SUCCEEDED(rf->GetOutputParameterDesc(static_cast<UINT>(e.size() + 1), &c)) &&
-                   a.Register == light && c.Register == light + 1;
+            same = SUCCEEDED(rf->GetOutputParameterDesc(static_cast<UINT>(e.size()), &a)) && SUCCEEDED(rf->GetOutputParameterDesc(static_cast<UINT>(e.size() + 2), &c)) &&
+                   a.Register == light && c.Register == light + 2;
         }
         if (same && seam) {
             D3D11_SIGNATURE_PARAMETER_DESC a = {};
-            same = SUCCEEDED(rf->GetOutputParameterDesc(static_cast<UINT>(e.size() + (light ? 2 : 0)), &a)) && a.Register == seam;
+            same = SUCCEEDED(rf->GetOutputParameterDesc(static_cast<UINT>(e.size() + (light ? 3 : 0)), &a)) && a.Register == seam;
         }
         if (rf) rf->Release();
         if (!same) {

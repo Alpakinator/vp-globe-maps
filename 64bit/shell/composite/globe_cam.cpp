@@ -307,6 +307,24 @@ bool GlobeCam_Invert(const double m[16], double out[16])
 	return true;
 }
 
+void GlobeCam_SlantShadow(const float m[16], float out[16])
+{
+	memmove(out, m, 64);
+	if (!s.on) return;
+	double a[16], b[16];
+	for (int i = 0; i < 16; ++i) a[i] = out[i];
+	// the light is what the matrix looks along; the net's own x, as it lies in the picture
+	if (!GlobeCam_Invert(a, b) || fabs(b[10]) < 1e-12) return;
+	double q, r;
+	ToLattice(s.tx, s.ty, q, r);
+	const Vec ahead = GlobeNet::toSphere(s.n, q + 0.01, r);
+	const double e = GlobeNet::dot(ahead, s.east), n = GlobeNet::dot(ahead, s.north), l = sqrt(e * e + n * n);
+	if (!(l > 1e-9)) return;
+	const double x = b[8] / b[10], y = b[9] / b[10], cx = e / l, sx = n / l;
+	const double dx = x - (cx * x + sx * y), dy = y - (cx * y - sx * x);
+	for (int j = 0; j < 4; ++j) out[8 + j] = (float)(a[8 + j] + dx * a[j] + dy * a[4 + j]);
+}
+
 bool GlobeCam_SceneConstants(GlobeSceneConstants& c)
 {
 	memset(&c, 0, sizeof(c));

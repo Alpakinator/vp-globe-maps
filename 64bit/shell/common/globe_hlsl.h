@@ -72,7 +72,7 @@ static const char kMain[] = R"(
 struct O {
     V v;
 #if LIT
-    float4 turn : GLOBETURN0; float3 eye : GLOBEEYE0;
+    float4 lx : GLOBELIGHT0; float4 ly : GLOBELIGHT1; float4 lz : GLOBELIGHT2;
 #endif
 #if SEAM
     float3 fade : GLOBEFADE0;
@@ -85,9 +85,27 @@ struct O {
 struct P {
     float2 lat; float3 on; float4 pos; float front;
 #if LIT
-    float4 turn; float3 eye;       // how the ground there is turned against north; the camera as if all ground were flat
+    float4 lx, ly, lz;             // xyz: a direction in the middle of the view -> the same light on the ground there; w: the camera as if all ground were flat
 #endif
 };
+
+#if LIT
+// One sun, far away, that stands still over the picture. Its light falls the same way on all ground, but where the ground
+// curves away from the middle of the view the sun stands higher or lower there. By the whole curve the far side of a globe
+// would be dark; it goes by a share of it.
+static const float CURVE = 0.35;
+float3 sunward(float3 v, float3 on) {
+    const float3 a = cross(cUp.xyz, on);
+    const float s = length(a), c = dot(cUp.xyz, on);
+    float3 r = v;
+    if (s > 1e-5) {
+        const float t = -(1 - CURVE) * atan2(s, c);
+        const float3 k = a / s;
+        r = v * cos(t) + cross(k, v) * sin(t) + k * dot(k, v) * (1 - cos(t));
+    }
+    return float3(dot(r, cEast.xyz), dot(r, cNorth.xyz), dot(r, cUp.xyz));
+}
+#endif
 
 float2 lattice(float3 p) {
     float2 s = p.xy * cLat.zw;
@@ -123,10 +141,11 @@ P place(float4 clip, float strip, bool given, float down) {
 #if LIT
     const float3 ahead = toSphereOf(p.lat + float2(0.02, 0), cLatInt.z, strip, given);
     const float3 x = normalize(ahead - p.on * dot(ahead, p.on)), y = cross(p.on, x);
-    const float3 e = normalize(float3(-p.on.y, p.on.x, 0) + float3(0, 1e-6, 0)), n = cross(p.on, e);
-    p.turn = float4(dot(x, e), dot(x, n), dot(y, e), dot(y, n));
     const float3 d = cEyeAt.xyz - b, w3 = d.x * cEast.xyz + d.y * cNorth.xyz + d.z * cUp.xyz;
-    p.eye = at + float3(cTouch.xy, 0) + float3(dot(w3, x), dot(w3, y), dot(w3, p.on));
+    const float3 eye = at + float3(cTouch.xy, 0) + float3(dot(w3, x), dot(w3, y), dot(w3, p.on));
+    p.lx = float4(sunward(x, p.on), eye.x);
+    p.ly = float4(sunward(y, p.on), eye.y);
+    p.lz = float4(sunward(p.on, p.on), eye.z);
 #endif
 #if OVERLAY
     p.pos.z = clip.z * p.pos.w;                          // the order of the overlay's layers
@@ -142,8 +161,9 @@ void put(inout TriangleStream<O> s, V v, P p, float4 cut, float3 fade) {
     o.v = v;
     o.v.POS = p.pos;
 #if LIT
-    o.turn = p.turn;
-    o.eye = p.eye;
+    o.lx = p.lx;
+    o.ly = p.ly;
+    o.lz = p.lz;
 #endif
 #if SEAM
     o.fade = fade;
@@ -313,9 +333,9 @@ float4 moved(float3 at, float2 mid) {
 
 // The corners are changed in variables of their own, not in i: Wine's shader compiler gives an array of structs that is
 // written to one place for all three, and nothing is left of the triangle.
-void put(inout TriangleStream<V> s, V v, float3 at, float2 mid, bool move) {
+void put(inout TriangleStream<V> s, V v, float3 at, float2 mid) {
     V o = v;
-    if (move) o.POS = moved(at, mid);
+    o.POS = moved(at, mid);
     s.Append(o);
 }
 
@@ -324,10 +344,9 @@ void main(triangle V i[3], inout TriangleStream<V> s) {
     const float3 a = mul(i[0].POS, cUnproj).xyz, b = mul(i[1].POS, cUnproj).xyz, c = mul(i[2].POS, cUnproj).xyz;
     const float2 mid = lattice((a.xy + b.xy + c.xy) / 3);
     if (stray(mid)) return;
-    const bool move = any(abs(unfold(mid, mid) - mid) > 0.01);
-    put(s, i[0], a, mid, move);
-    put(s, i[1], b, mid, move);
-    put(s, i[2], c, mid, move);
+    put(s, i[0], a, mid);      // cProj may be slanted against the matrix of the draw: every corner is laid anew
+    put(s, i[1], b, mid);
+    put(s, i[2], c, mid);
     s.RestartStrip();
 }
 )";

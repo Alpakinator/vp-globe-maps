@@ -16,7 +16,7 @@ thread_local std::vector<LightConstant> t_rows;
 thread_local bool t_seam = false;
 
 // opcodes and operand types of shader model 5 bytecode (d3d11TokenizedProgramFormat.hpp)
-const uint32_t OP_DP2 = 15, OP_MIN = 51, OP_MOV = 54, OP_MUL = 56, OP_RET = 62, OP_CUSTOM = 53, OP_DCL_FIRST = 88, OP_DCL_LAST = 106, OP_DCL_INPUT_PS = 98, OP_DCL_TEMPS = 104,
+const uint32_t OP_DP3 = 16, OP_MIN = 51, OP_MOV = 54, OP_MUL = 56, OP_RET = 62, OP_CUSTOM = 53, OP_DCL_FIRST = 88, OP_DCL_LAST = 106, OP_DCL_INPUT_PS = 98, OP_DCL_TEMPS = 104,
                OP_DCL5_FIRST = 143, OP_DCL5_LAST = 162;
 const uint32_t TYPE_TEMP = 0, TYPE_INPUT = 1, TYPE_OUTPUT = 2, TYPE_IMM32 = 4, TYPE_IMM64 = 5, TYPE_CB = 8;
 
@@ -151,7 +151,7 @@ Status relight(const uint8_t* code, size_t size, const std::vector<LightConstant
     };
     lit = !rows.empty() && reads();
     if (!lit && !fade) return Status::fail(Err::NotFound, "relight: none of the rows is read");
-    const uint32_t fadeReg = reg + (lit ? 2 : 0);
+    const uint32_t fadeReg = reg + (lit ? 3 : 0);
     size_t tempsAt = 0;
     while (at < t.size()) {
         const uint32_t op = t[at] & 0x7ff;
@@ -203,20 +203,18 @@ Status relight(const uint8_t* code, size_t size, const std::vector<LightConstant
     std::vector<uint32_t> pre;
     auto ins = [&](std::initializer_list<uint32_t> v) { emit(pre, v); };
     if (lit) {
-        ins({OP_DCL_INPUT_PS | 2u << 11, input | mask(15), reg});       // linear
-        ins({OP_DCL_INPUT_PS | 2u << 11, input | mask(7), reg + 1});
+        for (uint32_t i = 0; i < 3; ++i) ins({OP_DCL_INPUT_PS | 2u << 11, input | mask(15), reg + i});   // linear
     }
     if (fade) ins({OP_DCL_INPUT_PS | 2u << 11, input | mask(7), fadeReg});
     for (size_t i = 0; i < rows.size(); ++i) {
         if (!w.used[i]) continue;
         const uint32_t r = w.temps + static_cast<uint32_t>(i), s = rows[i].slot, k = rows[i].row;
         ins({OP_MOV, temp | mask(15), r, cb | swz(0, 1, 2, 3), s, k});
-        if (rows[i].place)
-            ins({OP_MOV, temp | mask(7), r, input | swz(0, 1, 2, 2), reg + 1});
-        else {
-            ins({OP_DP2, temp | mask(1), r, cb | swz(0, 1, 0, 0), s, k, input | swz(0, 1, 0, 0), reg});
-            ins({OP_DP2, temp | mask(2), r, cb | swz(0, 1, 0, 0), s, k, input | swz(2, 3, 2, 2), reg});
-        }
+        for (uint32_t j = 0; j < 3; ++j)
+            if (rows[i].place)
+                ins({OP_MOV, temp | mask(1u << j), r, input | swz(3, 3, 3, 3), reg + j});
+            else
+                ins({OP_DP3, temp | mask(1u << j), r, cb | swz(0, 1, 2, 2), s, k, input | swz(0, 1, 2, 2), reg + j});
     }
     head[tempsAt] = w.temps + static_cast<uint32_t>(rows.size()) + (fade ? 2 : 0);
     std::vector<uint32_t> prg = head;
@@ -225,19 +223,19 @@ Status relight(const uint8_t* code, size_t size, const std::vector<LightConstant
     prg[1] = static_cast<uint32_t>(prg.size());
 
     std::vector<uint8_t> in;
-    const uint32_t more = (lit ? 2 : 0) + (fade ? 1 : 0);
+    const uint32_t more = (lit ? 3 : 0) + (fade ? 1 : 0);
     put(in, count + more);
     put(in, rd(sig->data + 4));
     const uint32_t moved = 24 * more;
     for (uint32_t i = 0; i < count; ++i)
         for (uint32_t j = 0; j < 6; ++j) put(in, rd(sig->data + 8 + 24 * i + 4 * j) + (j == 0 ? moved : 0));
     const uint32_t names = sig->size + moved;
-    const uint32_t extra[3][6] = {{names, 0, 0, 3, reg, 0x0f0f}, {names + 10, 0, 0, 3, reg + 1, 0x0707}, {names + 19, 0, 0, 3, fadeReg, 0x0707}};
-    for (int i = 0; i < 3; ++i)
-        if (i < 2 ? lit : fade)
+    const uint32_t extra[4][6] = {{names, 0, 0, 3, reg, 0x0f0f}, {names, 1, 0, 3, reg + 1, 0x0f0f}, {names, 2, 0, 3, reg + 2, 0x0f0f}, {names + 11, 0, 0, 3, fadeReg, 0x0707}};
+    for (int i = 0; i < 4; ++i)
+        if (i < 3 ? lit : fade)
             for (uint32_t v : extra[i]) put(in, v);
     in.insert(in.end(), sig->data + 8 + 24 * count, sig->data + sig->size);
-    const char text[] = "GLOBETURN\0GLOBEEYE\0GLOBEFADE";
+    const char text[] = "GLOBELIGHT\0GLOBEFADE";
     in.insert(in.end(), text, text + sizeof text);
     while (in.size() % 4) in.push_back(0);
 

@@ -42,6 +42,7 @@
 #include "shadow_tap.h"
 #include "log_lines.h"   // ticket 5949: how many lines this module may write
 #include "exe_camera.h"
+#include "globe_cam.h"
 #include "unit_filter.h"   // ticket 4785: UnitFilter_UnitMaskDropLatched (the slot flag VPSHD_SLOT_UNIT_MASK_DROPPED)
 #include <dxgi1_2.h>
 #include <math.h>
@@ -865,7 +866,7 @@ static void Describe(VPShellShadowSlot* m, const FrameVals& f, int64_t pc, uint3
 	m->rawWidth = rawW; m->rawHeight = rawH;
 	m->numViews = f.numViews;
 	memset(m->shadowMatrix0, 0, sizeof(m->shadowMatrix0));
-	memcpy(m->shadowMatrix0, f.sm, 64u * f.numViews);
+	for (uint32_t v = 0; v < f.numViews && v < VPSHELL_SHADOW_MAX_VIEWS; ++v) GlobeCam_SlantShadow(f.sm[v], m->shadowMatrix0[v]);   // flat maps: as it is
 	m->presentCount = (uint64_t)pc;
 	LARGE_INTEGER q; QueryPerformanceCounter(&q); m->copiedQpc = q.QuadPart;
 	m->width = w; m->height = h; m->mips = w ? 1 : 0; m->dxgiFormat = fmt;
