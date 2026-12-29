@@ -32,7 +32,6 @@ ID3D11Device* s_dev;
 ID3D11Buffer* s_cb;
 ID3D11GeometryShader* s_gs[2][2];           // [with TEXCOORD][cut along the net]
 bool s_tried;
-volatile LONG s_gridFrame;                  // the frame whose grid is drawn already
 void (*s_log)(const char* fmt, ...);
 
 // the two outputs of the EXE's overlay programs: the borders' and everybody else's
@@ -218,13 +217,12 @@ bool GlobeOverlay_Draw(PFN_GoDrawII tr, ID3D11DeviceContext* c, UINT indices, UI
 	Constants k = s_constants;
 	const double flatX = s_flatX, flatY = s_flatY;
 	const GlobeOverlayWindow w = s_window;
-	const uint32_t frame = s_frame;
 	ReleaseSRWLockExclusive(&s_lock);
 
 	const bool borders = Borders(c);
 	const bool grid = GridTexture(c) && !borders && indices > 36;
-	// the EXE draws the grid once more for the wrapped side of its window; the repeats below cover that
-	if (grid && (uint32_t)InterlockedExchange(&s_gridFrame, (LONG)frame) == frame) return true;
+	// The EXE draws the grid once more for the wrapped side of its window, on another thread, so either may come first.
+	// Both go through: the wrapped side's cells lie beside the block (GridParts), where the shader drops them.
 	if (fresh || grid)
 	{
 		float p[16];
