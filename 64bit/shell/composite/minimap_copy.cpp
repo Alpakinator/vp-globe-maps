@@ -4,6 +4,7 @@
 // minimap-server.md 1.5. Nothing of the EXE is in this file but the view table pattern's few bytes, the same row
 // overlay_tap.cpp, shadow_tap.cpp and fow_models.cpp check (D83).
 #include "minimap_copy.h"
+#include "vp_shared_tex.h"   // the textures opened by handle: Proton has no OpenSharedResourceByName
 #include "log_lines.h"   // ticket 5949: how many lines each part may write
 #include <stdarg.h>
 #include <stdio.h>
@@ -591,6 +592,12 @@ struct MmsState
 	MinimapTarget t;
 	bool haveTarget;
 	uint32_t blockSeq;                // the broadcast block's seq the target was resolved for
+	uint32_t targetW, targetH;        // ... and the server's size it was made for
+	// A picture of another size than the EXE's 320 x 190 (a globe, a flat map's own shape): a texture of its own, whose view
+	// stands in the EXE's view table in place of the EXE's, which is put back when the target is dropped.
+	ID3D11ShaderResourceView* ownView; // our reference; the table's entry holds a second one
+	uintptr_t ownEntry;               // where it stands (0 nowhere)
+	uint32_t exeView;                 // what stood there; its reference is ours to keep meanwhile
 	uint32_t loadGen;
 	uint32_t failedLoadGen;           // FAILED for this load generation (0 none)
 	uint32_t failedEpoch;             // ... or for this server epoch
@@ -632,8 +639,35 @@ void MsCloseSources()
 	g_ms.srcPid = g_ms.srcEpoch = 0;
 }
 
+struct ServerPart;
+bool MsSwapEntry(uintptr_t at, uint32_t expected, uint32_t value)
+{
+	__try { return (uint32_t)InterlockedCompareExchange((volatile LONG*)at, (LONG)value, (LONG)expected) == expected; }
+	__except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+void MsReleaseSafe(IUnknown* u)
+{
+	__try { u->Release(); }
+	__except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+void MsGiveBackView()
+{
+	if (g_ms.ownEntry)
+	{
+		if (MsSwapEntry(g_ms.ownEntry, (uint32_t)(uintptr_t)g_ms.ownView, g_ms.exeView))
+			g_ms.ownView->Release();                    // the entry's reference
+		else
+			MsReleaseSafe((IUnknown*)(uintptr_t)g_ms.exeView);   // the EXE gave the entry up, and our view with it
+		g_ms.ownEntry = 0; g_ms.exeView = 0;
+	}
+	if (g_ms.ownView) { g_ms.ownView->Release(); g_ms.ownView = nullptr; }
+}
+// Puts a texture of the server's size in the place of the EXE's; the target becomes that texture.
+bool MsTakeView(const MinimapServerEnv& env, const ServerPart& s, char* why, size_t whyN);
+
 void MsDropTarget()
 {
+	MsGiveBackView();
 	MinimapCopy_Release(&g_ms.t);
 	g_ms.haveTarget = false;
 	g_ms.blockSeq = 0;
@@ -643,6 +677,7 @@ struct ServerPart
 {
 	uint32_t pid, state, epoch, width, height, format, newestSlot, picLoadGen;
 	uint64_t picSeq;
+	uint32_t texHandle[VPSHELL_MMLIVE_SLOTS];
 };
 bool MsReadServer(const VPShellMinimapLive* L, ServerPart* s)
 {
@@ -654,6 +689,7 @@ bool MsReadServer(const VPShellMinimapLive* L, ServerPart* s)
 		MemoryBarrier();
 		s->pid = L->serverPid; s->state = L->state; s->epoch = L->epoch; s->width = L->width; s->height = L->height;
 		s->format = L->dxgiFormat; s->newestSlot = L->newestSlot; s->picLoadGen = L->picLoadGen; s->picSeq = L->picSeq;
+		for (uint32_t i = 0; i < VPSHELL_MMLIVE_SLOTS; ++i) s->texHandle[i] = L->texHandle[i];
 		MemoryBarrier();
 		if (L->seqS == s0) return true;
 	}
@@ -706,6 +742,39 @@ bool MsStart(const MinimapServerEnv& env)
 	return true;
 }
 
+bool MsTakeView(const MinimapServerEnv& env, const ServerPart& s, char* why, size_t whyN)
+{
+	if (g_ms.t.viewKind != MMV_SRV || g_ms.t.word < 0) { _snprintf_s(why, whyN, _TRUNCATE, "the entry holds no shader view"); return false; }
+	if (!s.width || !s.height || s.width > 2048 || s.height > 2048) { _snprintf_s(why, whyN, _TRUNCATE, "the size"); return false; }
+	D3D11_TEXTURE2D_DESC d = {};
+	d.Width = s.width; d.Height = s.height; d.MipLevels = 1; d.ArraySize = 1; d.SampleDesc.Count = 1;
+	d.Format = (DXGI_FORMAT)g_ms.t.viewFormat;
+	d.Usage = D3D11_USAGE_DEFAULT; d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+	ID3D11Texture2D* tex = nullptr; ID3D11ShaderResourceView* view = nullptr;
+	HRESULT hr = env.dev->CreateTexture2D(&d, nullptr, &tex);
+	if (SUCCEEDED(hr)) hr = env.dev->CreateShaderResourceView(tex, nullptr, &view);
+	if (FAILED(hr))
+	{
+		if (tex) tex->Release();
+		_snprintf_s(why, whyN, _TRUNCATE, "the texture failed 0x%08X", (unsigned)hr);
+		return false;
+	}
+	const uintptr_t at = g_ms.viewTab + 12u * g_ms.t.handle + 4u * (uint32_t)g_ms.t.word;
+	const uint32_t was = g_ms.t.entry[g_ms.t.word];
+	view->AddRef();
+	if (!MsSwapEntry(at, was, (uint32_t)(uintptr_t)view))
+	{
+		view->Release(); view->Release(); tex->Release();
+		_snprintf_s(why, whyN, _TRUNCATE, "the entry changed or cannot be written");
+		return false;
+	}
+	g_ms.ownView = view; g_ms.ownEntry = at; g_ms.exeView = was;
+	g_ms.t.tex->Release();
+	g_ms.t.tex = tex;
+	tex->GetDesc(&g_ms.t.desc);
+	return true;
+}
+
 // The target of the block (a new block seq or load generation): resolved and checked against the server's size and format.
 bool MsResolve(const MinimapServerEnv& env, const VPShellMinimap& b, const ServerPart& s)
 {
@@ -730,6 +799,12 @@ bool MsResolve(const MinimapServerEnv& env, const VPShellMinimap& b, const Serve
 		MsDropTarget();
 		return false;
 	}
+	if ((g_ms.t.desc.Width != s.width || g_ms.t.desc.Height != s.height) && !MsTakeView(env, s, cwhy, sizeof(cwhy)))
+	{
+		MsLoud("the server's %u x %u minimap has no place in the EXE's view table: %s", s.width, s.height, cwhy);
+		MsDropTarget();
+		return false;
+	}
 	if (g_ms.t.desc.Width != s.width || g_ms.t.desc.Height != s.height || g_ms.t.desc.MipLevels != 1 || g_ms.t.desc.ArraySize != 1 ||
 	    !MinimapCopy_SameRgba8Family(g_ms.t.desc.Format, s.format))
 	{
@@ -740,6 +815,7 @@ bool MsResolve(const MinimapServerEnv& env, const VPShellMinimap& b, const Serve
 	}
 	g_ms.haveTarget = true;
 	g_ms.blockSeq = b.seq;
+	g_ms.targetW = s.width; g_ms.targetH = s.height;
 	char d[200]; MinimapCopy_DescText(g_ms.t.desc, d, sizeof(d));
 	MSLOG("minimap_server: broadcast %u (load gen %u): handle %u resolved, %s; the server's %u x %u pictures are copied into it",
 	      b.broadcasts, b.loadGen, b.handle, d, s.width, s.height);
@@ -755,13 +831,15 @@ bool MsOpen(const MinimapServerEnv& env, const ServerPart& s)
 		wchar_t name[96];
 		_snwprintf_s(name, 96, _TRUNCATE, VPSHELL_MMLIVE_TEXTURE_FMT, s.pid, s.epoch, i);
 		g_ms.st.opens++;
-		HRESULT hr = env.dev1->OpenSharedResourceByName(name, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE,
-			__uuidof(ID3D11Texture2D), (void**)&g_ms.src[i]);
+		VPSharedOpen how;
+		HRESULT hr = VPOpenSharedTexture(env.dev1, s.pid, s.texHandle[i], name, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE,
+			&g_ms.src[i], &how);
 		if (FAILED(hr) || !g_ms.src[i])
 		{
 			g_ms.src[i] = nullptr;
 			g_ms.st.openFailures++;
-			MsLoud("OpenSharedResourceByName('%ls') failed 0x%08X", name, (unsigned)hr);
+			char failed[300];
+			MsLoud("%s", VPSharedFailText(failed, sizeof(failed), how, name, s.pid, s.texHandle[i]));
 			MsCloseSources();
 			return false;
 		}
@@ -911,6 +989,7 @@ void MsWork(const MinimapServerEnv& env)
 		else if (g_ms.st.copyState == VPMMC_LIVE) MSLOG("minimap_server: the server stopped publishing (state %u): not live", s.state);
 		if (g_ms.st.copyState != VPMMC_NONE) MsPublish(L, VPMMC_NONE, s);
 		g_ms.st.copyState = VPMMC_NONE;
+		if (g_ms.ownEntry) MsDropTarget();   // the EXE's own texture is what it draws into
 		return;
 	}
 	// the server's heartbeat
@@ -936,7 +1015,7 @@ void MsWork(const MinimapServerEnv& env)
 		MsPublish(L, VPMMC_FAILED, s);
 		return;
 	}
-	if (!g_ms.haveTarget || g_ms.blockSeq != b.seq || g_ms.refs.dev != env.dev)
+	if (!g_ms.haveTarget || g_ms.blockSeq != b.seq || g_ms.targetW != s.width || g_ms.targetH != s.height || g_ms.refs.dev != env.dev)
 	{
 		if (!MsResolve(env, b, s))
 		{

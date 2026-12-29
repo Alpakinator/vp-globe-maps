@@ -9,6 +9,8 @@
 #include "srv_liveterrain_features.h"   // ticket 5946: the natural wonders' Types
 #include "feed/srv_feed.h"
 #include "c5r/minimap/minimap.h"
+#include "c5r/minimap/panel.h"
+#include "c5r/globe/globe.h"
 #include "c5r/heightfield/heightfield.h"   // ticket 5922: the grid's margin columns (marginCols, marginLeft)
 #include "c5r/ice/ice.h"
 #include "c5r/heightfield/heightfield.h"
@@ -404,6 +406,100 @@ int MinimapDrawnWidth(int width, int height, int paddingX, const mm::MapInfo& m)
 	return (d > 0 && d <= width && (width - d) / 2 == paddingX) ? d : byPad;
 }
 
+// ---- the panel the interface asked for (Map.SetMinimapPanel and its neighbours in the game DLL) -----------------------
+// A globe is shown as a small globe or as one map of the whole world; a flat map fills a panel of its own shape. The
+// interface's calls come on the DLL's thread, the pictures are drawn on the render thread.
+namespace {
+struct PanelAsk
+{
+	bool on = false;               // false: the game's own panel, 320 x 190
+	mm::Look look = mm::Look::Flat;
+	int width = 0, height = 0;
+	int dragX = 0, dragY = 0;      // not taken yet, pixels
+	bool held = false;
+};
+struct PanelShown                 // what the newest picture shows, for the place under the mouse
+{
+	bool valid = false;
+	int n = 0;                     // the globe's size, 0: flat
+	mm::GlobeView view;
+	mm::MapInfo map;
+	int width = 0, height = 0;
+	mm::ViewRects rects;
+};
+std::mutex g_panelLock;
+PanelAsk g_panelAsk;
+PanelShown g_panelShown;
+
+int PanelPlot(int px, int py)
+{
+	std::lock_guard<std::mutex> l(g_panelLock);
+	const PanelShown& s = g_panelShown;
+	if(!s.valid || !g_panelAsk.on)
+		return -1;
+	int x = 0, y = 0;
+	if(s.n)
+	{
+		if(!mm::pickPlot(s.n, s.view, px + 0.5, py + 0.5, x, y))
+			return -1;
+	}
+	else
+	{
+		const float wx = s.rects.xmin[0] + (px + 0.5f) / s.width * (s.rects.xmax[0] - s.rects.xmin[0]);
+		const float wy = s.rects.ymax[0] - (py + 0.5f) / s.height * (s.rects.ymax[0] - s.rects.ymin[0]);
+		float best = 1e30f;
+		const int row = (int)floorf((wy + s.map.oy) / 55.4256f);
+		for(int r = row - 1; r <= row + 2; ++r)
+		{
+			if(r < 0 || r >= s.map.height)
+				continue;
+			const int col = (int)floorf((wx - mm::plotCentre(s.map, 0, r).x) / 64.0f + 0.5f);
+			const mm::Vec2 c = mm::plotCentre(s.map, col, r);
+			const float d = (c.x - wx) * (c.x - wx) + (c.y - wy) * (c.y - wy);
+			const int in = s.map.wrapX ? ((col % s.map.width) + s.map.width) % s.map.width : col;
+			if(d < best && in >= 0 && in < s.map.width)
+			{
+				best = d;
+				x = in;
+				y = r;
+			}
+		}
+		if(best > 1e29f)
+			return -1;
+	}
+	return y * s.map.width + x;
+}
+}
+
+// what: 0 the panel (a = look: -1 the game's own, 0 flat, 1 globe, 2 the whole world; b, c = size in pixels) -> 1 taken;
+// 1 the plot under pixel (a, b) -> its index or -1; 2 the globe is dragged by (a, b) pixels, c = the button is still down.
+extern "C" __declspec(dllexport) int __cdecl VP64MinimapCall(int what, int a, int b, int c)
+{
+	if(what == 1)
+		return PanelPlot(a, b);
+	std::lock_guard<std::mutex> l(g_panelLock);
+	if(what == 0)
+	{
+		if(a >= 0 && (a > 2 || b < 64 || c < 64 || b > 1024 || c > 1024))
+			return 0;
+		g_panelAsk.on = a >= 0;
+		g_panelAsk.look = a > 0 ? (mm::Look)a : mm::Look::Flat;
+		g_panelAsk.width = b;
+		g_panelAsk.height = c;
+		g_panelAsk.dragX = g_panelAsk.dragY = 0;
+		g_panelAsk.held = false;
+		return g_dotsOn ? 1 : 0;   // 0: the server does not draw the minimap in this game
+	}
+	if(what == 2)
+	{
+		g_panelAsk.dragX += a;
+		g_panelAsk.dragY += b;
+		g_panelAsk.held = c != 0;
+		return 1;
+	}
+	return 0;
+}
+
 namespace {
 
 const int64_t kStatsEveryMs = 60000;
@@ -487,6 +583,18 @@ struct MinimapPass::Impl
 	std::string failWhy;
 	mm::Textures tex;
 	mm::Minimap pass;
+	mm::GlobePanel globePass;
+	bool globeReady = false, globeShown = false;
+	mm::GlobeView view;               // as it is turned now
+	bool viewSet = false, spun = false, easing = false;
+	double spinLon = 0, spinLat = 0;
+	GlobeNet::Vec spunAt = {0, 0, 1};     // where the camera was when the globe was let go
+	int64_t globeQpc = 0;             // the last picture of the globe
+	int64_t easeQpc = 0;
+	uint64_t pictureSeq = 0;
+	const std::vector<uint8_t>& rgba() const { return globeShown ? globePass.rgba() : pass.rgba(); }
+	int width() const { return globeShown ? globePass.width() : pass.width(); }
+	int height() const { return globeShown ? globePass.height() : pass.height(); }
 	bool passReady = false;
 	mm::Inputs in;
 	mm::Frame lastFrame;
@@ -698,6 +806,8 @@ struct MinimapPass::Impl
 		L->picLoadGen = drawnLoadGen;
 		L->pictures = published;
 		L->skipped = skipped;
+		for(uint32_t i = 0; i < VPSHELL_MMLIVE_SLOTS; ++i)
+			L->texHandle[i] = (uint32_t)(uintptr_t)nt[i];
 		MemoryBarrier();
 		InterlockedExchange((volatile LONG*)&L->seqS, (LONG)(seqS + 1));
 		seqS++;
@@ -715,7 +825,7 @@ struct MinimapPass::Impl
 			skipped++;   // the compositor holds it for its copy: the next tick
 			return false;
 		}
-		ctx->UpdateSubresource(slot[s], 0, nullptr, pass.rgba().data(), (UINT)pass.width() * 4, 0);
+		ctx->UpdateSubresource(slot[s], 0, nullptr, rgba().data(), (UINT)width() * 4, 0);
 		km[s]->ReleaseSync(1);
 		ctx->Flush();
 		newestSlot = s;
@@ -725,6 +835,61 @@ struct MinimapPass::Impl
 		return true;
 	}
 };
+
+namespace {
+// What the camera sees of the globe: the edge of the window followed round on the sphere, along the horizon where the
+// window shows the sky.
+void CameraOutline(const c5r::globe::Frame& f, std::vector<GlobeNet::Vec>* out)
+{
+	out->clear();
+	const double E[3] = {f.eye[0], f.eye[1], f.eye[2] + f.radius};   // from the sphere's middle
+	const double e2 = E[0] * E[0] + E[1] * E[1] + E[2] * E[2], e = sqrt(e2);
+	if(!(e > f.radius))
+		return;
+	const int kSteps = 24;
+	for(int side = 0; side < 4; ++side)
+		for(int i = 0; i < kSteps; ++i)
+		{
+			const double t = -1 + 2.0 * i / kSteps;
+			const double x = side == 0 ? t : side == 1 ? 1 : side == 2 ? -t : -1, y = side == 0 ? -1 : side == 1 ? t : side == 2 ? 1 : -t;
+			double p[4];
+			for(int j = 0; j < 4; ++j)
+				p[j] = x * f.unproj[j] + y * f.unproj[4 + j] + 0.5 * f.unproj[8 + j] + f.unproj[12 + j];
+			if(p[3] == 0)
+				return;
+			double d[3] = {p[0] / p[3] - f.eye[0], p[1] / p[3] - f.eye[1], p[2] / p[3] - f.eye[2]};
+			const double l = sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+			for(double& a : d)
+				a /= l;
+			const double b = d[0] * E[0] + d[1] * E[1] + d[2] * E[2], in = b * b - (e2 - f.radius * f.radius);
+			double s[3];
+			if(b < 0 && in >= 0)
+			{
+				const double k = -b - sqrt(in);
+				for(int j = 0; j < 3; ++j)
+					s[j] = (E[j] + k * d[j]) / f.radius;
+			}
+			else   // past the horizon: its nearest point
+			{
+				double u[3], m = 0;
+				for(int j = 0; j < 3; ++j)
+				{
+					u[j] = d[j] - b / e2 * E[j];
+					m += u[j] * u[j];
+				}
+				m = sqrt(m);
+				if(!(m > 1e-9))
+					return;
+				const double c = f.radius / e, q = sqrt(1 - c * c);
+				for(int j = 0; j < 3; ++j)
+					s[j] = c * E[j] / e + q * u[j] / m;
+			}
+			out->push_back(GlobeNet::vec(s[0] * f.east.x + s[1] * f.north.x + s[2] * f.up.x,
+			                             s[0] * f.east.y + s[1] * f.north.y + s[2] * f.up.y,
+			                             s[0] * f.east.z + s[1] * f.north.z + s[2] * f.up.z));
+		}
+}
+}
 
 MinimapPass::MinimapPass() : m(new Impl()) {}
 
@@ -1129,8 +1294,109 @@ void MinimapPass::tick(ID3D11Device* dev, ID3D11DeviceContext* ctx, VPShellHeade
 			s.lastFrame = f;
 	}
 	in.frame = s.lastFrame;   // the strategic view or a torn read: the last frame stays, as the EXE's does
+	PanelAsk ask;
+	{
+		std::lock_guard<std::mutex> l(g_panelLock);
+		ask = g_panelAsk;
+		g_panelAsk.dragX = g_panelAsk.dragY = 0;
+	}
+	const int globe = c5r::globe::announced();
+	if((ask.look != mm::Look::Flat) != (globe != 0))
+		ask.on = false;               // a panel of the game before: the interface asks again
+	in.fit = mm::Fit::Stock;
 	bool changed = false;
-	c5r::Status st = s.pass.update(in, &changed);
+	c5r::Status st;
+	const bool wasGlobe = s.globeShown;
+	s.globeShown = ask.on && globe;
+	if(s.globeShown)
+	{
+		if(!s.globeReady)
+		{
+			st = s.globePass.init(s.tex);
+			s.globeReady = st.ok();
+		}
+		const int64_t now = Qpc();
+		mm::Axes cam = s.view.axes;
+		const bool seen = c5r::globe::on() && c5r::globe::frame().n == globe;
+		if(seen)
+		{
+			const c5r::globe::Frame& f = c5r::globe::frame();
+			cam.east = f.east;
+			cam.north = f.north;
+			cam.up = f.up;
+			CameraOutline(f, &s.view.outline);
+		}
+		else if(!s.viewSet)
+			cam = mm::axesAt(0, 0);
+		if(!s.viewSet)
+			s.view.axes = cam;
+		if(ask.look == mm::Look::World && (s.view.look != mm::Look::World || !s.viewSet))
+			s.view.lon = atan2(cam.up.y, cam.up.x);
+		if(ask.look != s.view.look)
+			s.spun = s.easing = false;
+		s.viewSet = s.viewSet || seen;
+		s.view.look = ask.look;
+		s.view.width = ask.width;
+		s.view.height = ask.height;
+		if(ask.look == mm::Look::World)
+			s.view.lon -= ask.dragX * mm::worldTurnPerPixel(ask.width, ask.height);
+		else
+		{
+			if(ask.dragX || ask.dragY)
+			{
+				if(!s.spun)
+				{
+					const GlobeNet::Vec& up = s.view.axes.up;
+					s.spinLon = atan2(up.y, up.x);
+					s.spinLat = asin(std::max(-1.0, std::min(1.0, up.z)));
+					s.spun = true;
+				}
+				const double r = mm::globeRadius(ask.width, ask.height);
+				s.spinLon -= ask.dragX / r / std::max(0.25, cos(s.spinLat));
+				s.spinLat = std::max(-GlobeNet::PI / 2, std::min(GlobeNet::PI / 2, s.spinLat + ask.dragY / r));
+				s.spunAt = cam.up;
+			}
+			// the camera went elsewhere: the globe turns back to it
+			if(s.spun && !ask.held && GlobeNet::dot(cam.up, s.spunAt) < 0.99995)
+			{
+				s.spun = false;
+				s.easing = true;
+				s.easeQpc = now;
+			}
+			if(s.spun)
+				s.view.axes = mm::axesAt(s.spinLon, s.spinLat);
+			else if(s.easing)
+			{
+				s.view.axes = mm::blend(s.view.axes, cam, 1 - exp(-QpcToMs(now - s.easeQpc) / 110.0));
+				s.easeQpc = now;
+				if(GlobeNet::dot(s.view.axes.up, cam.up) > 0.99999 && GlobeNet::dot(s.view.axes.east, cam.east) > 0.99999)
+					s.easing = false;
+			}
+			else
+				s.view.axes = cam;
+		}
+		// a moving camera: 40 pictures a second are enough
+		if(st.ok() && (!wasGlobe || !s.globeQpc || QpcToMs(now - s.globeQpc) >= 25.0))
+		{
+			st = s.globePass.update(in, globe, s.view, &changed);
+			if(changed)
+				s.globeQpc = now;
+		}
+		changed = changed || (st.ok() && !wasGlobe && s.globePass.width() > 0);
+	}
+	else
+	{
+		s.viewSet = false;
+		if(ask.on)
+		{
+			in.fit = mm::Fit::Explored;
+			in.panel.width = in.panel.drawnWidth = ask.width;
+			in.panel.height = ask.height;
+			in.panel.paddingX = 0;
+		}
+		st = s.pass.update(in, &changed);
+		changed = changed || (st.ok() && wasGlobe);
+	}
 	if(!st.ok())
 	{
 		static int s_bad = 0;
@@ -1146,15 +1412,25 @@ void MinimapPass::tick(ID3D11Device* dev, ID3D11DeviceContext* ctx, VPShellHeade
 	}
 	if(changed)
 	{
-		s.drawnSeq = s.pass.sequence();
+		s.drawnSeq = ++s.pictureSeq;
+		std::lock_guard<std::mutex> l(g_panelLock);
+		PanelShown& p = g_panelShown;
+		p.valid = ask.on;
+		p.n = s.globeShown ? globe : 0;
+		p.view = s.view;
+		p.map = in.map;
+		p.width = in.panel.width;
+		p.height = in.panel.height;
+		if(!s.globeShown)
+			p.rects = mm::viewStep(in);
 		s.drawnBoxGen = pl.boxGen;
 		s.drawnLoadGen = b.loadGen;
 		s.haveLastInputs = true;   // ticket 5207: encoded only when the recorder asks (the ice made it 10 MB per picture)
 	}
 	// the shared textures at the panel's size on this device
-	if(!s.slot[0] || s.dev != dev || s.texW != (uint32_t)s.pass.width() || s.texH != (uint32_t)s.pass.height())
+	if(!s.slot[0] || s.dev != dev || s.texW != (uint32_t)s.width() || s.texH != (uint32_t)s.height())
 	{
-		if(!s.makeSlots(dev, (uint32_t)s.pass.width(), (uint32_t)s.pass.height()))
+		if(!s.makeSlots(dev, (uint32_t)s.width(), (uint32_t)s.height()))
 			return;
 		s.publishServer(hdr, VPMMS_PUBLISHING);
 	}

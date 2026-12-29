@@ -47,7 +47,7 @@ def main():
     (source / 'dll-mod.txt').write_text('\n'.join(lines) + '\n')
 
     files = []  # (path in the mod, in the game's file system)
-    for path, vfs in (('Core Files/New Lua/GlobeView.lua', 0), ('Core Files/Overrides/Includes/GlobeMaps.lua', 1), ('Core Files/Overrides/Includes/MapGenerator.lua', 1)):
+    for path, vfs in (('Core Files/New Lua/GlobeView.lua', 0), ('Core Files/New Lua/MinimapShape.lua', 0), ('Core Files/New Lua/MinimapShape.xml', 0), ('Core Files/Overrides/Includes/GlobeMaps.lua', 1), ('Core Files/Overrides/Includes/MapGenerator.lua', 1)):
         name = 'Lua/' + Path(path).name
         (out / 'Lua').mkdir(exist_ok=True)
         shutil.copyfile(CP / path, out / name)
@@ -55,7 +55,8 @@ def main():
     changes = CP / 'Database Changes'
     row = re.search(r'<Row>\s*<Type>GAMEOPTION_GLOBE</Type>.*?</Row>', (changes / 'CoreNewGameOptions.xml').read_text('utf-8'), re.S).group(0)
     text = re.findall(r'<Row Tag="TXT_KEY_GAME_OPTION_GLOBE.*?</Row>', (changes / 'Text/en_US/CoreNewGameOptionText.xml').read_text('utf-8'), re.S)
-    assert len(text) == 2
+    text += re.findall(r'<Row Tag="TXT_KEY_MINIMAP_(?:SHOW|WHOLE)_.*?</Row>', (changes / 'Text/en_US/UI/CoreNewUIText.xml').read_text('utf-8'), re.S)
+    assert len(text) == 6
     (out / 'GlobeOption.xml').write_text('<?xml version="1.0" encoding="utf-8"?>\n<GameData>\n\t<GameOptions>\n\t\t' + row + '\n\t</GameOptions>\n\t<Language_en_US>\n\t\t' + '\n\t\t'.join(text) + '\n\t</Language_en_US>\n</GameData>\n', 'utf-8')
     files.append(('GlobeOption.xml', 0))
     listed = ''.join(f'    <File md5="{hashlib.md5((out / p).read_bytes()).hexdigest().upper()}" import="{v}">{p}</File>\n' for p, v in files)
@@ -97,6 +98,10 @@ def main():
     <EntryPoint type="InGameUIAddin" file="Lua/GlobeView.lua">
       <Name>GlobeView</Name>
       <Description>Outlines and arcs on the globe</Description>
+    </EntryPoint>
+    <EntryPoint type="InGameUIAddin" file="Lua/MinimapShape.lua">
+      <Name>MinimapShape</Name>
+      <Description>The minimap in the shape of the map</Description>
     </EntryPoint>
   </EntryPoints>
 </Mod>

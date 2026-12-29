@@ -3940,5 +3940,17 @@
 		<Row Tag="TXT_KEY_MP_FILL_AI_BUTTON_TT">
 			<Text>Turn every open slot nobody has joined into an AI player, up to the player limit of the map.</Text>
 		</Row>
+		<Row Tag="TXT_KEY_MINIMAP_SHOW_WORLD_TT">
+			<Text>Show the whole world on the minimap</Text>
+		</Row>
+		<Row Tag="TXT_KEY_MINIMAP_SHOW_GLOBE_TT">
+			<Text>Show the globe on the minimap</Text>
+		</Row>
+		<Row Tag="TXT_KEY_MINIMAP_WHOLE_WORLD_OPTION">
+			<Text>Whole-World Minimap on Globes</Text>
+		</Row>
+		<Row Tag="TXT_KEY_MINIMAP_WHOLE_WORLD_OPTION_TT">
+			<Text>On globe maps the minimap shows the whole world at once instead of a small globe. The button on the minimap switches between the two at any time.</Text>
+		</Row>
 	</Language_en_US>
 </GameData>
