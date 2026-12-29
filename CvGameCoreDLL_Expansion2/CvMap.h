@@ -329,6 +329,9 @@ public:
 	// Globe rivers. A flat plot keeps its E, SE and SW edges and reads the others from its neighbours, which a seam's
 	// turned frame breaks, so a globe keeps every river edge on both sides here. The flow is clockwise or not as seen
 	// from each side's own plot. CvPlot's river functions read this on a globe.
+	// An edge on the line where the grid's last column meets its first. No river runs there: the engine's river builder
+	// fails where one crosses that line and another joins it.
+	bool gridSeamEdge(int iX, int iY, DirectionTypes eDirection) const;
 	bool isGlobeRiverEdge(const CvPlot* pPlot, DirectionTypes eDirection) const;
 	bool isGlobeRiverFlowClockwise(const CvPlot* pPlot, DirectionTypes eDirection) const;
 	void setGlobeRiverEdge(CvPlot* pPlot, DirectionTypes eDirection, bool bRiver, bool bFlowClockwise);

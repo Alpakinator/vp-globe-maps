@@ -1299,6 +1299,45 @@ bool CvMap::becomeGlobe(int iN)
 		return false;
 	PrecalcNeighbors();
 
+	// where the land would be in the way: no river can cross the line where the storage grid closes, and a pentagon has
+	// one neighbour less. The world is turned about its axis to put as much sea there as it has.
+	const double fRows = iTop > iBottom ? (double)m_iGridHeight / (iTop - iBottom) : 0;
+	vector<int> viCostRow;
+	vector<double> vfCostX;
+	vector<int> viCost;
+	for (int iPlot = 0; iPlot < iPlots; iPlot++)
+	{
+		CvPlot* pPlot = plotByIndexUnchecked(iPlot);
+		const int iCell = m_pGlobe->cellAtStorage(pPlot->getX(), pPlot->getY());
+		if (iCell < 0)
+			continue;
+		bool bPentagon = false;
+		for (int iDir = 0; iDir < NUM_DIRECTION_TYPES; iDir++)
+			bPentagon |= m_pGlobe->neighbor(iCell, iDir) < 0;
+		if (!bPentagon && pPlot->getX() != 0 && pPlot->getX() != m_iGridWidth - 1)
+			continue;
+		viCostRow.push_back(range((int)floor((m_pGlobe->latitude(iCell) - iBottom) * fRows), 0, m_iGridHeight - 1));
+		double x, y, z;
+		m_pGlobe->position(iCell, x, y, z);
+		vfCostX.push_back((atan2(y, x) / (2 * GlobeNet::PI) + 1) * m_iGridWidth);
+		viCost.push_back(bPentagon ? 4 : 1);
+	}
+	int iTurned = 0;
+	int iLeast = INT_MAX;
+	for (int iTry = 0; iTry < m_iGridWidth; iTry++)
+	{
+		int iSum = 0;
+		for (size_t i = 0; i < viCost.size(); i++)
+			if (vePlot[plotNum((int)(vfCostX[i] + iTry) % m_iGridWidth, viCostRow[i])] != PLOT_OCEAN)
+				iSum += viCost[i];
+		if (iSum < iLeast)
+		{
+			iLeast = iSum;
+			iTurned = iTry;
+		}
+	}
+	CUSTOMLOG("Globe: the world turned by %d of %d columns, land in the way %d", iTurned, m_iGridWidth, iLeast);
+
 	// each cell takes the flat plot at its longitude and latitude
 	for (int iPlot = 0; iPlot < iPlots; iPlot++)
 	{
@@ -1314,10 +1353,9 @@ bool CvMap::becomeGlobe(int iN)
 		m_pGlobe->position(iCell, x, y, z);
 		const double fLatitude = asin(z < -1 ? -1.0 : z > 1 ? 1.0 : z) * 180.0 / GlobeNet::PI;
 		const double fLongitude = atan2(y, x) / (2 * GlobeNet::PI);
-		const double fRow = iTop > iBottom ? (fLatitude - iBottom) / (iTop - iBottom) : 0.5;
-		const int iFlatY = range((int)floor(fRow * m_iGridHeight), 0, m_iGridHeight - 1);
+		const int iFlatY = range((int)floor((fLatitude - iBottom) * fRows), 0, m_iGridHeight - 1);
 		// odd rows stand half a hex to the east
-		int iFlatX = (int)floor((fLongitude + 1) * m_iGridWidth + ((iFlatY & 1) ? 0.0 : 0.5));
+		int iFlatX = (int)floor((fLongitude + 1) * m_iGridWidth + ((iFlatY & 1) ? 0.0 : 0.5)) + iTurned;
 		iFlatX %= m_iGridWidth;
 		const int iFlat = plotNum(iFlatX, iFlatY);
 		pPlot->setPlotType(vePlot[iFlat], false, false);
@@ -1412,6 +1450,14 @@ CvPlot* CvMap::cellPlot(int iCell) const
 	return m_pMapPlots + plotNum(m_pGlobe->storageX(iCell), m_pGlobe->storageY(iCell));
 }
 
+bool CvMap::gridSeamEdge(int iX, int iY, DirectionTypes eDirection) const
+{
+	if (iX > 0 && iX < m_iGridWidth - 1)
+		return false;
+	int iX2 = 0, iY2 = 0;
+	return gridStep(*this, iX, iY, eDirection, iX2, iY2) && abs(iX2 - iX) > m_iGridWidth / 2;
+}
+
 bool CvMap::isGlobeRiverEdge(const CvPlot* pPlot, DirectionTypes eDirection) const
 {
 	if (!pPlot || eDirection < 0 || eDirection >= NUM_DIRECTION_TYPES || pPlot->GetPlotIndex() >= (int)m_vGlobeRiver.size())
@@ -1433,6 +1479,8 @@ void CvMap::setGlobeRiverEdge(CvPlot* pPlot, DirectionTypes eDirection, bool bRi
 	CvPlot* pOther = plotDirection(pPlot->getX(), pPlot->getY(), eDirection);
 	const DirectionTypes eBack = backDirection(pPlot, eDirection);
 	if (!pOther || eBack == NO_DIRECTION)
+		return;
+	if (bRiver && (gridSeamEdge(pPlot->getX(), pPlot->getY(), eDirection) || gridSeamEdge(pOther->getX(), pOther->getY(), eBack)))
 		return;
 	if ((int)m_vGlobeRiver.size() != numPlots())
 		m_vGlobeRiver.resize(numPlots(), 0);
