@@ -25,6 +25,8 @@ const int ANCHOR_SET = 0x70, ANCHOR_WORLD = 0x9C;
 const int ANCHOR_SPOT = 0xA8;              // the place a "Scaling" anchor is drawn at in the world; free in the others: scale, x, y of the projection
 const uint32_t ANCHOR_SCALING = 0x400000;
 const int IMAGE_SIZE = 0x24;               // the drawable's width, height
+const int IMAGE_SAMPLER = 0x3C;            // which of the EXE's samplers it is read with: most by the nearest texel
+const uint32_t SAMPLER_SMOOTH = 5;         // the one an image with Sampler="Linear" gets
 const int GRID_PIECES = 0xC8, GRID_FLOATS = 36;     // nine places, nine sizes
 const int LINE_ENDS = 0x94;
 const uint32_t PULL_OPEN = 0x400000;       // while it is, the UI draws it itself, over everything, at the place it had
@@ -207,9 +209,10 @@ template <int K, int S> void __fastcall DrawClip(char* o, void*, void* to, const
 
 struct ImageScope
 {
-	char* o; float kept[2], p[2];
-	ImageScope(char* object, const float* pos) : o(object)
+	char* o; float kept[2], p[2]; uint32_t sampler;
+	ImageScope(char* object, const float* pos) : o(object), sampler(At<uint32_t>(object, IMAGE_SAMPLER))
 	{
+		At<uint32_t>(o, IMAGE_SAMPLER) = SAMPLER_SMOOTH;
 		for (int i = 0; i < 2; ++i)
 		{
 			float& size = At<float>(o, IMAGE_SIZE + 4 * i);
@@ -219,7 +222,7 @@ struct ImageScope
 			p[i] = c + (pos[i] - c) * t_f.s;
 		}
 	}
-	~ImageScope() { for (int i = 0; i < 2; ++i) At<float>(o, IMAGE_SIZE + 4 * i) = kept[i]; }
+	~ImageScope() { At<uint32_t>(o, IMAGE_SAMPLER) = sampler; for (int i = 0; i < 2; ++i) At<float>(o, IMAGE_SIZE + 4 * i) = kept[i]; }
 };
 template <int R> void __fastcall Image(char* o, void*, void* to, const float* pos, const float* alpha, const float* w, const float* depth)
 {
@@ -302,13 +305,13 @@ Section Find(uintptr_t base, const char* name)
 // the number a function returns if that is all it does, else 0
 uint32_t Returns(uint32_t fn, const Section& text)
 {
-	if (fn < text.from || fn + 6 > text.to) return 0;
+	if (fn < text.from || fn >= text.to - 6) return 0;
 	const uint8_t* const b = (const uint8_t*)(uintptr_t)fn;
 	return b[0] == 0xB8 && b[5] == 0xC3 ? *(const uint32_t*)(b + 1) : 0;
 }
 bool Holds(uint32_t fn, const Section& text, const uint8_t* bytes, int n, int within)
 {
-	if (fn < text.from || fn + within + n > text.to) return false;
+	if (fn < text.from || fn >= text.to - (within + n)) return false;
 	for (int i = 0; i < within; ++i) if (memcmp((const uint8_t*)(uintptr_t)fn + i, bytes, n) == 0) return true;
 	return false;
 }
@@ -402,7 +405,7 @@ void Install(const DWORD* anchor)
 
 // ---- text ------------------------------------------------------------------------------------------------------------
 
-// The EXE's FontShader with a scale of the letters around the text's own point.
+// The EXE's FontShader with a scale of the letters around the text's own point. 
 const char kText[] =
 	"cbuffer A : register(b0) { float4 a[3]; }\n"
 	"cbuffer B : register(b1) { float4 b[4]; }\n"
@@ -413,39 +416,149 @@ const char kText[] =
 	"    oc = float4(c.rgb, c.a * a[1].w);\n"
 	"    o = (q.x * b[0] + q.y * b[1] + b[3]) * (a[2].x + a[2].y);\n"
 	"}\n";
-const uint32_t kTextCode[] = { 0x7B3C264E, 0x5AC8A207 };      // FNV-1a of its instructions, shader models 4.1 and 4.0
+const uint32_t kTextCode[] = { 0x3AE55C87, 0x7B3C264E, 0x5AC8A207 };   // FNV-1a of its instructions, shader models 5.0, 4.1 and 4.0
 const uint32_t kTextLeast = 680, kTextMost = 684;
 
+// Its pixel shaders take the nearest texel, by themselves when the letters are in a texture of pages. Letters of another
+// size than their own would lose lines that way: these mix the four nearest. PASS 0: letters or pictures; 1: the shadow;
+// 2: pictures in the text.
+const char kLetter[] =
+	"cbuffer A : register(b0) { float4 a[9]; }\n"
+	"Texture2D table : register(t0);\n"
+	"Texture2D sheet : register(t1);\n"
+	"SamplerState s0 : register(s0);\n"
+	"SamplerState s1 : register(s1);\n"
+	"static float2 gx, gy;\n"
+	"float4 Nearest(float2 uv)\n"
+	"{\n"
+	"    [branch] if (PASS == 1 || !(a[5].x > 0.5)) return sheet.SampleGrad(s1, uv, gx, gy);\n"
+	"    const float2 at = uv * a[7].xy, page = floor(at);\n"
+	"    const float n = round(table.SampleLevel(s0, (page + 0.5) / a[7].xy, 0).x * a[6].x) + 0.5;\n"
+	"    const float across = round(a[8].x / a[5].x);\n"
+	"    const float2 cell = float2(floor(frac(n / across) * across), floor(n / across));\n"
+	"    return sheet.SampleLevel(s1, (floor((at - page + cell) * a[5].x) + 0.5) / a[8].xy, 0);\n"
+	"}\n"
+	"float4 main(float2 uv : TEXCOORD0, float4 c : COLOR0) : SV_Target0\n"
+	"{\n"
+	"    gx = ddx(uv);\n"
+	"    gy = ddy(uv);\n"
+	"    float2 size;\n"
+	"    sheet.GetDimensions(size.x, size.y);\n"
+	"    if (PASS != 1 && a[5].x > 0.5) size = a[7].xy * a[5].x;\n"
+	"    float4 t;\n"
+	"    [branch] if (abs(abs(gx.x) * size.x - 1.0) < 0.01 && abs(abs(gy.y) * size.y - 1.0) < 0.01) t = Nearest(uv);\n"
+	"    else\n"
+	"    {\n"
+	"        const float2 p = uv * size - 0.5, i = floor(p), w = p - i;\n"
+	"        const float4 k = float4((1.0 - w.x) * (1.0 - w.y), w.x * (1.0 - w.y), (1.0 - w.x) * w.y, w.x * w.y);\n"
+	"        const float4 q0 = Nearest((i + 0.5) / size), q1 = Nearest((i + float2(1.5, 0.5)) / size);\n"
+	"        const float4 q2 = Nearest((i + float2(0.5, 1.5)) / size), q3 = Nearest((i + 1.5) / size);\n"
+	"        t = q0 * k.x + q1 * k.y + q2 * k.z + q3 * k.w;\n"
+	"        if (PASS != 1 && t.a > 0.0) t.rgb = (q0.rgb * q0.a * k.x + q1.rgb * q1.a * k.y + q2.rgb * q2.a * k.z + q3.rgb * q3.a * k.w) / t.a;\n"
+	"    }\n"
+	"    if (PASS == 1) return float4(asuint(a[4].x) ? c.rgb : 1.0 - t.xxx, (1.0 - t.x) * c.a);\n"
+	"    return float4(PASS == 0 && asuint(a[4].x) ? c.rgb : t.rgb, t.a * c.a);\n"
+	"}\n";
+const int kLetters = 3;
+const uint32_t kLetterSize[kLetters] = { 2316, 484, 1304 };
+const uint32_t kLetterCode[kLetters] = { 0x63D4863A, 0x8679BB80, 0xF2EECF00 };
+
 ID3D11VertexShader* s_text;
+ID3D11PixelShader* s_smooth[kLetters];
+ID3D11PixelShader* s_theirLetters[kLetters];
+volatile LONG s_nLetters;
 ID3D11VertexShader* volatile s_theirs[4];
 volatile LONG s_nTheirs;
 int s_textState;                           // 0 not tried, 1 there, -1 not to be had
 int s_wait;
 
-bool IsText(const uint8_t* code, uint32_t size)
+// FNV-1a of a shader's instructions; 0: that is no shader of this size
+uint32_t CodeOf(const uint8_t* code, uint32_t size)
 {
-	if (size < kTextLeast || size > kTextMost || memcmp(code, "DXBC", 4) != 0) return false;
+	if (memcmp(code, "DXBC", 4) != 0 || *(const uint32_t*)(code + 24) != size) return 0;
 	const uint32_t n = *(const uint32_t*)(code + 28);
 	for (uint32_t i = 0; i < n && i < 8; ++i)
 	{
 		const uint32_t at = *(const uint32_t*)(code + 32 + 4 * i);
-		if (at + 8 > size || memcmp(code + at, "SHDR", 4) != 0) continue;
+		if (at + 8 > size || (memcmp(code + at, "SHDR", 4) != 0 && memcmp(code + at, "SHEX", 4) != 0)) continue;
 		const uint32_t len = *(const uint32_t*)(code + at + 4);
-		if (at + 8 + len > size) return false;
+		if (at + 8 + len > size) return 0;
 		uint32_t h = 0x811C9DC5;
 		for (uint32_t k = 0; k < len; ++k) h = (h ^ code[at + 8 + k]) * 0x01000193;
-		return h == kTextCode[0] || h == kTextCode[1];
+		return h;
 	}
-	return false;
+	return 0;
+}
+bool IsText(const uint8_t* code, uint32_t size)
+{
+	if (size < kTextLeast || size > kTextMost) return false;
+	const uint32_t h = CodeOf(code, size);
+	return h == kTextCode[0] || h == kTextCode[1] || h == kTextCode[2];
+}
+
+// The pixel shaders of the text. The EXE keeps no code of those, but it makes each at one place: push the code, call,
+// then store the handle (66 A3) behind that.
+bool FindLetters(int build)
+{
+	const Section text = Find(s_base, ".text"), code = Find(s_base, ".shader");
+	if (!text.from || !code.from) return false;
+	uint32_t blob[kLetters] = {};
+	for (uint32_t p = code.from; p + 2400 < code.to; p += 4)
+		if (*(const uint32_t*)(uintptr_t)p == 0x43425844)
+			for (int i = 0; i < kLetters; ++i)
+				if (!blob[i] && *(const uint32_t*)(uintptr_t)(p + 24) == kLetterSize[i] && CodeOf((const uint8_t*)(uintptr_t)p, kLetterSize[i]) == kLetterCode[i]) blob[i] = p;
+	const uint32_t* const obj = (const uint32_t*)ShellExeAddr(build, VPX_uf_ps_obj, s_base);
+	int n = 0;
+	for (int i = 0; i < kLetters; ++i)
+	{
+		if (!blob[i]) return false;
+		for (uint32_t p = text.from; p < text.to - 0x40 && !s_theirLetters[i]; ++p)
+		{
+			const uint8_t* const b = (const uint8_t*)(uintptr_t)p;
+			if (b[0] != 0x68 || *(const uint32_t*)(b + 1) != blob[i]) continue;
+			int k = 5;
+			while (k < 0x20 && b[k] != 0xE8) ++k;                   // the call
+			for (k += 5; k < 0x38; ++k)
+				if (b[k] == 0x66 && b[k + 1] == 0xA3)
+				{
+					const uint32_t h = *(const uint16_t*)(uintptr_t)*(const uint32_t*)(b + k + 2);
+					if (h < 1024) s_theirLetters[i] = (ID3D11PixelShader*)(uintptr_t)obj[h];
+					break;
+				}
+		}
+		if (s_theirLetters[i]) ++n;
+	}
+	return n == kLetters;
+}
+void MakeLetters(ID3D11Device* dev, int build, pD3DCompile compile)
+{
+	bool found = false;
+	memset(s_theirLetters, 0, sizeof(s_theirLetters));
+	__try { found = FindLetters(build); }
+	__except (EXCEPTION_EXECUTE_HANDLER) { found = false; }
+	if (!found) { s_log("globe icons: LOUD: the EXE's pixel shaders for text were not found: small letters are rough"); return; }
+	for (int i = 0; i < kLetters; ++i)
+	{
+		const char pass[2] = { (char)('0' + i), 0 };
+		const D3D_SHADER_MACRO mac[] = { { "PASS", pass }, { nullptr, nullptr } };
+		ID3DBlob *b = nullptr, *e = nullptr;
+		const HRESULT hr = compile(kLetter, sizeof(kLetter) - 1, "icon_letter.hlsl", mac, nullptr, "main", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &b, &e);
+		const bool made = SUCCEEDED(hr) && b && SUCCEEDED(dev->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &s_smooth[i]));
+		if (!made) { s_smooth[i] = nullptr; s_log("globe icons: LOUD: small letters are rough: %s", e ? (const char*)e->GetBufferPointer() : "no pixel shader"); }
+		if (b) b->Release();
+		if (e) e->Release();
+		if (!made) return;
+	}
+	InterlockedExchange(&s_nLetters, kLetters);
 }
 
 void FindText(ID3D11Device* dev)
 {
 	if (s_wait > 0) { --s_wait; return; }
 	static int s_build = -2;
-	static const int kNeed[] = { VPX_uf_vs_obj, VPX_uf_vs_bc, VPX_uf_vs_size };
+	static const int kNeed[] = { VPX_uf_vs_obj, VPX_uf_vs_bc, VPX_uf_vs_size, VPX_uf_ps_obj };
 	char why[256] = "";
-	if (s_build == -2) s_build = ShellExeResolve(s_base, kNeed, 3, why, sizeof(why));
+	if (s_build == -2) s_build = ShellExeResolve(s_base, kNeed, 4, why, sizeof(why));
 	if (s_build < 0) { s_textState = -1; s_log("globe icons: LOUD: they keep their size: %s", why); return; }
 	const uint32_t* const obj = (const uint32_t*)ShellExeAddr(s_build, VPX_uf_vs_obj, s_base);
 	const uint32_t* const code = (const uint32_t*)ShellExeAddr(s_build, VPX_uf_vs_bc, s_base);
@@ -457,7 +570,14 @@ void FindText(ID3D11Device* dev)
 			if (obj[h] && code[h] && IsText((const uint8_t*)(uintptr_t)code[h], size[h])) s_theirs[n++] = (ID3D11VertexShader*)(uintptr_t)obj[h];
 	}
 	__except (EXCEPTION_EXECUTE_HANDLER) { n = 0; }
-	if (!n) { s_wait = 120; return; }
+	if (!n)
+	{
+		static bool s_said;
+		if (!s_said) s_log("globe icons: the EXE's text shader is not there yet: they keep their size until it is");
+		s_said = true;
+		s_wait = 120;
+		return;
+	}
 
 	HMODULE m = LoadLibraryW(L"d3dcompiler_47.dll");
 	const pD3DCompile compile = m ? (pD3DCompile)GetProcAddress(m, "D3DCompile") : nullptr;
@@ -470,7 +590,8 @@ void FindText(ID3D11Device* dev)
 	{
 		s_textState = 1;
 		InterlockedExchange(&s_nTheirs, n);
-		s_log("globe icons: %d shader(s) of the EXE's text found", n);
+		MakeLetters(dev, s_build, compile);
+		s_log("globe icons: %d shader(s) of the EXE's text found, letters %s", n, s_nLetters ? "smooth" : "rough");
 	}
 	if (b) b->Release();
 	if (e) e->Release();
@@ -514,10 +635,20 @@ ID3D11VertexShader* IconScale_Shader(ID3D11VertexShader* vs)
 	return vs;
 }
 
+ID3D11PixelShader* IconScale_Shader(ID3D11PixelShader* ps)
+{
+	if (!s_on || !ps) return ps;
+	const LONG n = s_nLetters;
+	for (LONG i = 0; i < n; ++i) if (s_theirLetters[i] == ps) { ID3D11PixelShader* const t = s_smooth[i]; return t ? t : ps; }
+	return ps;
+}
+
 void IconScale_Shutdown()
 {
 	InterlockedExchange(&s_on, 0);
 	InterlockedExchange(&s_nTheirs, 0);
+	InterlockedExchange(&s_nLetters, 0);
+	for (ID3D11PixelShader*& p : s_smooth) { if (p) p->Release(); p = nullptr; }
 	if (s_text) s_text->Release();
 	s_text = nullptr;
 	if (s_textState == 1) s_textState = 0;
