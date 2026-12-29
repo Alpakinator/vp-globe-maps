@@ -19,6 +19,8 @@ const int GVS_BACK = VPCAM_GVS_CAMWORLD + 32;
 const int GVS_GOAL = 0x120;                         // where the camera glides to, x y z
 const int GVS_BOX = 0x154;                          // the box it may be in: min x, max x, min y, max y
 
+const int VIEW_BOX_MIN = 0x850 / 4, VIEW_BOX_MAX = 0x880 / 4;   // floats from the views to the ground box of view 0
+
 const double kJump = 320.0;                         // a goal moved farther than this in a frame is a place, not a pan
 const double kPole = 0.9997;                        // sine of the latitude where a pan north ends: north stays up
 
@@ -31,7 +33,7 @@ DWORD* s_lineSlot;
 
 struct State
 {
-	bool on;
+	bool on, fresh;                // fresh: the view's ground box is still the EXE's own
 	int n;
 	double radius, sx, sy, ox, oy, width;
 	Vec at, goal;                  // sphere points
@@ -44,6 +46,7 @@ struct State
 	const float* view0;
 	const float* proj;
 	uint32_t moves, jumps;
+	void (*log)(const char* fmt, ...);
 };
 State s;
 
@@ -366,6 +369,29 @@ void GlobeCam_Uninstall()
 	s.on = false;
 }
 
+void GlobeCam_AfterViews(const float min[3], const float max[3])
+{
+	if (!s.on || !s.fresh) return;
+	s.fresh = false;
+	static bool s_told;
+	__try
+	{
+		float* const lo = const_cast<float*>(s.view0) + VIEW_BOX_MIN;
+		float* const hi = const_cast<float*>(s.view0) + VIEW_BOX_MAX;
+		if (memcmp(lo, min, 12) || memcmp(hi, max, 12))
+		{
+			if (!s_told) s.log("globe camera: LOUD: the view's ground box is not where it should be: borders end at the net's edges");
+			s_told = true;
+			return;
+		}
+		lo[0] = (float)-s.ox;
+		lo[1] = (float)-s.oy;
+		hi[0] = (float)(s.width - s.ox);
+		hi[1] = (float)(64.0 * (GlobeNet::height(s.n) + 4) * s.sy - s.oy);
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+
 void GlobeCam_OnViews(const GlobeCamEnv& e)
 {
 	const int n = e.n;
@@ -378,6 +404,7 @@ void GlobeCam_OnViews(const GlobeCamEnv& e)
 	s.sx = e.grid[0]; s.sy = e.grid[1]; s.ox = e.grid[3]; s.oy = e.grid[4];
 	s.width = 64.0 * GlobeNet::width(n) * s.sx;
 	s.view0 = e.view0;
+	s.log = e.log;
 	s.proj = e.proj;
 	float* pos = &Mem<float>(e.gvs + GVS_POSITION);
 	float* goal = &Mem<float>(e.gvs + GVS_GOAL);
@@ -452,6 +479,7 @@ void GlobeCam_OnViews(const GlobeCamEnv& e)
 	const double cx = pos[0] - s.tx, cy = pos[1] - s.ty, cz = pos[2] + s.radius, cl = sqrt(cx * cx + cy * cy + cz * cz);
 	s.eye[0] = cx; s.eye[1] = cy; s.eye[2] = cz;
 	memcpy(s.cam, m, sizeof(s.cam));
+	s.fresh = true;
 	s.eyeDir = GlobeNet::unit(Mix(Mix(s.east, cx, s.north, cy), 1, s.up, cz));
 	const double rise = acos(s.radius / (s.radius + 25.0));   // a flag stands a little above the ground
 	s.cosHorizon = cl > s.radius ? cos(acos(s.radius / cl) + rise) : -1;

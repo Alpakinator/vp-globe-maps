@@ -24,6 +24,10 @@ struct GlobeCamEnv
 
 // The EXE has computed its views for a frame (its main thread), before anything uses them.
 void GlobeCam_OnViews(const GlobeCamEnv& env);
+// When the EXE has handed out what it made from its views (min, max: the ground box in there). It leaves out the pieces of
+// borders and outlines outside that box; on the sphere they may stand in the middle of the picture, across a cut of the
+// net. So the box it asks for them becomes the whole map. What was handed out, the minimap's frame for one, stays as it is.
+void GlobeCam_AfterViews(const float min[3], const float max[3]);
 // The two import slots; once. False: the reason is logged and nothing is changed.
 bool GlobeCam_Install(uintptr_t exeBase, void (*log)(const char* fmt, ...));
 void GlobeCam_Uninstall();

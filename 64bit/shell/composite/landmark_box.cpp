@@ -320,6 +320,7 @@ static void __fastcall LbPass(void* obj, void* edx, void* snap)
 	const void* s = snap;
 	if (g_want && g_owned) s = Prepare(snap);
 	else { g_patchedLast = false; g_havePrev = false; g_handedViews = 0; }
+	GlobeCam_AfterViews((const float*)((const char*)snap + LB_SNAP_MIN), (const float*)((const char*)snap + LB_SNAP_MAX));
 	g_fn(obj, edx, (void*)s);   // the EXE's listener, same object, outside any __try
 }
 static void __fastcall LbInert(void*, void*, void*) {}
