@@ -843,7 +843,21 @@ void WaterScene::drawReflection(ID3D11DeviceContext* ctx, const c5r::terrain::Ca
 	if(globe)
 	{
 		const c5r::globe::Ways& g = c5r::globe::ways();
-		rs = cw::reflectionCameraOver(g.box[0], g.box[1], g.box[2], g.box[3], m_refl);
+		// No larger than the same camera's picture over flat ground, in either direction: the ripples would throw the ice too
+		// far. Then it shows the ground nearest to where the flat one lies; beyond it the sea mirrors nothing (water.cpp).
+		float box[4] = {g.box[0], g.box[1], g.box[2], g.box[3]};
+		cw::ReflectionCamera flat;
+		if(cw::reflectionCamera(vp, flat).ok())
+			for(int i = 0; i < 2; ++i)
+			{
+				const float half = (i ? flat.halfY : flat.halfX);
+				if(box[2 + i] - box[i] <= 2 * half)
+					continue;
+				const float at = (std::min)((std::max)(flat.center[i], box[i] + half), box[2 + i] - half);
+				box[i] = at - half;
+				box[2 + i] = at + half;
+			}
+		rs = cw::reflectionCameraOver(box[0], box[1], box[2], box[3], m_refl);
 	}
 	else
 		rs = cw::reflectionCamera(vp, m_refl);
@@ -860,6 +874,12 @@ void WaterScene::drawReflection(ID3D11DeviceContext* ctx, const c5r::terrain::Ca
 		return;
 	}
 	memcpy(in.shadowMatrix1, m_refl.viewProj, sizeof(in.shadowMatrix1));
+	if(globe)
+	{
+		// the shader reads the picture one width and height off, which a repeating picture does not mind; this one ends
+		in.shadowMatrix1[12] += 2.0f;
+		in.shadowMatrix1[13] -= 2.0f;
+	}
 	const bool models = g_waterReflectionModels.scene == this && g_waterReflectionModels.fn;
 	const bool ice = g_reflectIce && g_waterReflection.scene == this && g_waterReflection.fn;
 	if(!models && !ice)

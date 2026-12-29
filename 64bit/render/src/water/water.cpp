@@ -606,6 +606,7 @@ struct Renderer::Impl {
     ID3D11Buffer* ib = nullptr;
     uint32_t vbQuads = 0;
     ID3D11SamplerState* samp[13] = {};
+    ID3D11SamplerState* ending = nullptr;   // on a globe: the mirror picture's, with nothing beyond its edges
     ID3D11ShaderResourceView* own[14] = {};    // the module's own inputs per slot
     ID3D11ShaderResourceView* given[14] = {};  // setTexture
     ID3D11RasterizerState* rs = nullptr;
@@ -645,6 +646,7 @@ struct Renderer::Impl {
         rel(vb);
         rel(ib);
         for (auto& s : samp) rel(s);
+        rel(ending);
         for (auto& s : own) rel(s);
         for (auto& s : given) rel(s);
         rel(rs);
@@ -1307,6 +1309,16 @@ Status Renderer::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3
         ss[8] = p.samp[5];
         ss[11] = p.samp[5];
         if (ID3D11SamplerState* s = globe::shadowSampler()) ss[13] = s;
+        if (ways && ss[4]) {
+            if (!p.ending) {
+                D3D11_SAMPLER_DESC d = {};
+                ss[4]->GetDesc(&d);
+                d.AddressU = d.AddressV = D3D11_TEXTURE_ADDRESS_BORDER;
+                for (float& b : d.BorderColor) b = 0;
+                p.dev->CreateSamplerState(&d, &p.ending);
+            }
+            if (p.ending) ss[4] = p.ending;
+        }
         ctx->PSSetSamplers(0, 14, ss);
         ID3D11ShaderResourceView* srv[14] = {};
         for (uint32_t i = 0; i < 14; ++i) srv[i] = p.given[i] ? p.given[i] : p.own[i];

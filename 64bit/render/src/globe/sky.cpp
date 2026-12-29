@@ -58,16 +58,6 @@ float3 stars(float3 d, float grid, float share, float pixel) {
     const float3 tint = lerp(float3(0.72, 0.82, 1), float3(1, 0.88, 0.72), n.z);
     return tint * (0.25 + 0.75 * n.y * n.y) * saturate(size + 0.5 - off);
 }
-float4 space(V v) : SV_Target {
-    const float3 d = ray(v.at);
-    const float pixel = length(ray(v.at + cAir.yz) - d) * 0.7071;
-    const float3 on = d.x * cEast.xyz + d.y * cNorth.xyz + d.z * cUp.xyz;
-    // a faint band across the sky
-    const float band = dot(on, normalize(float3(0.44, 0.35, 0.83)));
-    float3 c = float3(0.010, 0.012, 0.022) + float3(0.020, 0.021, 0.032) * exp(-band * band * 18);
-    c += stars(on, 38, 0.10 + 0.10 * exp(-band * band * 18), pixel) + 0.6 * stars(on, 71, 0.07 + 0.12 * exp(-band * band * 18), pixel);
-    return float4(c, 1);
-}
 // how much air stands along the ray between two distances, 1: one look straight down; its density falls to a third every
 // `scale` upwards
 float column(float3 o, float3 d, float along, float h2, float from, float to, float scale) {
@@ -86,24 +76,15 @@ struct Air { float4 light : SV_Target0; float4 kept : SV_Target1; };
 // The air, one scattering, and what it lets through, each for red, green and blue. High air scatters blue first: a long way
 // through it is pale, a shorter one is blue, little of it is dark blue. Low air is what gathers before the ground at the
 // horizon. The game lights all ground alike, so the air has no night.
-Air air(V v) {
-    const float3 d = ray(v.at), o = cEye.xyz + float3(0, 0, cEye.w);
-    const float R = cEye.w, along = -dot(o, d), h2 = dot(o, o) - along * along;     // nearest approach to the middle
-    const float z = tDepth.Load(int3(v.pos.xy, 0));
-    const bool thing = z > 0 && z < 1, ground = along > 0 && h2 < R * R;
-    float to = ground ? along - sqrt(R * R - h2) : 1e6;
-    if (thing) {
-        const float4 at = mul(float4(v.at, z, 1), cUnproj);
-        to = min(to, max(dot(at.xyz / at.w - cEye.xyz, d), 0));
-    }
+Air through(float3 o, float3 d, float along, float h2, float to, bool open) {
     const float low = column(o, d, along, h2, 0, to, cAir.x);
     float high = column(o, d, along, h2, 0, to, cSky.x) * cSky.y;
-    if (ground || thing) high *= cSky.w;                                // the sky stands behind the world, not before it
+    if (!open) high *= cSky.w;                                          // the sky stands behind the world, not before it
     const float s = dot(d, cSun.xyz);
     const float3 blue = float3(0.085, 0.36, 1) * high;
     // squared: next to nothing over most of the ground, much of it in the last stretch
     const float3 mist = lerp(float3(0.22, 0.52, 1), 1, cLook.y) * cLook.x * low * low;
-    const float3 deep = ground || thing ? 0 : float3(0.5, 0.75, 1) * cSky.z;       // no stars by day
+    const float3 deep = open ? float3(0.5, 0.75, 1) * cSky.z : 0;       // no stars by day
     const float3 depth = blue + mist + deep;
     const float3 colour = (blue * (0.92 + 0.12 * s) + mist * float3(0.80, 0.93, 1) + deep * float3(0.005, 0.06, 0.19)) / max(depth, 1e-6);
     Air a;
@@ -111,6 +92,36 @@ Air air(V v) {
     a.light = float4(colour * (1 - a.kept.rgb) * cLook.z, 0);
     a.kept.rgb = 1 - a.kept.rgb;
     return a;
+}
+float4 space(V v) : SV_Target {
+    const float3 d = ray(v.at);
+    const float pixel = length(ray(v.at + cAir.yz) - d) * 0.7071;
+    const float3 on = d.x * cEast.xyz + d.y * cNorth.xyz + d.z * cUp.xyz;
+    // a faint band across the sky
+    const float band = dot(on, normalize(float3(0.44, 0.35, 0.83)));
+    float3 c = float3(0.010, 0.012, 0.022) + float3(0.020, 0.021, 0.032) * exp(-band * band * 18);
+    c += stars(on, 38, 0.10 + 0.10 * exp(-band * band * 18), pixel) + 0.6 * stars(on, 71, 0.07 + 0.12 * exp(-band * band * 18), pixel);
+    // the air over the empty sky stands behind all things: what is see-through or soft at its edge lies over it
+    const float3 o = cEye.xyz + float3(0, 0, cEye.w);
+    const float along = -dot(o, d), h2 = dot(o, o) - along * along;
+    [branch] if (along <= 0 || h2 >= cEye.w * cEye.w) {
+        const Air a = through(o, d, along, h2, 1e6, true);
+        c = a.light.rgb + c * (1 - a.kept.rgb);
+    }
+    return float4(c, 1);
+}
+Air air(V v) {
+    const float3 d = ray(v.at), o = cEye.xyz + float3(0, 0, cEye.w);
+    const float R = cEye.w, along = -dot(o, d), h2 = dot(o, o) - along * along;     // nearest approach to the middle
+    const float z = tDepth.Load(int3(v.pos.xy, 0));
+    const bool thing = z > 0 && z < 1, ground = along > 0 && h2 < R * R;
+    if (!ground && !thing) discard;                                     // the empty sky: space() has its air
+    float to = ground ? along - sqrt(R * R - h2) : 1e6;
+    if (thing) {
+        const float4 at = mul(float4(v.at, z, 1), cUnproj);
+        to = min(to, max(dot(at.xyz / at.w - cEye.xyz, d), 0));
+    }
+    return through(o, d, along, h2, to, false);
 }
 )";
 
