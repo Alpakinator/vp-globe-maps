@@ -10,6 +10,7 @@
 #include "CvGameCoreUtils.h"
 #include "CvInternalGameCoreUtils.h"
 #include "CvGame.h"
+#include "CvGlobeTopology.h"
 #include "CvMap.h"
 #include "CvPlot.h"
 #include "CvPlayerAI.h"
@@ -1710,6 +1711,7 @@ void CvGame::update()
 	g_ulTContainerCacheThread = GetCurrentThreadId(); // see TContainer::Get
 	m_iCacheStamp++; // bug 0116: see GetCacheStamp
 	UpdateDeferredLayout();
+	GC.getMap().UpdateGlobeFarView();
 
 	if(IsWaitingForBlockingInput())
 	{
@@ -5804,7 +5806,8 @@ bool CvGame::circumnavigationAvailable() const
 		return false;
 	}
 
-	if(kMap.getLandPlots() > ((kMap.numPlots() * 2) / 3))
+	const int iPlots = kMap.getGlobe() != NULL ? kMap.getGlobe()->numCells() : kMap.numPlots();	// a globe's grid has places without a cell
+	if(kMap.getLandPlots() > ((iPlots * 2) / 3))
 	{
 		return false;
 	}

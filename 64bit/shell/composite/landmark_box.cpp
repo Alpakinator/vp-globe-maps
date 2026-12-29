@@ -47,6 +47,7 @@ static bool g_ready, g_dead, g_test, g_refusedLogged, g_validLogged;
 static LbListenerFn g_fn;                     // the EXE's views listener as a function
 static void (*g_log)(const char* fmt, ...);
 static LbStats g_st;
+static uintptr_t g_sound;                     // the sound system, 0: not found
 static LbParams g_p = { 16, 64.0f, 1.5f, 2048.0f };
 static volatile bool g_want;                  // the node should hold the pass-through (landmark_box = 1, sites matched)
 static volatile bool g_owned;                 // the model filter's latch drops the landmark class
@@ -320,7 +321,10 @@ static void __fastcall LbPass(void* obj, void* edx, void* snap)
 	const void* s = snap;
 	if (g_want && g_owned) s = Prepare(snap);
 	else { g_patchedLast = false; g_havePrev = false; g_handedViews = 0; }
+	GlobeCam_OpenSides((float*)snap, LB_SNAP_BYTES / 4);
 	GlobeCam_AfterViews((const float*)((const char*)snap + LB_SNAP_MIN), (const float*)((const char*)snap + LB_SNAP_MAX));
+	GlobeCam_SoundPlots((int32_t*)((char*)snap + LB_SNAP_PLOTS_MIN), (int32_t*)((char*)snap + LB_SNAP_PLOTS_MAX), *(const uint32_t*)((const char*)snap + LB_SNAP_VIEWS));
+	if (g_sound) GlobeCam_Ear((float*)(g_sound + LB_EAR));
 	g_fn(obj, edx, (void*)s);   // the EXE's listener, same object, outside any __try
 }
 static void __fastcall LbInert(void*, void*, void*) {}
@@ -335,6 +339,7 @@ struct LbScan
 	uint32_t channel, count, n;
 	uintptr_t fnWord[LB_MAX_NODES], fn[LB_MAX_NODES];
 	uint32_t idx[LB_MAX_NODES];
+	uintptr_t sound;             // the sound system, which listens too
 	char why[128];
 };
 static void Scan(LbScan* s)
@@ -364,6 +369,9 @@ static void Scan(LbScan* s)
 			if (s->n >= LB_MAX_NODES) { _snprintf_s(s->why, _TRUNCATE, "more than %u nodes of the vis object", LB_MAX_NODES); return; }
 			s->idx[s->n] = idx; s->fnWord[s->n] = node + 0x10; s->fn[s->n] = f; s->n++;
 		}
+		// The sound system's listener: the same copy of the snapshot, to its object + 0x60.
+		static const unsigned char kSound[] = { 0x56, 0x8B, 0x74, 0x24, 0x08, 0x57, 0x8D, 0x79, 0x60, 0xB9, 0x13, 0x02, 0x00, 0x00, 0xF3, 0xA5, 0x5F, 0x5E, 0xC2, 0x04, 0x00 };
+		if (o && f && f != pass && f != inert && *(const uint32_t*)f == 0x24748B56u && !memcmp((const void*)f, kSound, sizeof(kSound))) s->sound = o;
 		idx = *(const uint32_t*)node;
 	}
 	s->ok = 1;
@@ -395,6 +403,8 @@ static void Maintain(bool want)
 {
 	LbScan s;
 	if (!ScanSafe(&s) || !s.ok) return;
+	if (s.sound && s.sound != g_sound) L("landmark_box: the sound system listens too, object 0x%08X", (unsigned)s.sound);
+	g_sound = s.sound;
 	const uintptr_t pass = (uintptr_t)LbPass, inert = (uintptr_t)LbInert;
 	uint32_t nO = 0, nP = 0;
 	for (uint32_t i = 0; i < s.n; ++i) { if (s.fn[i] == g_w.listener) nO++; else if (s.fn[i] == pass) nP++; }

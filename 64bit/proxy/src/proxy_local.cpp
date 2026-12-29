@@ -1171,22 +1171,30 @@ bool PlotFill(int x, int y, int dx, int dy, int count)
 			rec->h = a[i].h;
 			rec->vals = false;
 			rec->pw = NULL;  // ticket 5111: a wrapper over the old handle is never lent for the new one
-			g_plotById.put(PlotKeyH(a[i].h), rec);
+			// A run that goes past the edge of a wrapping map meets its plots again at other coordinates. The plot stays with
+			// the place it was first met at: a read that misses starts its run there, and starting it at the newer place
+			// would lead farther out every time, with new records without end.
+			const PlotRec* const first = g_plotById.find(PlotKeyH(a[i].h));
+			if (!first || first->gen != gen0) g_plotById.put(PlotKeyH(a[i].h), rec);
 			if (g_canonHandles.insert(std::make_pair(a[i].h.type, a[i].h.id)).second)
 				g_plotLedger.NoteHandle(a[i].h.type, a[i].h.id);  // ticket 5873: leaves the set at the generation's end
 		}
 		rec->gen = gen0;
-		if (keep)
+		PlotRec* const first = g_plotById.find(PlotKeyH(a[i].h));
+		PlotRec* const both[2] = {rec, first && first != rec && first->gen == gen0 ? first : NULL};
+		for (int k = 0; keep && k < 2; ++k)
 		{
-			rec->terrain = a[i].terrain;
-			rec->feature = a[i].feature;
-			rec->improvement = a[i].improvement;
-			rec->fog = a[i].fog;
-			rec->river = a[i].river;
-			rec->revealed = a[i].revealed;
-			rec->revArg = (int32_t)revArg;
-			rec->epoch = epoch0;
-			rec->vals = true;
+			PlotRec* const o = both[k];
+			if (!o) continue;
+			o->terrain = a[i].terrain;
+			o->feature = a[i].feature;
+			o->improvement = a[i].improvement;
+			o->fog = a[i].fog;
+			o->river = a[i].river;
+			o->revealed = a[i].revealed;
+			o->revArg = (int32_t)revArg;
+			o->epoch = epoch0;
+			o->vals = true;
 		}
 	}
 	InterlockedExchangeAdd(&g_nPlotBatchPlots, n);

@@ -34,7 +34,8 @@
 // when water turns to land or back).
 #define VP64_RENDER_EVENT_PLOT_CHANGED 1002
 // Globe maps (a mod's kind, far from the numbers above). a0 = N of the globe GP(N,0) whose unfolded net the map is
-// (CvGlobeNet.h), 0 when the map is flat again. Sent when a map is made, loaded or released.
+// (CvGlobeNet.h), 0 when the map is flat again; a1 = 1 when the camera
+// may go out until the whole globe is in view. Sent when a map is made, loaded or released, and when a1 becomes 1.
 #define VP64_RENDER_EVENT_GLOBE 1900
 
 #define VP64_RENDER_EVENTS_LAST 1999

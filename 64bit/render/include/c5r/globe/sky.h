@@ -18,7 +18,8 @@ public:
     void reset();   // the device goes
     // both do nothing while globe::on() is false
     void space(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, unsigned w, unsigned h);   // before the world
-    void air(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, unsigned w, unsigned h);     // after the clouds
+    // after the clouds; the scene's depth says how much of the air is before each thing
+    void air(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv, unsigned w, unsigned h);
 
 private:
     struct Impl;

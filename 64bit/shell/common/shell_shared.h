@@ -67,7 +67,7 @@ struct VPShellHeader
 	volatile uint32_t reqHeight;
 	volatile uint32_t ackSeq;       // server: last reqSeq it acted on
 	volatile uint32_t clientPid;
-	volatile uint32_t globe;        // server: N of the globe map being played, 0 on a flat map
+	volatile uint32_t globe;        // server: N of the globe map being played, 0 on a flat map; VPSHELL_GLOBE_FAR with it
 	volatile uint64_t clientLuid;   // adapter LUID of the client's device (diagnostics)
 	volatile int64_t clientFramesConsumed;
 };
@@ -643,6 +643,7 @@ struct VPShellOverlayTap   // in the main section at VPSHELL_OVERLAYTAP_OFFSET (
 // that window's matrix and overlayProj[3] holds VPSHELL_OVERLAY_GLOBE, n, q, r, and 1 when the hex grid is on (it is not
 // in the picture).
 #define VPSHELL_OVERLAY_GLOBE 71421.0f
+#define VPSHELL_GLOBE_FAR 0x10000u   // the camera may go out until the whole globe is in view
 
 struct VPShellOverlaySection   // at offset 0 of the overlay section; VPShellOverlaySlot slots[slotCount] at offset 64
 {

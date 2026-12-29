@@ -929,6 +929,8 @@ CvMap::CvMap()
 	, m_bWrapY(false)
 	, m_bMapGenerated(false)
 	, m_pGlobe(NULL)
+	, m_bGlobeFarView(false)
+	, m_iGlobeFarViewTurn(-1)
 	, m_bFreshFromSave(false)
 	, m_paiNumResource()
 	, m_paiNumResourceOnLand()
@@ -1246,7 +1248,90 @@ bool CvMap::initGlobe(int iN)
 	m_iBottomLatitude = -90;
 	CUSTOMLOG("Globe GP(%d,0): %d cells on a %d x %d grid, table hash %08x", iN, pGlobe->numCells(), m_iGridWidth, m_iGridHeight, pGlobe->tableHash());
 	initGlobeGhosts();
+	m_bGlobeFarView = false;
+	m_iGlobeFarViewTurn = -1;
 	VP64_RENDER_EVENT(VP64_RENDER_EVENT_GLOBE, -1, iN, 0, 0, 0);
+	return true;
+}
+
+void CvMap::UpdateGlobeFarView()
+{
+	if (!m_pGlobe || m_bGlobeFarView)
+		return;
+	CvGame& kGame = GC.getGame();
+	const bool bFirst = m_iGlobeFarViewTurn < 0;
+	bool bFar = kGame.isCircumnavigated();
+	if (!bFar && m_iGlobeFarViewTurn == kGame.getGameTurn())
+		return;
+	m_iGlobeFarViewTurn = max(0, kGame.getGameTurn());
+	bool bOption = false;
+	if (!bFar)
+	{
+		int iOption = 0;
+		bFar = bOption = CvPreGame::GetGameOption("GAMEOPTION_GLOBE_VIEW", iOption) && iOption != 0;
+	}
+	for (int iTech = 0; iTech < GC.getNumTechInfos() && !bFar; iTech++)
+	{
+		const CvTechEntry* pkTech = GC.getTechInfo((TechTypes)iTech);
+		bFar = pkTech && pkTech->IsMapVisible() && kGame.countKnownTechNumTeams((TechTypes)iTech) > 0;
+	}
+	if (!bFar)
+		return;
+	m_bGlobeFarView = true;
+	VP64_RENDER_EVENT(VP64_RENDER_EVENT_GLOBE, -1, m_pGlobe->getN(), 1, 0, 0);
+	if (!bFirst && !bOption && kGame.getElapsedGameTurns() > 0 && kGame.getActivePlayer() != NO_PLAYER)
+		DLLUI->AddMessage(0, kGame.getActivePlayer(), false, GD_INT_GET(EVENT_MESSAGE_TIME), GetLocalizedText("TXT_KEY_GAME_OPTION_GLOBE_VIEW_MESSAGE"));
+}
+
+bool CvMap::IsAroundGlobe(TeamTypes eTeam) const
+{
+	const int iCells = m_pGlobe->numCells();
+	// 1: unseen, not counted yet
+	std::vector<char> vUnseen(iCells, 0);
+	// as wide as two cells at the equator, so that every one of them has cells at 60 degrees too
+	std::vector<char> vLongitudes(max(1, m_pGlobe->getN() * 5 / 2), 0);
+	int iLongitudes = 0;
+	for (int iCell = 0; iCell < iCells; iCell++)
+	{
+		const CvPlot* pPlot = plotUnchecked(m_pGlobe->storageX(iCell), m_pGlobe->storageY(iCell));
+		if (!pPlot->isRevealed(eTeam))
+		{
+			vUnseen[iCell] = 1;
+			continue;
+		}
+		if (abs(m_pGlobe->latitude(iCell)) > 60)
+			continue;
+		char& cSeen = vLongitudes[(m_pGlobe->longitude(iCell) + 180) * (int)vLongitudes.size() / 360];
+		iLongitudes += cSeen ? 0 : 1;
+		cSeen = 1;
+	}
+	if (iLongitudes == (int)vLongitudes.size())
+		return true;
+	std::vector<int> viOpen;
+	for (int iStart = 0; iStart < iCells; iStart++)
+	{
+		if (!vUnseen[iStart])
+			continue;
+		int iPart = 0;
+		vUnseen[iStart] = 0;
+		viOpen.push_back(iStart);
+		while (!viOpen.empty())
+		{
+			const int iCell = viOpen.back();
+			viOpen.pop_back();
+			iPart++;
+			for (int iDir = 0; iDir < NUM_DIRECTION_TYPES; iDir++)
+			{
+				const int iNext = m_pGlobe->neighbor(iCell, iDir);
+				if (iNext < 0 || !vUnseen[iNext])
+					continue;
+				vUnseen[iNext] = 0;
+				viOpen.push_back(iNext);
+			}
+		}
+		if (iPart * 5 > iCells * 3)
+			return false;
+	}
 	return true;
 }
 

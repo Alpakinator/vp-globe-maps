@@ -37,7 +37,7 @@ static_assert(VP64_RENDER_EVENT_UNIT_CARRIER == SrvFeed::kUnitCarrierChanged,
 static_assert(SrvRenderEvents::kVersionExpected == 2 && SrvRenderEvents::kVersionOldest == 1,
               "kVersionExpected, kVersionOldest and the static_assert above go together");
 
-namespace c5r { namespace globe { void announce(int n); } }   // c5r/globe/globe.h
+namespace c5r { namespace globe { void announce(int n, bool far); } }   // c5r/globe/globe.h
 
 namespace
 {
@@ -74,7 +74,7 @@ extern "C" __declspec(dllexport) void __cdecl VP64RenderEvent(int iKind, int iPl
 #if defined(VP64_RENDER_EVENT_GLOBE)
 	else if(iKind == VP64_RENDER_EVENT_GLOBE)
 	{
-		c5r::globe::announce(iA0);   // the renderer's; nothing for the feed
+		c5r::globe::announce(iA0, iA1 != 0);   // the renderer's; nothing for the feed
 		return;
 	}
 #endif

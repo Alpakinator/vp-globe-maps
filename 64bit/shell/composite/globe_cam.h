@@ -19,6 +19,7 @@ struct GlobeCamEnv
 	const float* grid;               // sx, sy, height scale, ox, oy
 	uint32_t samplesX, samplesY;
 	int n;                           // the globe's size as the server announced it, 0 flat
+	bool farView;                        // the camera may go out until the whole globe is in view
 	double slope;                    // how steeply the camera looks down, degrees
 	void (*log)(const char* fmt, ...);
 };
@@ -29,6 +30,9 @@ void GlobeCam_OnViews(const GlobeCamEnv& env);
 // borders and outlines outside that box; on the sphere they may stand in the middle of the picture, across a cut of the
 // net. So the box it asks for them becomes the whole map. What was handed out, the minimap's frame for one, stays as it is.
 void GlobeCam_AfterViews(const float min[3], const float max[3]);
+void GlobeCam_SoundPlots(int32_t* least, int32_t* most, uint32_t views);
+void GlobeCam_Ear(float* ear);
+void GlobeCam_OpenSides(float* snap, uint32_t floats);
 // The two import slots; once. False: the reason is logged and nothing is changed.
 bool GlobeCam_Install(uintptr_t exeBase, void (*log)(const char* fmt, ...));
 void GlobeCam_Uninstall();

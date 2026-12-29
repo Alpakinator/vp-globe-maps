@@ -233,6 +233,13 @@ public:
 	static bool PlanGlobe(CvMapInitData& kData);
 	static int GetPlannedGlobe();
 	void initGlobeGhosts();
+	// Globe maps: the camera may go out until the whole globe is in view. From the start with its game option, else for
+	// everyone once somebody has been around the globe, or knows the technology that shows the map. Sends it to the renderer.
+	bool IsGlobeFarView() const { return m_bGlobeFarView; }
+	void UpdateGlobeFarView();
+	// Has the team seen its way around the globe: every longitude outside the polar regions, or so much, in a ring or in
+	// one piece, that the unseen rest falls apart into parts of at most 60% of the globe?
+	bool IsAroundGlobe(TeamTypes eTeam) const;
 
 	void verifyUnitValidPlot(PlayerTypes eForSpecificPlayer = NO_PLAYER);
 	void verifyUnitValidPlot(vector<TeamTypes>& vAffectedTeams);
@@ -524,6 +531,8 @@ protected:
 
 	CvPlot* m_pMapPlots;
 	CvGlobeTopology* m_pGlobe;			//globe maps only; owned
+	bool m_bGlobeFarView;
+	int m_iGlobeFarViewTurn;	//the turn it was last asked in, -1 not yet on this map
 	vector<unsigned short> m_vGlobeRiver;	//globe maps only: per plot, bit d a river on edge d, bit 8+d its flow clockwise
 	vector<int> m_viGhostSource;			//globe maps only, not saved: see ghostSource
 	vector<int> m_viGhostTurn;

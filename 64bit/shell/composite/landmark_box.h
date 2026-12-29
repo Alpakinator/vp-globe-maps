@@ -39,6 +39,9 @@
 #include <windows.h>
 #include <stdint.h>
 
+#define LB_SNAP_PLOTS_MIN 0x790u    // the plots each view sees: int32 x, y a view
+#define LB_SNAP_PLOTS_MAX 0x7B0u
+#define LB_EAR 0x8B0u                // where the sound system listens from, in its object: float x, y, z and the direction
 #define LB_SNAP_BYTES 0x84Cu        // the views snapshot (the listener copies 0x213 dwords)
 #define LB_SNAP_MIN 0x730u          // min x, y, z of view v at + 0xC v
 #define LB_SNAP_MAX 0x760u          // max x, y, z of view v at + 0xC v
