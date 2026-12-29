@@ -16,6 +16,7 @@
 #include <vector>
 #include "c5r/decal/decal.h"
 #include "c5r/globe/groundlight.h"
+#include "c5r/globe/sunground.h"
 #include "c5r/shaders/reflect.h"
 #include "c5r/shaders/shadersection.h"
 
@@ -754,7 +755,8 @@ Status BakePost::runBody(ID3D11DeviceContext* ctx, const PostInputs& in, PostOut
     ctx->IASetInputLayout(p.shadowLayout.Get());
     ctx->VSSetShader(p.shadowVs.Get(), nullptr, 0);
     ctx->PSSetShader(p.shadowPs.Get(), nullptr, 0);
-    if (in.light) {
+    if (in.light && globe::sunOnGround()) {   // the shadows come each frame
+    } else if (in.light) {
         globe::ShadowInputs si;
         si.heightPage = in.heightPage;
         for (int i = 0; i < 2; ++i) {

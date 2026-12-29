@@ -28,6 +28,7 @@
 #include "c5r/gamefs/dds.h"        // ticket 0698: the loader parses and creates the layer textures
 #include "c5r/gamefs/gamefiles.h"
 #include "c5r/globe/groundlight.h"
+#include "c5r/globe/sunground.h"
 #include "c5r/shaders/shadersection.h"
 
 namespace c5r {
@@ -1710,6 +1711,7 @@ Status PipelineBaker::Impl::bakeBody(const BakeRequest& req, const Overrides& ov
     pin.sunCube = p.styles[info.style].sunCube;
     pin.shadowCube = p.styles[info.style].shadowCube;
     pin.colorKey = p.styles[info.style].colorKey;
+    if (globeTile) globe::groundPainted(static_cast<int>(w.ox), static_cast<int>(w.oy), info.style, pin.sunCube, pin.shadowCube);
     pin.sizeClass = req.sizeClass;
     pin.needSecond = info.needSecond;
     // 4105: the tile's decals (post.h: null or empty draws nothing and changes nothing).

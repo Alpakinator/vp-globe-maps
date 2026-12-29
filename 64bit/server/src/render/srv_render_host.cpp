@@ -16,6 +16,7 @@
 #include "srv_power.h"
 #include "srv_options.h"   // ticket 4934, 4940: RoadLayout, RoadJunction, RoadJitter (Vp64Opt::Extra)
 #include "c5r/globe/bend.h"
+#include "c5r/globe/sunground.h"
 #include "vp_pacing.h"     // ticket 0688: the pass's stage timer (shell/common)
 #include <d3d11_1.h>
 #include <dxgi1_6.h>
@@ -3544,6 +3545,8 @@ bool ParseHostConfig(const std::function<std::string(const char*)>& get, const s
 		return bad(g_models.cities ? "render_cities" : "render_landmarks", "1",
 		           "this program does not link the model module (server/src/render/landmarks/)");
 	// epic 0528, ticket 4852: render_farmfields and its keys (the block comment at g_farmfields)
+	// globe maps: 1 = the ground takes its light from the one sun every frame (c5r/globe/sunground.h), 0 = as painted
+	c5r::globe::sunOnGround(get("render_globe_sun") == "1");
 	g_farmfields = 0;
 	g_farmKeepTap = 0;
 	g_farmIdsWaitMs = 20000;

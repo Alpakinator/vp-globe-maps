@@ -841,6 +841,7 @@ void Scene::liveTerrainFinish(bool discard)
 			for(const liveterrain::Rect& wr : job->live[k].out.window)
 				boxes.push_back(liveterrain::SampleBoxOfRect(wr.x0, wr.y0, wr.w, wr.h));
 	liveterrain::DerivedAfterWindow(m_forest.get(), boxes);
+	m_globeSun.changed();
 	std::string how;
 	bool region = false;
 	if(m_liveRegion)
@@ -1004,6 +1005,7 @@ c5r::Status Scene::liveTerrainReplayTo(int64_t frameId, uint32_t* generation)
 			for(const liveterrain::Rect& wr : wrects)
 				boxes.push_back(liveterrain::SampleBoxOfRect(wr.x0, wr.y0, wr.w, wr.h));
 			liveterrain::DerivedAfterWindow(m_forest.get(), boxes);
+			m_globeSun.changed();
 			// Ticket 0587: the region step as the live scene's (its pages built here, on the player's one thread), the whole
 			// field with C5_RENDER_LIVE_REGION=0 or when the region step refuses (as live: LOUD, D118)
 			if(!m_liveRegionTried)

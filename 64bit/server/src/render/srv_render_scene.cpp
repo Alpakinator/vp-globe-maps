@@ -884,6 +884,7 @@ void Scene::releaseDevice()
 	m_boundOverlay = c5t::Overlay();
 	m_globeSky.reset();
 	m_globeGround.reset();
+	m_globeSun.reset();
 	m_ovlResample.release();   // ticket 0674
 	releaseSource();
 	if(m_tap)
@@ -1283,6 +1284,7 @@ void Scene::tapPoll()
 	m_haveGrid = true;
 	m_globeStitched = false;
 	stitchGlobe();
+	m_globeSun.changed();
 	m_wonderDirty = m_wonderOn;   // ticket 5512: the corner heights from the new field
 	m_fieldLoadSeq = tb.loadSeq;
 	if(m_nextLoad && m_nextLoad(m_opt))   // ticket 5732: the options that count from this load, before anything reads the field
@@ -1300,6 +1302,7 @@ bool Scene::stitchGlobe()
 	if(!m_haveGrid || m_globeStitched || !n)
 		return false;
 	m_globeStitched = true;
+	m_globeSun.changed();
 	const int64_t q0 = Qpc();
 	const bool ok = c5r::globe::stitch(m_grid, n);
 	RNote("globe: ground of N=%d stitched at the cuts: %s, %.1f ms", n, ok ? "yes" : "not this grid", QpcToMs(Qpc() - q0));
@@ -2021,6 +2024,13 @@ c5r::Status Scene::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, I
 			c5r::terrain::FrameStats none;
 			m_r->draw(ctx, rtv, dsv, cam, over, &none);
 			ctx->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
+		}
+		if(onGlobe && ds.ok())
+		{
+			m_globeSun.draw(ctx, rtv, dsv, w, h, m_grid, op.fow.enabled ? op.fow.mask : nullptr, op.overlay.proj[1]);
+			if(m_globeSun.failure() && !m_globeSunFailed)
+				RNote("LOUD: globe: the ground is not lit by the one sun: %s", m_globeSun.failure());
+			m_globeSunFailed = m_globeSun.failure() != nullptr;
 		}
 	}
 	raReleasePrediction();   // ticket 5553 (row T4): T's place passed, its list executed or gone

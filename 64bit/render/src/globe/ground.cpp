@@ -5,6 +5,7 @@
 #include <d3dcompiler.h>
 
 #include <cstring>
+#include <string>
 
 #include "c5r/globe/globe.h"
 
@@ -12,7 +13,9 @@ namespace c5r {
 namespace globe {
 namespace {
 
-const char kHlsl[] = R"(
+#include "inverse.inl"
+
+const char kHlslHead[] = R"(
 cbuffer Ground : register(b0) {
     row_major float4x4 cUnproj;     // clip -> offset from the touching point, height, 1
     float4 cEye;                    // the camera there; w the globe's radius
@@ -37,43 +40,8 @@ float4 vs(uint i : SV_VertexID) : SV_Position { return float4(i == 1 ? 3 : -1, i
 static const float PI = 3.14159265358979;
 static const float EDGE = 1.10714871779409;
 float3 corner(float l, float up) { float a = 2 * PI * l / 5; return float3(0.894427191 * cos(a), 0.894427191 * sin(a), up * 0.447213595); }
-// p as a sum of the three corners
-float3 parts(float3 p, float3 a, float3 b, float3 c) {
-    const float d = dot(a, cross(b, c));
-    return float3(dot(p, cross(b, c)), dot(p, cross(c, a)), dot(p, cross(a, b))) / d;
-}
-float least(float3 g) { return min(g.x, min(g.y, g.z)); }
-// CvGlobeNet.h's fromSphere()
-float2 latticeOf(float3 p, float N) {
-    const float turn = atan2(p.y, p.x) * 5 / (2 * PI);
-    const float up = p.z < 0 ? -1 : 1, half_ = p.z < 0 ? 0.5 : 0;
-    const float k = floor(turn - half_) + half_;
-    int face = p.z < 0 ? 3 : 0;
-    float at = p.z < 0 ? k - 0.5 : k - 1;
-    float3 g = parts(p, corner(k, up), corner(k + 1, up), float3(0, 0, up));
-    if (least(g) < 0) {
-        // the belt: of the two triangles over this tenth of a turn the one that holds it
-        const float h = floor(turn * 2) * 0.5, s = frac(h) < 0.25 ? 1 : -1;       // h: a corner above (s 1) or below
-        const float3 g1 = parts(p, corner(h, s), corner(h + 1, s), corner(h + 0.5, -s));
-        const float3 g2 = parts(p, corner(h - 0.5, -s), corner(h + 0.5, -s), corner(h, s));
-        const bool first = least(g1) > least(g2);
-        g = first ? g1 : g2;
-        face = first == (s > 0) ? 2 : 1;                                          // 2: two corners above
-        at = s > 0 ? h - 1 : first ? h - 0.5 : h - 1.5;
-    }
-    g = max(g, 0);
-    float s = min(EDGE / (g.x + g.y + g.z), 0.894427191 / max(g.x, max(g.y, g.z)));
-    [unroll] for (int i = 0; i < 5; i++) {
-        const float3 x = min(g * s, 0.99);
-        const float3 a = asin(x), da = g / sqrt(1 - x * x);
-        s -= (a.x + a.y + a.z - EDGE) / (da.x + da.y + da.z);
-    }
-    const float3 w = asin(min(g * s, 1)) / EDGE;
-    if (face == 0) return float2(at + w.y, 2 + w.z) * N;
-    if (face == 1) return float2(at + w.y, 1 + w.z) * N;
-    if (face == 2) return float2(at + 1 - w.x, 2 - w.z) * N;
-    return float2(at + w.y + w.z, 1 - w.z) * N;
-}
+)";
+const char kHlslRest[] = R"(
 float4 ps(float4 pos : SV_Position) : SV_Target {
     const float depth = 
 #if MULTI
@@ -113,6 +81,8 @@ float4 ps(float4 pos : SV_Position) : SV_Target {
 }
 )";
 
+const std::string kHlsl = std::string(kHlslHead) + kInverse + kHlslRest;
+
 struct Constants {
     float unproj[16], eye[4], east[4], north[4], up[4], picture[16], pEye[4], screen[4], net[4], fog[4], fog2[4];
 };
@@ -149,11 +119,11 @@ struct GroundOverlay::Impl {
         if (tried) return ready;
         tried = true;
         ID3DBlob *v = nullptr, *p = nullptr, *e = nullptr;
-        D3DCompile(kHlsl, sizeof(kHlsl) - 1, "globe_ground.hlsl", nullptr, nullptr, "vs", "vs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &v, &e);
+        D3DCompile(kHlsl.data(), kHlsl.size(), "globe_ground.hlsl", nullptr, nullptr, "vs", "vs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &v, &e);
         rel(e);
         for (int i = 0; i < 2; ++i) {
             const D3D_SHADER_MACRO mac[] = {{"MULTI", i ? "1" : "0"}, {nullptr, nullptr}};
-            D3DCompile(kHlsl, sizeof(kHlsl) - 1, "globe_ground.hlsl", mac, nullptr, "ps", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &p, &e);
+            D3DCompile(kHlsl.data(), kHlsl.size(), "globe_ground.hlsl", mac, nullptr, "ps", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &p, &e);
             if (e) OutputDebugStringA(static_cast<const char*>(e->GetBufferPointer()));
             rel(e);
             if (p) dev->CreatePixelShader(p->GetBufferPointer(), p->GetBufferSize(), nullptr, &ps[i]);
