@@ -125,6 +125,8 @@ namespace GlobeNet
 	// ---- storage grid <-> lattice
 
 	inline void toLattice(int iX, int iY, int& q, int& r) { q = iX - (iY >> 1); r = iY - MARGIN; }
+	// The same for a point between the middles of plots: columns along the row, with the half column odd rows are shifted by, and rows.
+	inline void toLattice(double fColumn, double fRow, double& q, double& r) { q = fColumn - fRow / 2; r = fRow - MARGIN; }
 	inline void toStorage(int N, int q, int r, int& iX, int& iY)
 	{
 		iY = r + MARGIN;

@@ -49,6 +49,7 @@ void CvLuaMap::CreateFunctable(lua_State* L)
 	Method(GetGlobeLatLon);
 	Method(GetGlobeStandIns);
 	Method(GetGlobeUnitRange);
+	Method(GetGlobePlotsInView);
 	Method(SetGlobeCamera);
 	Method(GetGlobeCamera);
 	Method(SetMinimapPanel);
@@ -523,6 +524,48 @@ int CvLuaMap::lGetGlobeUnitRange(lua_State* L)
 	{
 		lua_pushinteger(L, it->iPlotIndex);
 		lua_rawseti(L, -2, ++iCount);
+	}
+	return 1;
+}
+//------------------------------------------------------------------------------
+// Map.GetGlobePlotsInView(camera, wx, wy, x, y, left, right, bottom, top) -> { [index] = true, ... }: the plots a camera sees
+// on the globe. camera: the matrix of Events.CameraViewChanged; wx, wy: the point of the flat world it looks at, and x, y the
+// same point in columns and rows of the grid; the edges as x / depth and y / depth. Nothing on flat maps.
+int CvLuaMap::lGetGlobePlotsInView(lua_State* L)
+{
+	const CvMap& kMap = GC.getMap();
+	if (!kMap.isGlobe())
+		return 0;
+	luaL_checktype(L, 1, LUA_TTABLE);
+	CvMap::GlobeView kView;
+	for (int iRow = 0; iRow < 4; iRow++)
+	{
+		lua_rawgeti(L, 1, iRow + 1);
+		luaL_checktype(L, -1, LUA_TTABLE);
+		for (int iColumn = 0; iColumn < 3; iColumn++)
+		{
+			lua_rawgeti(L, -1, iColumn + 1);
+			kView.m[iRow][iColumn] = luaL_checknumber(L, -1);
+			lua_pop(L, 1);
+		}
+		lua_pop(L, 1);
+	}
+	// from the flat world's middle to the point looked at
+	const double fWX = luaL_checknumber(L, 2);
+	const double fWY = luaL_checknumber(L, 3);
+	for (int iColumn = 0; iColumn < 3; iColumn++)
+		kView.m[3][iColumn] += fWX * kView.m[0][iColumn] + fWY * kView.m[1][iColumn];
+	kView.fLeft = luaL_checknumber(L, 6);
+	kView.fRight = luaL_checknumber(L, 7);
+	kView.fBottom = luaL_checknumber(L, 8);
+	kView.fTop = luaL_checknumber(L, 9);
+	std::vector<int> viPlots;
+	kMap.globePlotsInView(luaL_checknumber(L, 4), luaL_checknumber(L, 5), kView, viPlots);
+	lua_createtable(L, 0, (int)viPlots.size());
+	for (size_t i = 0; i < viPlots.size(); i++)
+	{
+		lua_pushboolean(L, true);
+		lua_rawseti(L, -2, viPlots[i]);
 	}
 	return 1;
 }

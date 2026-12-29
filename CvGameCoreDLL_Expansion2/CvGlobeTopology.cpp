@@ -668,6 +668,16 @@ void CvGlobeTopology::position(int iCell, double& x, double& y, double& z) const
 	z = m_afPos[iCell * 3 + 2];
 }
 
+void CvGlobeTopology::positionAt(double fColumn, double fRow, double& x, double& y, double& z) const
+{
+	double q, r;
+	GlobeNet::toLattice(fColumn, fRow, q, r);
+	const GlobeNet::Vec p = GlobeNet::toSphere(m_iN, q, r);
+	x = p.x;
+	y = p.y;
+	z = p.z;
+}
+
 unsigned int CvGlobeTopology::tableHash() const
 {
 	unsigned int h = 2166136261u;
