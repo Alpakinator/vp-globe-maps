@@ -14,6 +14,15 @@
 		<Row Tag="TXT_KEY_GAME_OPTION_GLOBE_HELP">
 			<Text>The map is a globe of hexes and twelve pentagons, with about as many tiles as the flat map. Units can cross the poles, and no route ends at an edge. Works with every random map that wraps from east to west; other maps stay flat.</Text>
 		</Row>
+		<Row Tag="TXT_KEY_GAME_OPTION_GLOBE_VIEW">
+			<Text>Whole Globe in View</Text>
+		</Row>
+		<Row Tag="TXT_KEY_GAME_OPTION_GLOBE_VIEW_HELP">
+			<Text>On a globe, the camera can zoom out from the first turn until the whole globe is in view. Without this option, everyone can do so once any civilization has traveled around the globe, or has the technology that reveals the map. Only the view changes: no tile is revealed.</Text>
+		</Row>
+		<Row Tag="TXT_KEY_GAME_OPTION_GLOBE_VIEW_MESSAGE">
+			<Text>The world is known to be round: you can now zoom out until the whole globe is in view.</Text>
+		</Row>
 
 		<Row Tag="TXT_KEY_GAME_OPTION_CHILL_BARBARIANS">
 			<Text>Chill Barbarians</Text>

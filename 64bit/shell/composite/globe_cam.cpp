@@ -17,6 +17,7 @@ namespace {
 const int GVS_POSITION = VPCAM_GVS_CAMWORLD + 48;   // the matrix's last row
 const int GVS_BACK = VPCAM_GVS_CAMWORLD + 32;
 const int GVS_GOAL = 0x120;                         // where the camera glides to, x y z
+const int GVS_ZOOM_MAX = 0x13C;                     // the farthest zoom level; a level is a height of 50 e^(0.15 level)
 const int GVS_BOX = 0x154;                          // the box it may be in: min x, max x, min y, max y
 
 const int VIEW_BOX_MIN = 0x850 / 4, VIEW_BOX_MAX = 0x880 / 4;   // floats from the views to the ground box of view 0
@@ -393,6 +394,43 @@ void GlobeCam_AfterViews(const float min[3], const float max[3])
 	__except (EXCEPTION_EXECUTE_HANDLER) {}
 }
 
+// The ambient sound asks the game about every plot in view, once a second and each time that rectangle changes. In view on the
+// globe can be many times the net: it gets the ground around the middle of the picture. The EXE hands one snapshot of its
+// views to all who listen; its plots are four views of x, y, first the least, then the most.
+void GlobeCam_SoundPlots(int32_t* least, int32_t* most, uint32_t views)
+{
+	if (!s.on || views < 1 || views > 4) return;
+	const int wide = 13, high = 10, map = (int)(s.width / 64 + 0.5);
+	const int x = (int)floor((s.tx + s.ox) / 64), y = (int)floor((s.ty + s.oy) / (64 * s.sy));
+	for (int v = 0; v < 4; ++v)
+	{
+		// the view of a copy of the map counts a map's width farther out, to one side or the other: it must add nothing
+		const int away = v ? map : 0;
+		least[2 * v] = x - wide + away;
+		most[2 * v] = x + wide - away;
+		least[2 * v + 1] = y - high;
+		most[2 * v + 1] = y + high;
+	}
+}
+
+// Where the player listens from: the camera's place and the way it looks, six floats of the sound system. The EXE takes the
+// second from its view matrix along the camera's upward axis, which is the way it looks only at 45 degrees: a steeper camera
+// would listen to the ground behind the horizon.
+void GlobeCam_Ear(float* ear)
+{
+	if (!s.on || !ear) return;
+	__try
+	{
+		const float l = ear[3] * ear[3] + ear[4] * ear[4] + ear[5] * ear[5];
+		if (!(l > 0.98f && l < 1.02f)) return;                    // not set yet, or not what it is taken for
+		ear[0] = (float)(s.tx + s.eye[0]);
+		ear[1] = (float)(s.ty + s.eye[1]);
+		ear[2] = (float)(s.eye[2] - s.radius);
+		for (int i = 0; i < 3; ++i) ear[3 + i] = -s.cam[8 + i];
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+
 // What the EXE leaves out (effects, smoke) it leaves out by the sides of its views, but what stands beside the camera on the
 // globe can be far away on the net: nothing is outside them. Before the EXE hands its views on, which copies them.
 static void OpenSides(float* side, void (*log)(const char* fmt, ...))
@@ -407,8 +445,41 @@ static void OpenSides(float* side, void (*log)(const char* fmt, ...))
 		s_told = true;
 		return;
 	}
+	// Just clear of the map, no farther: the EXE makes the ground in view out of these sides, and what it does for every plot
+	// of that ground (the ambient sound asks each one) must stay within the map.
+	const double lo[3] = { -s.ox, -s.oy, -100 };
+	const double hi[3] = { s.width - s.ox, 64.0 * (GlobeNet::height(s.n) + 4) * s.sy - s.oy, 300 };
 	for (int i = 0; i < 24; ++i)
-		if (side[4 * i] != 0 || side[4 * i + 1] != 0 || side[4 * i + 2] != 0) side[4 * i + 3] = 1e7f;
+	{
+		float* const p = side + 4 * i;
+		if (p[0] == 0 && p[1] == 0 && p[2] == 0) continue;
+		double nearest = 0;
+		for (int k = 0; k < 3; ++k) nearest += p[k] * (p[k] > 0 ? lo[k] : hi[k]);
+		if (p[3] < 64 - nearest) p[3] = (float)(64 - nearest);
+	}
+}
+
+// Not before the EXE has made its shadow map's place out of the same sides: opened, one map would be spread over the globe.
+void GlobeCam_OpenSides(float* snap, uint32_t floats)
+{
+	if (!s.on || !s.view0) return;
+	__try
+	{
+		float* const own = const_cast<float*>(s.view0) + VIEW_PLANES;
+		static uint32_t s_at;                                     // where the snapshot has them
+		if (!s_at || memcmp(snap + s_at, own, 96 * 4))
+		{
+			s_at = 0;
+			for (uint32_t i = 1; i + 96 <= floats && !s_at; ++i)
+				if (!memcmp(snap + i, own, 96 * 4)) s_at = i;
+			static bool s_told;
+			if (!s_told) s.log("globe camera: %sthe views' sides are at 0x%X of the snapshot", s_at ? "" : "LOUD: not found: ", s_at * 4);
+			s_told = true;
+		}
+		OpenSides(own, s.log);
+		if (s_at) memcpy(snap + s_at, own, 96 * 4);
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) {}
 }
 
 // The EXE looks down at its map at 45 degrees. On a globe that shows much of the ground that curves away, so the camera
@@ -417,7 +488,7 @@ static const double kFlatSlope = 45.0;
 static bool Tilt(float* m, float* view, double degrees)
 {
 	const double a = degrees * GlobeNet::PI / 180, sn = sin(a), cs = cos(a);
-	if (fabs(m[10] - sn) < 1e-4) return false;
+	if (fabs(m[10] - sn) < 1e-4 && fabs(sqrt((double)m[8] * m[8] + (double)m[9] * m[9]) - cs) < 1e-4) return false;
 	const double l = sqrt((double)m[0] * m[0] + (double)m[1] * m[1]);
 	if (!(l > 0.5)) return false;
 	const double rx = m[0] / l, ry = m[1] / l;
@@ -425,6 +496,40 @@ static bool Tilt(float* m, float* view, double degrees)
 	for (int i = 0; i < 3; ++i)
 		for (int j = 0; j < 3; ++j) { m[i * 4 + j] = (float)axes[i][j]; view[j * 4 + i] = (float)axes[i][j]; }
 	return true;
+}
+
+// How far out the camera may go. Beyond the EXE's own limit it rises until it stands straight above and the whole globe is in
+// view. The limit and the far plane are plain numbers in the view state; the EXE's own come back with the next flat map.
+static float s_ownMax, s_ownFar;
+static double ZoomHeight(double level) { return 50.0 * exp(0.15 * level); }
+static void Reach(const GlobeCamEnv& e, bool farView)
+{
+	float& top = Mem<float>(e.gvs + GVS_ZOOM_MAX);
+	float& end = Mem<float>(e.gvs + VPCAM_GVS_FAR);
+	if (!farView)
+	{
+		if (s_ownMax > 0) { top = s_ownMax; end = s_ownFar; e.log("globe camera: the zoom ends where it did"); }
+		s_ownMax = 0;
+		return;
+	}
+	if (s_ownMax > 0 && top > s_ownMax) return;
+	if (!(top > 5 && top < 40) || !(end > 100 && end < 100000)) return;
+	s_ownMax = top;
+	s_ownFar = end;
+	const double R = GlobeNet::radius(e.n), half = atan(1.0 / e.proj[5]), away = 1.16 * R / sin(half);
+	const double level = log((away - R) / 50.0) / 0.15;
+	top = (float)(level > s_ownMax + 2 ? level : s_ownMax + 2);
+	const double depth = 1.15 * (ZoomHeight(top) + R);
+	if (depth > end) end = (float)depth;
+	e.log("globe camera: the whole globe can be seen, zoom to %.2f instead of %.2f, far plane %.0f", top, s_ownMax, end);
+}
+static double Slope(const GlobeCamEnv& e, double height)
+{
+	if (!(s_ownMax > 0) || !(height > 1)) return e.slope;
+	const double top = Mem<float>(e.gvs + GVS_ZOOM_MAX), level = log(height / 50.0) / 0.15;
+	double k = (level - s_ownMax) / (top - s_ownMax);
+	k = k < 0 ? 0 : k > 1 ? 1 : k;
+	return e.slope + (90.0 - e.slope) * k * k * (3 - 2 * k);
 }
 
 void GlobeCam_OnViews(const GlobeCamEnv& e)
@@ -448,6 +553,7 @@ void GlobeCam_OnViews(const GlobeCamEnv& e)
 				for (int c = 0; c < 3; ++c)
 					e.view0[12 + c] = (float)-((double)m[12] * m[c * 4] + (double)m[13] * m[c * 4 + 1] + (double)m[14] * m[c * 4 + 2]);
 			}
+			Reach(e, false);
 			e.log("globe camera: off");
 		}
 		s.on = false;
@@ -492,7 +598,8 @@ void GlobeCam_OnViews(const GlobeCamEnv& e)
 		if (ex * ex + ey * ey > 1e-8 || w <= 1e-6) s.at = Between(s.at, s.goal, k);
 	}
 
-	const bool tilted = Tilt(&Mem<float>(e.gvs + VPCAM_GVS_CAMWORLD), e.view0, e.slope);
+	Reach(e, e.farView);
+	const bool tilted = Tilt(&Mem<float>(e.gvs + VPCAM_GVS_CAMWORLD), e.view0, Slope(e, pos[2]));
 	lx = back[0] / back[2];
 	ly = back[1] / back[2];
 
@@ -528,7 +635,6 @@ void GlobeCam_OnViews(const GlobeCamEnv& e)
 	for (int c = 0; c < 3; ++c)
 		e.view0[12 + c] = (float)-((double)pos[0] * m[c * 4] + (double)pos[1] * m[c * 4 + 1] + (double)pos[2] * m[c * 4 + 2]);
 
-	OpenSides(e.view0 + VIEW_PLANES, e.log);
 
 	// this frame's place of the sphere, for the mouse and the flags; the same as the renderer takes from this view
 	s.tx = s.ax; s.ty = s.ay;

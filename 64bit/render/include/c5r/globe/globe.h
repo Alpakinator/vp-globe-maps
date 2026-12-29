@@ -16,8 +16,9 @@ namespace c5r {
 namespace globe {
 
 // The globe's size as the game announced it: N of GP(N,0), 0 on a flat map. Any thread.
-void announce(int n);
+void announce(int n, bool far = false);
 int announced();
+bool announcedFar();   // the camera may go out until the whole globe is in view
 
 // The flat world's grid: plot rows of 64 samples with two rows of margin below the map.
 struct Place {

@@ -98,7 +98,11 @@ inline void fromSphereAxes(const Frame& f, const Vec& p, double h, double out[3]
 
 }  // namespace
 
-void announce(int n) { s_announced.store(n >= GlobeNet::MIN_N && n <= GlobeNet::MAX_N ? n : 0); }
+std::atomic<bool> s_far{false};
+bool announcedFar() { return s_far.load(); }
+void announce(int n, bool far) {
+    s_far.store(far);
+    s_announced.store(n >= GlobeNet::MIN_N && n <= GlobeNet::MAX_N ? n : 0); }
 int announced() { return s_announced.load(); }
 void switchOff() { s_on.store(false); }
 bool on() { return s_on.load(std::memory_order_relaxed); }

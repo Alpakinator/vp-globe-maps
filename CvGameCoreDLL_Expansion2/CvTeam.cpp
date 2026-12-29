@@ -7890,7 +7890,14 @@ void CvTeam::testCircumnavigated()
 	// It does not test for continuity and is not able to test whether the plot was revealed by exploration or
 	// some other method such as gifted "maps".
 	TeamTypes eTeamID = GetID();
-	if(kMap.isWrapX())
+	if(kMap.getGlobe() != NULL)
+	{
+		if(!kMap.IsAroundGlobe(eTeamID))
+		{
+			return;
+		}
+	}
+	else if(kMap.isWrapX())
 	{
 		for(iX = kMap.getGridWidth(); iX--;)
 		{

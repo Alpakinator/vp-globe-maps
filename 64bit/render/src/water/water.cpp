@@ -323,6 +323,12 @@ Status computeWaterFrame(const FrameInputs& in, uint8_t out[kWaterFrameBytes]) {
     copy(0x110, 0x80, 4);
     copy(0x120, 0xA8, 4);
     copy(0x130, 0xB8, 4);
+    if (globe::on()) {   // all ground curves away into the glare of the low sky light: less of it, and a softer sun
+        for (uint32_t i = 0; i < 3; ++i) {
+            put1(out, 0x100 + 4 * i, f.get(0x70 + 4 * i) * 0.30f);
+            put1(out, 0x110 + 4 * i, f.get(0x80 + 4 * i) * 0.07f);
+        }
+    }
     // 0x140 FogParams = (-density, exp(-density * camZ) * (-1 / density) * scale, 0, w)
     put1(out, 0x140, -in.fog.density);
     if (in.fog.density != 0.0f) {

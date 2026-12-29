@@ -1598,10 +1598,11 @@ static void GlobeOnViews()
 			CamRd<uint32_t>(gvs + VPCAM_GVS_VIEWMODE) != 1) return;
 		const uintptr_t grid = CamA(VPCAM_VA_GRID);
 		const bool ready = CamRd<uint32_t>(CamA(VPCAM_VA_GRIDPTR)) == (uint32_t)grid && CamRd<uint8_t>(grid + VPCAM_GRID_READY) == 1;
-		const int n = ready ? (int)g_hdr->globe : 0;
+		const uint32_t globe = ready ? g_hdr->globe : 0;
+		const int n = (int)(globe & ~VPSHELL_GLOBE_FAR);
 		if (n && !GlobeCam_Install(g_exeBase, Log)) { s_dead = true; return; }
 		GlobeCamEnv e = { gvs, (float*)CamA(VPCAM_VA_VIEW), (const float*)CamA(VPCAM_VA_PROJ), (const float*)(grid + VPCAM_GRID_SX),
-			CamRd<uint32_t>(grid + VPCAM_GRID_SAMPLES_X), CamRd<uint32_t>(grid + VPCAM_GRID_SAMPLES_Y), n, g_cfg.globeSlope, Log };
+			CamRd<uint32_t>(grid + VPCAM_GRID_SAMPLES_X), CamRd<uint32_t>(grid + VPCAM_GRID_SAMPLES_Y), n, (globe & VPSHELL_GLOBE_FAR) != 0, g_cfg.globeSlope, Log };
 		GlobeCam_OnViews(e);
 		GlobeOverlayWindow w;
 		double px = 0, py = 0, fx = 0, fy = 0;
