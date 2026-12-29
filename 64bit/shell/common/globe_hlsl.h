@@ -263,6 +263,17 @@ float2 unfold(float2 at, float2 mid) {
     return at + float2(5 * N * round((t.x + 0.5 * t.y - mid.x - 0.5 * mid.y) / (5 * N)), 0);
 }
 
+// Around a pole the unfolded net has an opening of a sixth, and each piece has copies of the tiles past its edges. Up to
+// the middle of the opening they carry on what is there; past it they would lie on the ice of the other side.
+bool stray(float2 mid) {
+    const float N = cLatInt.z, y = cLatInt.y + cLat.y;
+    if (y <= 2 * N && y >= N) return false;
+    const float2 m = mirror(mid, y > 2 * N);
+    if (m.y <= 2 * N) return false;
+    const float2 v = m - float2(floor((2 * m.x + m.y - 2 * N) / (2 * N)) * N, 3 * N);
+    return abs(v.x + 0.5 * v.y) > -1.5 * v.y;
+}
+
 float2 lattice(float2 p) {
     const float2 s = p * cLat.zw;
     return cLatInt.xy + (cLat.xy + float2(s.x - 0.5 * s.y, s.y));
@@ -285,6 +296,7 @@ void put(inout TriangleStream<V> s, V v, float3 at, float2 mid, bool move) {
 void main(triangle V i[3], inout TriangleStream<V> s) {
     const float3 a = mul(i[0].POS, cUnproj).xyz, b = mul(i[1].POS, cUnproj).xyz, c = mul(i[2].POS, cUnproj).xyz;
     const float2 mid = lattice((a.xy + b.xy + c.xy) / 3);
+    if (stray(mid)) return;
     const bool move = any(abs(unfold(mid, mid) - mid) > 0.01);
     put(s, i[0], a, mid, move);
     put(s, i[1], b, mid, move);

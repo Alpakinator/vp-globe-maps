@@ -127,7 +127,8 @@ end
 Controls.CloseButton:RegisterCallback(Mouse.eLClick, Close);
 
 LuaEvents.AdditionalInformationDropdownGatherEntries.Add(function(entries)
-	table.insert(entries, { text = Locale.ConvertTextKey("TXT_KEY_GLOBE_CAMERA_TITLE"), call = Open });
+	-- art: the round button EUI makes of an entry
+	table.insert(entries, { text = Locale.ConvertTextKey("TXT_KEY_GLOBE_CAMERA_TITLE"), call = Open, art = "DC45_GlobeCamera.dds" });
 end);
 LuaEvents.RequestRefreshAdditionalInformationDropdownEntries();
 

@@ -32,7 +32,7 @@ local function PictureSize()
 	else
 		local columns, rows = Map.GetGridSize();
 		aspect = (64 * columns) / (55.4256 * (rows - 1) + 36.95);
-		aspect = math.max(0.8, math.min(3.2, aspect));
+		aspect = math.max(0.5, math.min(3.2, aspect));
 	end
 	local width = Round(math.sqrt(AREA * aspect));
 	return width, Round(AREA / width);

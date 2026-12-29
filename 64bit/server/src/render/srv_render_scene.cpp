@@ -1567,6 +1567,26 @@ bool Scene::decide(SceneFrame& out)
 }
 
 // epic 0375, issue 4454: the unit scene's camera of a draw
+// While it lives: what is drawn into the sea's mirror picture is laid out over the net unfolded around the view, as the sea
+// looks for it (globe maps; nothing otherwise).
+struct Unfolded
+{
+	c5r::globe::Bend* const b;
+	Unfolded(c5r::globe::Bend* bend, ID3D11RenderTargetView* rtv, const c5r::terrain::Camera& c) : b(c5r::globe::on() ? bend : nullptr)
+	{
+		if(!b)
+			return;
+		float m[16];
+		for(int i = 0; i < 16; ++i)
+			m[i] = c.view[i & 12] * c.proj[i & 3] + c.view[(i & 12) + 1] * c.proj[4 + (i & 3)] + c.view[(i & 12) + 2] * c.proj[8 + (i & 3)] +
+			       c.view[(i & 12) + 3] * c.proj[12 + (i & 3)];
+		b->shadow(rtv, m);
+	}
+	~Unfolded() { if(b) b->shadow(nullptr, nullptr); }
+	Unfolded(const Unfolded&) = delete;
+	Unfolded& operator=(const Unfolded&) = delete;
+};
+
 static srvunits::UnitsCamera UnitsCameraOf(const SceneFrame& f)
 {
 	srvunits::UnitsCamera uc;
@@ -2096,6 +2116,7 @@ c5r::Status Scene::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, I
 			in.haveFogCamZ = true;                  // row 29.y takes the scene camera's z (polar-ice.md 7)
 			in.fogCamZ = camZ;
 			c5r::ice::FrameStats st;
+			const Unfolded laidOut(s.m_bend, r, rc);
 			const c5r::Status ds2 = s.m_ice->draw(c, r, d, in, &st);
 			*n = st.draws;
 			return ds2;
@@ -2105,6 +2126,7 @@ c5r::Status Scene::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, I
 		const WaterReflectionFn reflUnits = [](void* u, ID3D11DeviceContext* c, ID3D11RenderTargetView* r, ID3D11DepthStencilView* d,
 		                                       const c5r::terrain::Camera& rc, float, uint32_t* n) {
 			Scene& s = *static_cast<Scene*>(u);
+			const Unfolded laidOut(s.m_bend, r, rc);
 			float vp[16];   // view x proj, as D3DXMatrixMultiply (0xDA1890)
 			for(int i = 0; i < 4; ++i)
 				for(int j = 0; j < 4; ++j)

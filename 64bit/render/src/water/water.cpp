@@ -484,15 +484,19 @@ Status reflectionCameraOver(float mnx, float mny, float mxx, float mxy, Reflecti
     return Status::Ok();
 }
 
+// The EXE has 16 x 16 height pages of 14 plots; a large globe is wider.
+const int kPagesSide = 32, kPages = kPagesSide * kPagesSide;
+
 Status buildOceanGeometry(const World& w, const Footprint* views, uint32_t viewCount, OceanGeometry& out) {
     out = OceanGeometry();
     if (!worldOk(w)) return Status::fail(Err::BadLayout, "buildOceanGeometry: world not valid");
-    if (!views || viewCount == 0 || viewCount > kMaxViews)
+    const globe::Ways* const ways = globe::on() ? &globe::ways() : nullptr;   // on a globe a view is a way of the net's pieces
+    if (!views || viewCount == 0 || (viewCount > kMaxViews && !ways))
         return Status::fail(Err::BadLayout, "buildOceanGeometry: views 0 or above " + std::to_string(kMaxViews));
     struct Range { int bx0, bx1, by0, by1; };
     std::vector<Range> ranges(viewCount);
     for (uint32_t v = 0; v < viewCount; ++v) {
-        const Footprint& fp = views[v];
+        const Footprint& fp = views[ways ? 0 : v];
         if (!(std::isfinite(fp.minX) && std::isfinite(fp.minY) && std::isfinite(fp.maxX) && std::isfinite(fp.maxY)))
             return Status::fail(Err::BadLayout, "buildOceanGeometry: footprint of view " + std::to_string(v) + " not finite");
         const int rx0 = roundSample((fp.minX - w.minX) / w.sx);
@@ -504,33 +508,27 @@ Status buildOceanGeometry(const World& w, const Footprint* views, uint32_t viewC
         r.by0 = std::max(ry0 / 64, 0);
         r.bx1 = std::min(rx1 / 64 + 1, static_cast<int>(w.samplesX) - 1);
         r.by1 = std::min(ry1 / 64 + 1, static_cast<int>(w.samplesY) - 1);
-        if (globe::on()) {   // ground from all over the net; hidden blocks are left out below
+        if (ways) {   // ground from all over the net; hidden blocks are left out below
             r.bx0 = r.by0 = 0;
             r.bx1 = static_cast<int>(w.samplesX) / 64;
             r.by1 = static_cast<int>(w.samplesY) / 64;
         }
         ranges[v] = r;
     }
-    std::vector<uint8_t> hidden;
     const size_t across = w.samplesX / 64;
-    if (globe::on()) {
-        hidden.assign(across * (w.samplesY / 64), 0);
-        for (size_t i = 0; i < hidden.size(); ++i) {
-            const float x = static_cast<float>(i % across) * 64 * w.sx + w.minX, y = static_cast<float>(i / across) * 64 * w.sy + w.minY;
-            hidden[i] = globe::boxHidden(x, x + 64 * w.sx, y, y + 64 * w.sy, 0, 20);
-        }
-    }
-    auto skip = [&](int bx, int by) { return !hidden.empty() && hidden[static_cast<size_t>(by) * across + bx]; };
+    if (ways && ways->of.size() != across * (w.samplesY / 64))
+        return Status::fail(Err::BadLayout, "buildOceanGeometry: the globe has another size than the water's world");
+    auto skip = [&](uint32_t v, int bx, int by) { return ways && ways->of[static_cast<size_t>(by) * across + bx] != v; };
     // counts per (view, page), then the start of each group in (view, page) order
-    std::vector<uint32_t> count(static_cast<size_t>(viewCount) * 256, 0), start(count.size(), 0);
+    std::vector<uint32_t> count(static_cast<size_t>(viewCount) * kPages, 0), start(count.size(), 0);
     for (uint32_t v = 0; v < viewCount; ++v) {
         const Range& r = ranges[v];
         for (int bx = r.bx0; bx < r.bx1; ++bx)
             for (int by = r.by0; by < r.by1; ++by) {
-                if (skip(bx, by)) continue;
+                if (skip(v, bx, by)) continue;
                 const int px = bx * 64 / 896, py = by * 64 / 896;
-                if (px > 15 || py > 15) return Status::fail(Err::Unsupported, "buildOceanGeometry: page index past 16 x 16");
-                ++count[v * 256 + static_cast<uint32_t>(py * 16 + px)];
+                if (px >= kPagesSide || py >= kPagesSide) return Status::fail(Err::Unsupported, "buildOceanGeometry: page index past 32 x 32");
+                ++count[v * kPages + static_cast<uint32_t>(py * kPagesSide + px)];
             }
     }
     uint32_t total = 0;
@@ -551,9 +549,9 @@ Status buildOceanGeometry(const World& w, const Footprint* views, uint32_t viewC
         for (int bx = r.bx0; bx < r.bx1; ++bx) {
             const int px = bx * 64 / 896;
             for (int by = r.by0; by < r.by1; ++by) {
-                if (skip(bx, by)) continue;
+                if (skip(v, bx, by)) continue;
                 const int py = by * 64 / 896;
-                const uint32_t g = v * 256 + static_cast<uint32_t>(py * 16 + px);
+                const uint32_t g = v * kPages + static_cast<uint32_t>(py * kPagesSide + px);
                 const uint32_t q = start[g] + fill[g]++;
                 float cx = static_cast<float>(bx * 64) * w.sx;
                 cx = cx + halfX;
@@ -575,7 +573,7 @@ Status buildOceanGeometry(const World& w, const Footprint* views, uint32_t viewC
                 float* p = out.vertices.data() + static_cast<size_t>(q) * 16;
                 const float quad[16] = {left, top, u0, vt, right, top, u1, vt, right, bottom, u1, vb, left, bottom, u0, vb};
                 std::memcpy(p, quad, sizeof quad);
-                const uint32_t b = 4u * q;
+                const uint32_t b = 4u * (ways ? q - start[g] : q);   // on a globe counted from the batch: a whole large one has more quads
                 if (b + 3 > 0xFFFFu) out.indexOverflow = true;
                 uint16_t* ix = out.indices.data() + static_cast<size_t>(q) * 6;
                 ix[0] = static_cast<uint16_t>(b);
@@ -588,8 +586,8 @@ Status buildOceanGeometry(const World& w, const Footprint* views, uint32_t viewC
         }
     }
     for (uint32_t v = 0; v < viewCount; ++v)
-        for (uint32_t k = 0; k < 256; ++k) {
-            const uint32_t g = v * 256 + k;
+        for (uint32_t k = 0; k < kPages; ++k) {
+            const uint32_t g = v * kPages + k;
             if (count[g]) out.batches.push_back(OceanBatch{v, k, start[g], count[g]});
         }
     return Status::Ok();
@@ -622,7 +620,7 @@ struct Renderer::Impl {
 
     bool haveField = false;
     World world;
-    ID3D11ShaderResourceView* pages[256] = {};
+    ID3D11ShaderResourceView* pages[kPages] = {};
     Mesh meshes[4];
     Currents currents;                 // t5 (3602's WorldCurrents pass), computed at the first draw after setHeightField
     CurrentsParams currentsParams;
@@ -984,9 +982,9 @@ Status Renderer::setHeightField(const heightfield::HeightGrid& g) {
         return Status::fail(Err::BadLayout, "setHeightField: scales or offsets not finite (or <= 0)");
     uint32_t pagesX = 0, pagesY = 0;
     C5R_TRY(bake::heightPageCount(g, pagesX, pagesY));
-    if (pagesX > 16 || pagesY > 16) return Status::fail(Err::BadLayout, "setHeightField: more than 16 x 16 height pages");
+    if (pagesX > kPagesSide || pagesY > kPagesSide) return Status::fail(Err::BadLayout, "setHeightField: more than 32 x 32 height pages");
     // build into a fresh table first, so a failure leaves the previous field in place
-    ID3D11ShaderResourceView* fresh[256] = {};
+    ID3D11ShaderResourceView* fresh[kPages] = {};
     auto drop = [&]() {
         for (auto& s : fresh) rel(s);
     };
@@ -998,7 +996,7 @@ Status Renderer::setHeightField(const heightfield::HeightGrid& g) {
             idx.py = py;
             Status st = bake::buildHeightPage(g, idx, bake::kHeightPageMips, page);
             ID3D11Texture2D* tex = nullptr;
-            if (st.ok()) st = bake::createHeightPageTexture(p_->dev, page, &tex, &fresh[py * 16 + px]);
+            if (st.ok()) st = bake::createHeightPageTexture(p_->dev, page, &tex, &fresh[py * kPagesSide + px]);
             rel(tex);
             if (!st.ok()) {
                 drop();
@@ -1040,9 +1038,9 @@ Status Renderer::updateHeightRegion(const heightfield::HeightGrid& g, const std:
     };
     double buildMs = 0;
     for (size_t k = 0; k < which.size(); ++k) {
-        if (which[k].px >= 16 || which[k].py >= 16) {
+        if (which[k].px >= kPagesSide || which[k].py >= kPagesSide) {
             drop();
-            return Status::fail(Err::BadLayout, "updateHeightRegion: page index past 16 x 16");
+            return Status::fail(Err::BadLayout, "updateHeightRegion: page index past 32 x 32");
         }
         const bake::HeightPage* use = nullptr;
         bake::HeightPage own;
@@ -1069,7 +1067,7 @@ Status Renderer::updateHeightRegion(const heightfield::HeightGrid& g, const std:
         }
     }
     for (size_t k = 0; k < which.size(); ++k) {
-        ID3D11ShaderResourceView*& slot = p_->pages[which[k].py * 16 + which[k].px];
+        ID3D11ShaderResourceView*& slot = p_->pages[which[k].py * kPagesSide + which[k].px];
         rel(slot);
         slot = fresh[k];
     }
@@ -1214,6 +1212,8 @@ Status Renderer::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3
     // views: the camera, and the map-wrap copies T(-+width) * view as the EXE's views 1, 2 [C structure, I order]
     float shifts[3] = {0, 0, 0};
     uint32_t views = 1;
+    const globe::Ways* const ways = globe::on() ? &globe::ways() : nullptr;
+    if (ways) views = static_cast<uint32_t>(ways->way.size() / 16);
     if (o.wrapCopies && fin.world.wrapX && !globe::on()) {
         shifts[1] = -fin.world.width;
         shifts[2] = fin.world.width;
@@ -1228,6 +1228,19 @@ Status Renderer::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3
     Footprint fps[kMaxViews];
     for (uint32_t v = 0; v < views; ++v) {
         FrameInputs vi = fin;
+        if (ways) {   // one camera; the pictures laid out over the unfolded net are found by the way there
+            if (v > 0) {
+                mul44f(&ways->way[v * 16], fin.shadowMatrix0, vi.shadowMatrix0);
+                mul44f(&ways->way[v * 16], fin.shadowMatrix1, vi.shadowMatrix1);
+            }
+            C5R_TRY(computeWaterFrame(vi, p.frames[v].data()));
+            if (v == 0) {
+                float vp[16];
+                std::memcpy(vp, p.frames[v].data(), sizeof vp);
+                C5R_TRY(viewFootprint(vp, fin.world, fps[v]));
+            }
+            continue;
+        }
         const float t[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, shifts[v], 0, 0, 1};
         mul44f(t, fin.cam.view, vi.cam.view);
         if (fin.haveCamPos) vi.camPos[0] = fin.camPos[0] - shifts[v];
@@ -1306,7 +1319,7 @@ Status Renderer::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3
                 srv[7] = p.pages[b.page];
                 if (!srv[7]) ++st.pagesMissing;
                 ctx->PSSetShaderResources(0, 14, srv);
-                ctx->DrawIndexed(b.quads * 6, b.firstQuad * 6, 0);
+                ctx->DrawIndexed(b.quads * 6, b.firstQuad * 6, ways ? static_cast<INT>(b.firstQuad * 4) : 0);
                 ++st.oceanDraws;
             }
         }

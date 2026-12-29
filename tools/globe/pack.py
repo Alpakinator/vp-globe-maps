@@ -47,7 +47,7 @@ def main():
     (source / 'dll-mod.txt').write_text('\n'.join(lines) + '\n')
 
     files = []  # (path in the mod, in the game's file system)
-    for path, vfs in (('Core Files/New Lua/GlobeView.lua', 0), ('Core Files/New Lua/GlobeCamera.lua', 0), ('Core Files/New Lua/GlobeCamera.xml', 0),
+    for path, vfs in (('Core Files/New Lua/GlobeView.lua', 0), ('Core Files/New Lua/GlobeCamera.lua', 0), ('Core Files/New Lua/GlobeCamera.xml', 0), ('Assets/UI/DC45_GlobeCamera.dds', 1),
                       ('Core Files/New Lua/MinimapShape.lua', 0), ('Core Files/New Lua/MinimapShape.xml', 0),
                       ('Core Files/Overrides/Includes/GlobeMaps.lua', 1), ('Core Files/Overrides/Includes/MapGenerator.lua', 1),
                       ('Core Files/Overrides/SetCivNames.lua', 1), ('Core Files/New Lua/WorldShape.lua', 1), ('Core Files/New Lua/WorldShape.xml', 1)):

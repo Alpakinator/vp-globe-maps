@@ -4,7 +4,7 @@
 include("GlobeMaps");
 
 local OPTION = "GAMEOPTION_GLOBE";
-local g_pullDown;	-- the one this screen shows
+local g_pullDown, g_fixed, g_label;	-- the choice this screen shows, the words in its place for a map that has none, its name
 local g_scripts = {};	-- file name -> what a map script says of its map, see ReadScript
 local g_shown;
 
@@ -64,27 +64,31 @@ local function ReadScript(file)
 end
 
 -- What the map chosen now can be: { can = may it be a globe, tiles = tiles when flat, globe = tiles of the globe,
--- why = text key for a map that stays flat }. Without tiles the number cannot be known before the game starts.
+-- why = text key for a map that has to stay flat }. Without tiles the number cannot be known before the game starts.
 local function Look()
 	if PreGame.IsRandomMapScript() then return { can = true, maybe = true }; end
 	local file = PreGame.GetMapScript();
-	if Path.UsesExtension(file, ".Civ5Map") then return { can = false, why = "TXT_KEY_WORLD_SHAPE_DRAWN" }; end
+	if Path.UsesExtension(file, ".Civ5Map") then
+		local drawn = UI.GetMapPreview(file);
+		return { can = false, why = "TXT_KEY_WORLD_SHAPE_DRAWN", tiles = drawn and drawn.Width and drawn.Width * drawn.Height };
+	end
 	if g_scripts[file] == nil then g_scripts[file] = ReadScript(file) or false; end
 	local script = g_scripts[file];
 	if not script then return { can = true, maybe = true }; end
 	local size = GameInfo.Worlds[PreGame.GetWorldSize()] or GameInfo.Worlds[0];
-	local w, h = size.GridWidth, size.GridHeight;
+	local w, h, flat = size.GridWidth, size.GridHeight, false;
 	script.rolled = false;
 	if script.globals.GetMapInitData then
 		local ok, data = Inside(script.globals, script.globals.GetMapInitData, size.ID);
 		if not ok then return { can = true, maybe = true }; end
 		if type(data) == "table" then
-			if not data.WrapX then return { can = false, why = "TXT_KEY_WORLD_SHAPE_NO_WRAP" }; end
+			flat = not data.WrapX;
 			w, h = data.Width or w, data.Height or h;
 		end
 	end
-	if script.rolled or PreGame.IsRandomWorldSize() then return { can = true }; end
-	return { can = true, tiles = w * h, globe = GlobeMaps.CellsFor(w, h) };
+	local look = { can = not flat, why = flat and "TXT_KEY_WORLD_SHAPE_NO_WRAP" or nil };
+	if not script.rolled and not PreGame.IsRandomWorldSize() then look.tiles, look.globe = w * h, GlobeMaps.CellsFor(w, h); end
+	return look;
 end
 
 local function Text(key, tiles)
@@ -114,14 +118,16 @@ local function Draw()
 		local entry = {};
 		g_pullDown:BuildEntry("InstanceOne", entry);
 		entry.Button:SetText(text);
-		entry.Button:SetToolTipString(tip);
 		entry.Button:RegisterCallback(Mouse.eLClick, function() Choose(i == 2); end);
 	end
 	g_pullDown:CalculateInternals();
 	local button = g_pullDown:GetButton();
 	button:SetText((on and look.can) and globe or flat);
-	button:SetToolTipString(tip);
-	button:SetDisabled(not look.can);
+	g_pullDown:SetHide(not look.can);
+	g_fixed:SetHide(look.can);
+	g_fixed:SetText(flat);
+	g_fixed:SetToolTipString(tip);
+	g_label:SetToolTipString(tip);	-- not on the choice itself: it would lie over the open list
 end
 
 -- Into the screen: beside the size on the basic one, else as a row of the list with the map's type and size. A network
@@ -134,11 +140,11 @@ local function Place()
 	local home = g_sizePicture;
 	local part = Controls.BasicShape;
 	if home then
-		g_pullDown = Controls.BasicPullDown;
+		g_pullDown, g_fixed, g_label = Controls.BasicPullDown, Controls.BasicFixed, Controls.BasicLabel;
 	else
 		home, part = g_choices, Controls.AdvancedShape;
 		if not home then return; end
-		g_pullDown = Controls.AdvancedPullDown;
+		g_pullDown, g_fixed, g_label = Controls.AdvancedPullDown, Controls.AdvancedFixed, Controls.AdvancedLabel;
 	end
 	part:ChangeParent(home);
 	part:SetHide(false);

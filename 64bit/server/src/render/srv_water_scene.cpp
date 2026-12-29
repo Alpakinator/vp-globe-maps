@@ -124,7 +124,6 @@ bool Finite(const float* p, int n)
 const size_t kWaterObjBytes = 0xEC;
 const size_t kFieldsFrom = 0x60;        // WaterFields::raw = Water+0x60 .. +0xE8
 const size_t kSpeed = 0xD8, kClockA = 0xDC, kRateB = 0xE0, kClockB = 0xE4, kOceanPass = 0xE8;
-const uint32_t kGlobeReflectionSize = 3072;   // globe maps: the picture is of the whole net
 const uint32_t kReflectionSize = 1024;   // "Reflection Texture Raw" when the ocean pass is not 0 [C 3602, L 3601]
 
 // The tap's wave records (shell/composite/water_tap.cpp Gather, water-system.md 9.4): the Wave_System object (exeOffset 0),
@@ -821,51 +820,10 @@ c5r::Status WaterScene::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* r
 }
 
 // Another side for the reflection target; when it cannot be made the old one stays.
-void WaterScene::reflectionSize(ID3D11DeviceContext* ctx, uint32_t size)
-{
-	if(m_reflSize == size || m_reflFailed == size)
-		return;
-	ID3D11Device* dev = nullptr;
-	ctx->GetDevice(&dev);
-	D3D11_TEXTURE2D_DESC d = {}, dd = {};
-	m_reflTex->GetDesc(&d);
-	m_reflDepth->GetDesc(&dd);
-	d.Width = d.Height = dd.Width = dd.Height = size;
-	ID3D11Texture2D* t = nullptr;
-	ID3D11Texture2D* z = nullptr;
-	ID3D11ShaderResourceView* srv = nullptr;
-	ID3D11RenderTargetView* rtv = nullptr;
-	ID3D11DepthStencilView* dsv = nullptr;
-	const bool ok = dev && SUCCEEDED(dev->CreateTexture2D(&d, nullptr, &t)) && SUCCEEDED(dev->CreateTexture2D(&dd, nullptr, &z)) &&
-	                SUCCEEDED(dev->CreateShaderResourceView(t, nullptr, &srv)) && SUCCEEDED(dev->CreateRenderTargetView(t, nullptr, &rtv)) &&
-	                SUCCEEDED(dev->CreateDepthStencilView(z, nullptr, &dsv)) && m_mod->setTexture(cw::Slot::Reflection, srv).ok();
-	if(ok)
-	{
-		std::swap(t, m_reflTex);
-		std::swap(z, m_reflDepth);
-		std::swap(srv, m_reflSrv);
-		std::swap(rtv, m_reflRtv);
-		std::swap(dsv, m_reflDsv);
-		m_reflSize = size;
-	}
-	else
-	{
-		m_reflFailed = size;
-		RNote("LOUD: water scene: no reflection target of side %u: it stays %u", size, m_reflSize);
-	}
-	SafeRelease(dsv);
-	SafeRelease(rtv);
-	SafeRelease(srv);
-	SafeRelease(z);
-	SafeRelease(t);
-	SafeRelease(dev);
-}
-
 void WaterScene::drawReflection(ID3D11DeviceContext* ctx, const c5r::terrain::Camera& cam, cw::FrameInputs& in)
 {
 	const float clear[4] = {0, 0, 0, 0};
 	const bool globe = c5r::globe::on();
-	reflectionSize(ctx, globe ? kGlobeReflectionSize : kReflectionSize);
 	ctx->ClearRenderTargetView(m_reflRtv, clear);
 	ctx->ClearDepthStencilView(m_reflDsv, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
 	// view 0's view-projection, summed as D3DXMatrixMultiply (the module's ViewProj, WaterFrame 0x000)
@@ -879,14 +837,13 @@ void WaterScene::drawReflection(ID3D11DeviceContext* ctx, const c5r::terrain::Ca
 			s += cam.view[i * 4 + 3] * cam.proj[3 * 4 + j];
 			vp[i * 4 + j] = s;
 		}
-	// The water finds its reflection by its flat place. On a globe the ground in view comes from all over the net, so the
-	// picture is of the whole net: both sides of a cut find theirs.
+	// On a globe the ground in view comes from all over the net: the picture is of the unfolded ground, and each piece of the
+	// sea finds its own there (water.cpp). Its size counts: the ripples shift what is read by a fixed part of the picture.
 	c5r::Status rs;
 	if(globe)
 	{
-		const c5r::globe::Frame& g = c5r::globe::frame();
-		const double w = 64.0 * GlobeNet::width(g.n) * g.place.sx, h = 64.0 * (GlobeNet::height(g.n) + 4) * g.place.sy;
-		rs = cw::reflectionCameraOver((float)-g.place.ox, (float)-g.place.oy, (float)(w - g.place.ox), (float)(h - g.place.oy), m_refl);
+		const c5r::globe::Ways& g = c5r::globe::ways();
+		rs = cw::reflectionCameraOver(g.box[0], g.box[1], g.box[2], g.box[3], m_refl);
 	}
 	else
 		rs = cw::reflectionCamera(vp, m_refl);

@@ -140,13 +140,17 @@ ViewRects fitStep(const Inputs& in)
                                  bh / std::max(1.0f, in.panel.height - 2 * kPadPx));   // world units a pixel
         if (bw > 0 && bh > 0) {
             float w = s * in.panel.drawnWidth, h = s * in.panel.height;
-            const float shrink = std::min(1.0f, std::min(cw / w, ch / h));
+            // Inside the map, but never less than the box: a map narrower or longer than the panel can be is seen
+            // whole, with room beside it.
+            const float inside = std::min(cw / w, ch / h), box = std::max(std::min(bw, cw) / w, std::min(bh, ch) / h);
+            const float shrink = std::min(1.0f, std::max(inside, box));
             w *= shrink;
             h *= shrink;
             const float cx = (a.x + b.x) * 0.5f, cy = (a.y + b.y) * 0.5f;
             x0 = cx - w * 0.5f;
-            if (!m.wrapX) x0 = std::max(c.xmin, std::min(x0, c.xmax - w));
-            y0 = std::max(c.ymin, std::min(cy - h * 0.5f, c.ymax - h));
+            if (w > cw) x0 = (c.xmin + c.xmax - w) * 0.5f;
+            else if (!m.wrapX) x0 = std::max(c.xmin, std::min(x0, c.xmax - w));
+            y0 = h > ch ? (c.ymin + c.ymax - h) * 0.5f : std::max(c.ymin, std::min(cy - h * 0.5f, c.ymax - h));
             x1 = x0 + w;
             y1 = y0 + h;
         }

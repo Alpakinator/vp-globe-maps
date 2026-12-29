@@ -230,8 +230,7 @@ private:
 	ID3D11ShaderResourceView* m_reflSrv = nullptr;
 	ID3D11RenderTargetView* m_reflRtv = nullptr;   // issue 0382 (null: the immutable empty texture of 3607)
 	ID3D11Texture2D* m_reflDepth = nullptr;
-	uint32_t m_reflSize = 0, m_reflFailed = 0;   // the target's side; a side that could not be made
-	void reflectionSize(ID3D11DeviceContext* ctx, uint32_t size);
+	uint32_t m_reflSize = 0;
 	ID3D11DepthStencilView* m_reflDsv = nullptr;
 	c5r::water::ReflectionCamera m_refl;
 	int m_reflSec = 0;                    // per second: frames the hook drew

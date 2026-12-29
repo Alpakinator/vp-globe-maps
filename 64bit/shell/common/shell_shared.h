@@ -236,7 +236,7 @@ enum VPShellTapFail
 	VPTAPF_CHANGED = 6,       // the field changed while it was copied, or a new load superseded an unacknowledged copy
 	VPTAPF_NO_SECTION = 7,    // the main section could not be mapped by the worker (nothing published; log only)
 };
-#define VPSHELL_TAP_MAX_BYTES (256ull * 1024 * 1024)   /* Huge 128x80 with the byte layer is 126 MiB + 128 B */
+#define VPSHELL_TAP_MAX_BYTES (768ull * 1024 * 1024)   /* Huge 128x80 with the byte layer is 126 MiB + 128 B, the largest globe (285x178) 608 MiB */
 
 #pragma pack(push, 8)
 struct VPShellTap
