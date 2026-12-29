@@ -10,8 +10,10 @@
 #include "srv_options.h"                 // ticket 4938: SrvOptions() for the extras' effective state
 #include "vp64_options.h"
 #include "vp_pacing.h"                   // ticket 0688: the pass's stage marks (shell/common)
+#include "globe_angle.h"                 // the camera's angles on a globe (shell/common)
 #include <cstdarg>   // ticket 5801
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>    // ticket 5553: the W6 check's fatal line
 #include <cstdlib>
@@ -4728,13 +4730,32 @@ void Scene::handFog()
 	HandPlotTable(*m_units, m_fow);   // ticket 5052 (T)
 }
 
+// Globe maps: the camera panel of the interface speaks to the compositor through here. Its calls come on the DLL's thread.
+static std::atomic<uint32_t> s_globeAngles{0}, s_globeLook{0};
+// what 0: sets the camera's angles (value: GlobeAngles_Pack, 0 the suggested ones) -> the angles in force; 1: -> the camera's
+// angle and zoom now (GlobeLook_Pack), 0 when no globe is shown.
+extern "C" __declspec(dllexport) unsigned int __cdecl VP64GlobeCameraCall(int what, unsigned int value)
+{
+	if(what == 1)
+		return s_globeLook.load();
+	if(what != 0)
+		return 0;
+	const uint32_t angles = GlobeAngles_Pack(GlobeAngles_Unpack(value));
+	s_globeAngles.store(angles);
+	return angles;
+}
+
 // The fork: the fog's plot states and plot table are final before decide (they change only in the feed's drain and the fog's
 // init, pan-coherence.md 5.16 item 1), so handing them here copies the values the begin got at its place before 0711. Then
 // the units' head on this thread and their body as the job, with the camera and ONE clock value by value (R1, R9).
 void Scene::globeFrame(const SceneFrame& f)
 {
 	if(m_hdr)
+	{
+		m_hdr->globeAngles = s_globeAngles.load();
+		s_globeLook.store(m_hdr->globeLook);
 		m_hdr->globe = static_cast<uint32_t>(c5r::globe::announced()) | (c5r::globe::announcedFar() ? VPSHELL_GLOBE_FAR : 0u);   // the compositor moves the camera on the globe
+	}
 	if(stitchGlobe())   // the globe was announced after its ground
 		applyField(m_fieldTilePlots ? m_fieldTilePlots : wantTilePlots());
 	if(m_haveGrid)

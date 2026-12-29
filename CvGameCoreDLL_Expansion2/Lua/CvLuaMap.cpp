@@ -49,6 +49,8 @@ void CvLuaMap::CreateFunctable(lua_State* L)
 	Method(GetGlobeLatLon);
 	Method(GetGlobeStandIns);
 	Method(GetGlobeUnitRange);
+	Method(SetGlobeCamera);
+	Method(GetGlobeCamera);
 	Method(GetNumPlots);
 	Method(GetNumResources);
 	Method(GetNumResourcesOnLand);
@@ -361,6 +363,47 @@ int CvLuaMap::lBecomeGlobe(lua_State* L)
 	const int iN = luaL_checkint(L, 1);
 	lua_pushboolean(L, iN >= CvGlobeTopology::MIN_N && iN <= CvGlobeTopology::MAX_N && GC.getMap().becomeGlobe(iN));
 	return 1;
+}
+//------------------------------------------------------------------------------
+// The camera is the 64-bit patch's; its server offers one function for it. 0 in every other host.
+static unsigned int GlobeCameraCall(int iWhat, unsigned int uiValue)
+{
+	typedef unsigned int (__cdecl* Fn)(int, unsigned int);
+	static const Fn s_pfn = reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(NULL), "VP64GlobeCameraCall")));
+	return s_pfn ? s_pfn(iWhat, uiValue) : 0;
+}
+//------------------------------------------------------------------------------
+// Map.SetGlobeCamera(close, middle, far) -> close, middle, far: how steeply the camera looks down on a globe at the closest,
+// the middle and the farthest zoom, in whole degrees; middle 0: halfway between the others. Without arguments: the suggested
+// angles. Returns the angles in force; nothing where the host has no such camera. For this player's view only.
+int CvLuaMap::lSetGlobeCamera(lua_State* L)
+{
+	unsigned int uiAngles = 0;
+	if (lua_gettop(L) > 0)
+	{
+		// a byte each; the server holds them to its limits
+		const int iClose = range(luaL_checkint(L, 1), 1, 90), iMiddle = range(luaL_checkint(L, 2), 0, 90), iFar = range(luaL_checkint(L, 3), 1, 90);
+		uiAngles = (unsigned int)(iClose | iMiddle << 8 | iFar << 16);
+	}
+	uiAngles = GlobeCameraCall(0, uiAngles);
+	if (uiAngles == 0)
+		return 0;
+	lua_pushinteger(L, uiAngles & 255);
+	lua_pushinteger(L, uiAngles >> 8 & 255);
+	lua_pushinteger(L, uiAngles >> 16 & 255);
+	return 3;
+}
+//------------------------------------------------------------------------------
+// Map.GetGlobeCamera() -> the angle the camera has now, in degrees, and its zoom: 0 the closest, 1 the farthest, more on the
+// way out to the whole globe. Nothing while no globe is shown.
+int CvLuaMap::lGetGlobeCamera(lua_State* L)
+{
+	const unsigned int uiLook = GlobeCameraCall(1, 0);
+	if (uiLook == 0)
+		return 0;
+	lua_pushnumber(L, (uiLook & 0xFFFF) / 100.0);
+	lua_pushnumber(L, (uiLook >> 16) / 1000.0);
+	return 2;
 }
 //------------------------------------------------------------------------------
 // N of the globe, 0 on a flat map

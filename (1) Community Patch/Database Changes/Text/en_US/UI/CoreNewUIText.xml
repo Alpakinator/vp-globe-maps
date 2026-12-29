@@ -3940,5 +3940,43 @@
 		<Row Tag="TXT_KEY_MP_FILL_AI_BUTTON_TT">
 			<Text>Turn every open slot nobody has joined into an AI player, up to the player limit of the map.</Text>
 		</Row>
+
+		<!-- The camera on globe maps -->
+		<Row Tag="TXT_KEY_GLOBE_CAMERA_TITLE">
+			<Text>Globe Camera Angle</Text>
+		</Row>
+		<Row Tag="TXT_KEY_GLOBE_CAMERA_CLOSE">
+			<Text>Zoomed in</Text>
+		</Row>
+		<Row Tag="TXT_KEY_GLOBE_CAMERA_MIDDLE">
+			<Text>Middle zoom</Text>
+		</Row>
+		<Row Tag="TXT_KEY_GLOBE_CAMERA_FAR">
+			<Text>Zoomed out</Text>
+		</Row>
+		<Row Tag="TXT_KEY_GLOBE_CAMERA_ANGLE">
+			<Text>{1_Num}°</Text>
+		</Row>
+		<Row Tag="TXT_KEY_GLOBE_CAMERA_ANGLE_HALFWAY">
+			<Text>{1_Num: number #.#}° (halfway)</Text>
+		</Row>
+		<Row Tag="TXT_KEY_GLOBE_CAMERA_NOW">
+			<Text>Now: {1_Num: number #.0}° at {2_Num}% zoomed out</Text>
+		</Row>
+		<Row Tag="TXT_KEY_GLOBE_CAMERA_NOW_BEYOND">
+			<Text>Now: {1_Num: number #.0}°, on the way to the whole globe</Text>
+		</Row>
+		<Row Tag="TXT_KEY_GLOBE_CAMERA_RESET">
+			<Text>Suggested</Text>
+		</Row>
+		<Row Tag="TXT_KEY_GLOBE_CAMERA_RESET_TT">
+			<Text>Back to the suggested angles.</Text>
+		</Row>
+		<Row Tag="TXT_KEY_GLOBE_CAMERA_HALFWAY">
+			<Text>Halfway</Text>
+		</Row>
+		<Row Tag="TXT_KEY_GLOBE_CAMERA_HALFWAY_TT">
+			<Text>The angle at the middle zoom follows the other two: always halfway between them.</Text>
+		</Row>
 	</Language_en_US>
 </GameData>

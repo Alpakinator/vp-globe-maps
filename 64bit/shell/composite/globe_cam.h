@@ -11,6 +11,8 @@
 #pragma once
 #include <stdint.h>
 
+#include "../common/globe_angle.h"
+
 struct GlobeCamEnv
 {
 	uintptr_t gvs;                   // the EXE's view state (its camera checked by the caller)
@@ -20,7 +22,9 @@ struct GlobeCamEnv
 	uint32_t samplesX, samplesY;
 	int n;                           // the globe's size as the server announced it, 0 flat
 	bool farView;                        // the camera may go out until the whole globe is in view
-	double slope;                    // how steeply the camera looks down, degrees
+	GlobeAngles angles;              // how steeply the camera looks down, by zoom
+	double slope;                    // a fixed angle in place of those (a setting for tests), 0 none
+	volatile uint32_t* look;         // gets the angle and zoom of this frame (GlobeLook_Pack)
 	void (*log)(const char* fmt, ...);
 };
 

@@ -17,6 +17,7 @@ namespace {
 const int GVS_POSITION = VPCAM_GVS_CAMWORLD + 48;   // the matrix's last row
 const int GVS_BACK = VPCAM_GVS_CAMWORLD + 32;
 const int GVS_GOAL = 0x120;                         // where the camera glides to, x y z
+const int GVS_ZOOM_MIN = 0x138;                     // the closest zoom level
 const int GVS_ZOOM_MAX = 0x13C;                     // the farthest zoom level; a level is a height of 50 e^(0.15 level)
 const int GVS_BOX = 0x154;                          // the box it may be in: min x, max x, min y, max y
 
@@ -483,7 +484,8 @@ void GlobeCam_OpenSides(float* snap, uint32_t floats)
 }
 
 // The EXE looks down at its map at 45 degrees. On a globe that shows much of the ground that curves away, so the camera
-// stands steeper there. The EXE turns and moves the camera it has and never sets the slope again: written once, it stays.
+// stands steeper there, at the player's angle for the zoom. The EXE turns and moves the camera it has and never sets the
+// slope again: what is written stays until the zoom or the angles change.
 static const double kFlatSlope = 45.0;
 static bool Tilt(float* m, float* view, double degrees)
 {
@@ -523,13 +525,18 @@ static void Reach(const GlobeCamEnv& e, bool farView)
 	if (depth > end) end = (float)depth;
 	e.log("globe camera: the whole globe can be seen, zoom to %.2f instead of %.2f, far plane %.0f", top, s_ownMax, end);
 }
-static double Slope(const GlobeCamEnv& e, double height)
+// The angle for a height of the camera. zoom: 0 at the closest, 1 at the EXE's own farthest, more on the way out to the
+// whole globe, where the camera ends straight above.
+static double Slope(const GlobeCamEnv& e, double height, double& zoom)
 {
-	if (!(s_ownMax > 0) || !(height > 1)) return e.slope;
-	const double top = Mem<float>(e.gvs + GVS_ZOOM_MAX), level = log(height / 50.0) / 0.15;
-	double k = (level - s_ownMax) / (top - s_ownMax);
+	const double low = Mem<float>(e.gvs + GVS_ZOOM_MIN), top = Mem<float>(e.gvs + GVS_ZOOM_MAX);
+	const double own = s_ownMax > 0 ? s_ownMax : top, level = height > 1 ? log(height / 50.0) / 0.15 : low;
+	zoom = own > low ? (level - low) / (own - low) : 1;
+	const double slope = e.slope > 0 ? e.slope : GlobeAngle_At(e.angles, zoom);
+	if (!(s_ownMax > 0) || !(top > own)) return slope;
+	double k = (level - own) / (top - own);
 	k = k < 0 ? 0 : k > 1 ? 1 : k;
-	return e.slope + (90.0 - e.slope) * k * k * (3 - 2 * k);
+	return slope + (90.0 - slope) * k * k * (3 - 2 * k);
 }
 
 void GlobeCam_OnViews(const GlobeCamEnv& e)
@@ -556,6 +563,7 @@ void GlobeCam_OnViews(const GlobeCamEnv& e)
 			Reach(e, false);
 			e.log("globe camera: off");
 		}
+		*e.look = 0;
 		s.on = false;
 		return;
 	}
@@ -599,7 +607,9 @@ void GlobeCam_OnViews(const GlobeCamEnv& e)
 	}
 
 	Reach(e, e.farView);
-	const bool tilted = Tilt(&Mem<float>(e.gvs + VPCAM_GVS_CAMWORLD), e.view0, Slope(e, pos[2]));
+	double zoom;
+	const bool tilted = Tilt(&Mem<float>(e.gvs + VPCAM_GVS_CAMWORLD), e.view0, Slope(e, pos[2], zoom));
+	*e.look = GlobeLook_Pack(atan2((double)back[2], sqrt((double)back[0] * back[0] + (double)back[1] * back[1])) * 180 / GlobeNet::PI, zoom);
 	lx = back[0] / back[2];
 	ly = back[1] / back[2];
 
