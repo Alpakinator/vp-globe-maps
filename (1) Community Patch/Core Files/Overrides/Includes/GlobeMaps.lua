@@ -10,6 +10,94 @@
 GlobeMaps = {};
 
 -------------------------------------------------------------------------------
+-- Start places, resources, natural wonders and city states keep their distances with these helpers of
+-- MapmakerUtilities.lua, which count along the rows of the grid. On a globe the way leads from neighbour to neighbour.
+-------------------------------------------------------------------------------
+local function OnGlobe()
+	return Map.GetGlobeSize and Map.GetGlobeSize() > 0;
+end
+
+-- the cells minR to maxR steps away, nearest first, with their distance
+local function Circle(plot, minR, maxR)
+	if not maxR then minR, maxR = 1, minR; end
+	local found, seen, ring = {}, { [plot:GetPlotIndex()] = true }, { plot };
+	for radius = 1, maxR do
+		local nextRing = {};
+		for _, from in ipairs(ring) do
+			for dir = 0, DirectionTypes.NUM_DIRECTION_TYPES - 1 do
+				local to = Map.PlotDirection(from:GetX(), from:GetY(), dir);
+				if to and not seen[to:GetPlotIndex()] then
+					seen[to:GetPlotIndex()] = true;
+					nextRing[#nextRing + 1] = to;
+					if radius >= minR then found[#found + 1] = { to, radius }; end
+				end
+			end
+		end
+		ring = nextRing;
+	end
+	return found;
+end
+
+-- the smallest rectangle of the grid that holds every cell with this id; the widest empty stretch of columns is left out
+local function Boundaries(id, getId)
+	local W, H = Map.GetGridSize();
+	local column, south, north = {}, H, -1;
+	for i = 0, Map.GetNumPlots() - 1 do
+		local plot = Map.GetPlotByIndex(i);
+		if plot[getId](plot) == id and not Map.IsVoidPlot(plot:GetX(), plot:GetY()) then
+			column[plot:GetX()] = true;
+			south, north = math.min(south, plot:GetY()), math.max(north, plot:GetY());
+		end
+	end
+	if north < 0 then return { 0, -1, 0, -1, 0, 0, false, false }; end
+	local gapStart, gapLength, run = 0, 0, 0;
+	for i = 0, 2 * W - 1 do
+		run = column[i % W] and 0 or run + 1;
+		if run > gapLength and run < W then gapStart, gapLength = i - run + 1, run; end
+	end
+	if gapLength == 0 then return { 0, south, W - 1, north, W, north - south + 1, false, false }; end
+	local west, east = (gapStart + gapLength) % W, (gapStart - 1) % W;
+	return { west, south, east, north, W - gapLength, north - south + 1, east < west, false };
+end
+
+function GlobeMaps.TeachDistances()
+	if GlobeMaps.taught then return; end
+	GlobeMaps.taught = true;
+	local plots, coordinates = Plot_GetPlotsInCircle, Plot_GetPlotCoordinatesInCircle;
+	if plots then
+		function Plot_GetPlotsInCircle(plot, minR, maxR)
+			if not OnGlobe() then return plots(plot, minR, maxR); end
+			local found, i = Circle(plot, minR, maxR), 0;
+			return function()
+				i = i + 1;
+				if found[i] then return found[i][1], found[i][2]; end
+			end;
+		end
+	end
+	if coordinates then
+		function Plot_GetPlotCoordinatesInCircle(plot, minR, maxR)
+			if not OnGlobe() then return coordinates(plot, minR, maxR); end
+			local found, i = Circle(plot, minR, maxR), 0;
+			return function()
+				i = i + 1;
+				if found[i] then return found[i][1]:GetX(), found[i][1]:GetY(), found[i][2]; end
+			end;
+		end
+	end
+	local script = getfenv(1);  -- not _G: a map script has its functions in an environment of its own
+	for name, getId in pairs({ ObtainLandmassBoundaries = "GetArea", GetAreaBoundaries = "GetArea",
+	                           GetLandmassBoundaries = "GetLandmass", GetContinentBoundaries = "GetContinent" }) do
+		local flat = script[name];
+		if flat then
+			script[name] = function(id)
+				if not OnGlobe() then return flat(id); end
+				return Boundaries(id, getId);
+			end;
+		end
+	end
+end
+
+-------------------------------------------------------------------------------
 -- Rivers. A corner is a place where three cells meet; a river runs from corner to corner along the sides of the cells.
 -- Everything here works with neighbours and corners only, so the cuts of the net and the twelve five-sided cells need no
 -- care. Water finds its way from the sea upwards: every corner on land learns its cheapest way down to the sea, where
@@ -179,6 +267,7 @@ function GlobeMaps.Finish()
 		return;
 	end
 	print(string.format("The map is a globe now: GP(%d,0)", n));
+	GlobeMaps.TeachDistances();
 	Map.RecalculateAreas();
 	GlobeMaps.AddRivers();
 	-- flood plains follow rivers, so they are chosen again
