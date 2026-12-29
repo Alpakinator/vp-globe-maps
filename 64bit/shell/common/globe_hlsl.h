@@ -195,7 +195,7 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
         const float3 q = float3(la.x, lb.x, lc.x), qr = q + float3(la.y, lb.y, lc.y), x2 = q + qr;
         const float j = round(((x2.x + x2.y + x2.z) / 3 - 2 * N) / (2 * N));   // the gap nearest the triangle
         const float axis = 2 * j * N + 2 * N;
-        const float room = OVERLAY || LIT ? 0.002 : 0.02;    // a hair over the cut: the two sides' triangles do not meet at the same points; what is seen through (the overlay, water) would show twice
+        const float room = OVERLAY || LIT ? 0.0005 : 0.02;    // a hair over the cut: the two sides' triangles do not meet at the same points; what is seen through (the overlay, water) would show twice
         const bool both = max(max(x2.x, x2.y), x2.z) > axis && min(min(x2.x, x2.y), x2.z) < axis;
         if (max(max(x2.x, x2.y), x2.z) > axis) {
             if (both) { a = place(i[0].POS, j, true); b = place(i[1].POS, j, true); c = place(i[2].POS, j, true); }

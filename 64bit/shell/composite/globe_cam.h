@@ -19,6 +19,7 @@ struct GlobeCamEnv
 	const float* grid;               // sx, sy, height scale, ox, oy
 	uint32_t samplesX, samplesY;
 	int n;                           // the globe's size as the server announced it, 0 flat
+	double slope;                    // how steeply the camera looks down, degrees
 	void (*log)(const char* fmt, ...);
 };
 

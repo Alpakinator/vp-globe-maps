@@ -411,12 +411,45 @@ static void OpenSides(float* side, void (*log)(const char* fmt, ...))
 		if (side[4 * i] != 0 || side[4 * i + 1] != 0 || side[4 * i + 2] != 0) side[4 * i + 3] = 1e7f;
 }
 
+// The EXE looks down at its map at 45 degrees. On a globe that shows much of the ground that curves away, so the camera
+// stands steeper there. The EXE turns and moves the camera it has and never sets the slope again: written once, it stays.
+static const double kFlatSlope = 45.0;
+static bool Tilt(float* m, float* view, double degrees)
+{
+	const double a = degrees * GlobeNet::PI / 180, sn = sin(a), cs = cos(a);
+	if (fabs(m[10] - sn) < 1e-4) return false;
+	const double l = sqrt((double)m[0] * m[0] + (double)m[1] * m[1]);
+	if (!(l > 0.5)) return false;
+	const double rx = m[0] / l, ry = m[1] / l;
+	const double axes[3][3] = { { rx, ry, 0 }, { -ry * sn, rx * sn, cs }, { ry * cs, -rx * cs, sn } };   // right, up, back
+	for (int i = 0; i < 3; ++i)
+		for (int j = 0; j < 3; ++j) { m[i * 4 + j] = (float)axes[i][j]; view[j * 4 + i] = (float)axes[i][j]; }
+	return true;
+}
+
 void GlobeCam_OnViews(const GlobeCamEnv& e)
 {
 	const int n = e.n;
 	if (n < GlobeNet::MIN_N || n > GlobeNet::MAX_N || e.samplesX != 64u * GlobeNet::width(n) || e.samplesY != 64u * (GlobeNet::height(n) + 4))
 	{
-		if (s.on) e.log("globe camera: off");
+		if (s.on)
+		{
+			// the next map may be flat: the EXE's own slope again, over the same place
+			float* const m = &Mem<float>(e.gvs + VPCAM_GVS_CAMWORLD);
+			float* const from[2] = { m + 12, &Mem<float>(e.gvs + GVS_GOAL) };
+			const double ox = m[8] / m[10], oy = m[9] / m[10];
+			if (m[10] > 0.05f && Tilt(m, e.view0, kFlatSlope))
+			{
+				for (int i = 0; i < 2; ++i)
+				{
+					from[i][0] += (float)((m[8] / m[10] - ox) * from[i][2]);
+					from[i][1] += (float)((m[9] / m[10] - oy) * from[i][2]);
+				}
+				for (int c = 0; c < 3; ++c)
+					e.view0[12 + c] = (float)-((double)m[12] * m[c * 4] + (double)m[13] * m[c * 4 + 1] + (double)m[14] * m[c * 4 + 2]);
+			}
+			e.log("globe camera: off");
+		}
 		s.on = false;
 		return;
 	}
@@ -429,7 +462,7 @@ void GlobeCam_OnViews(const GlobeCamEnv& e)
 	float* goal = &Mem<float>(e.gvs + GVS_GOAL);
 	const float* back = &Mem<float>(e.gvs + GVS_BACK);
 	if (!(back[2] > 0.05f)) { s.on = false; return; }        // a view that never meets the ground
-	const double lx = back[0] / back[2], ly = back[1] / back[2];
+	double lx = back[0] / back[2], ly = back[1] / back[2];
 	const double ax = pos[0] - lx * pos[2], ay = pos[1] - ly * pos[2];
 	const double gx = goal[0] - lx * goal[2], gy = goal[1] - ly * goal[2];
 
@@ -459,6 +492,10 @@ void GlobeCam_OnViews(const GlobeCamEnv& e)
 		if (ex * ex + ey * ey > 1e-8 || w <= 1e-6) s.at = Between(s.at, s.goal, k);
 	}
 
+	const bool tilted = Tilt(&Mem<float>(e.gvs + VPCAM_GVS_CAMWORLD), e.view0, e.slope);
+	lx = back[0] / back[2];
+	ly = back[1] / back[2];
+
 	// back to the net: the camera at its point, the goal as far and in the direction it really is
 	double nx, ny;
 	Flat(s.at, nx, ny);
@@ -470,12 +507,12 @@ void GlobeCam_OnViews(const GlobeCamEnv& e)
 		const double te = GlobeNet::dot(s.goal, s.east), tn = GlobeNet::dot(s.goal, s.north), tl = sqrt(te * te + tn * tn);
 		if (tl > 1e-9) { hx += a * te / tl; hy += a * tn / tl; }
 	}
-	if (fabs(nx - ax) > 0.01 || fabs(ny - ay) > 0.01)
+	if (tilted || fabs(nx - ax) > 0.01 || fabs(ny - ay) > 0.01)
 	{
 		pos[0] = (float)(nx + lx * pos[2]);
 		pos[1] = (float)(ny + ly * pos[2]);
 	}
-	if (fabs(hx - gx) > 0.01 || fabs(hy - gy) > 0.01)
+	if (tilted || fabs(hx - gx) > 0.01 || fabs(hy - gy) > 0.01)
 	{
 		goal[0] = (float)(hx + lx * goal[2]);
 		goal[1] = (float)(hy + ly * goal[2]);
