@@ -90,10 +90,10 @@ struct P {
 };
 
 #if LIT
-// One sun, far away, that stands still over the picture. Its light falls the same way on all ground, but where the ground
-// curves away from the middle of the view the sun stands higher or lower there. By the whole curve the far side of a globe
-// would be dark; it goes by a share of it.
-static const float CURVE = 0.35;
+// One sun, far away, that stands still over the picture: its light comes from the same side on all ground in view, and as
+// high as on a flat map. By the globe's own curve it would stand lower and lower toward the far side, which would be dark;
+// CURVE is the share of that which is let through. The game's shallow water is glaring in a light only a little lower.
+static const float CURVE = 0;
 float3 sunward(float3 v, float3 on) {
     const float3 a = cross(cUp.xyz, on);
     const float s = length(a), c = dot(cUp.xyz, on);
