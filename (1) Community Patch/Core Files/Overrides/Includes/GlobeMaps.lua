@@ -256,6 +256,28 @@ function GlobeMaps.AddRivers()
 	print(string.format("Globe: %d rivers with %d edges", rivers, edges));
 end
 
+-------------------------------------------------------------------------------
+-- GenerateMap calls this before the first step. FractalWorld and MultilayeredFractal slide a finished world up or down until
+-- its emptiest rows lie at the top and bottom edge. A globe has no such edge, and what is slid out over one pole would come in
+-- at the other, so a whole world stays where it is. Sliding it east or west only turns the globe.
+-------------------------------------------------------------------------------
+function GlobeMaps.Begin()
+	if not Map.GetPlannedGlobe or Map.GetPlannedGlobe() == 0 then return; end
+	local script = getfenv(1);
+	local gridWidth, gridHeight = Map.GetGridSize();
+	for _, name in ipairs({ "FractalWorld", "MultilayeredFractal" }) do
+		local maker = script[name];
+		local flat = maker and maker.DetermineYShift;
+		if flat then
+			function maker:DetermineYShift(width, height)
+				-- MultilayeredFractal does it for each region it makes; one that is only a part of the world has edges
+				if width and (width < gridWidth or height < gridHeight) then return flat(self, width, height); end
+				return 0;
+			end
+		end
+	end
+end
+
 -- GenerateMap calls this when the land and its features are done
 function GlobeMaps.Finish()
 	local n = Map.GetPlannedGlobe and Map.GetPlannedGlobe() or 0;
