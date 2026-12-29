@@ -94,14 +94,15 @@ def main():
     a = argparse.ArgumentParser()
     a.add_argument('out'); a.add_argument('dumps', nargs='+'); a.add_argument('--title', default=''); a.add_argument('--size', type=int, default=620)
     a = a.parse_args()
-    s, head, gap = a.size, 34, 14
-    names = ['North pole from above', 'South pole from below', 'Equator, one side', 'Equator, other side']
+    s, head, gap = a.size, 62, 14
+    names = ['North pole', 'South pole', 'Side', 'Other side']
     X, Y, Z = np.eye(3)
     views = [(X, Y, Z), (X, -Y, -Z), (Y, Z, X), (-Y, Z, -X)]
     top = 40 if a.title else 0
     img = Image.new('RGB', (4 * s + 5 * gap, top + len(a.dumps) * (s + head + gap)), (18, 18, 18))
     dr = ImageDraw.Draw(img)
     font = ImageFont.load_default(20)
+    small = ImageFont.load_default(max(11, min(18, s // 18)))
     if a.title:
         dr.text((gap, 8), a.title, font=font, fill=(255, 255, 255))
     for n, spec in enumerate(a.dumps):
@@ -109,11 +110,12 @@ def main():
         d, rows = load(path)
         pos = rows[:, 7:10]
         col = colours(d, rows)
+        land = (rows[:, 2] != 3).mean()
         y0 = top + n * (s + head + gap)
+        dr.text((gap, y0 + 6), f'{label}  |  {len(rows):,} cells  |  {land:.0%} land', font=font, fill=(255, 255, 255))
         for k, (name, view) in enumerate(zip(names, views)):
             x0 = gap + k * (s + gap)
-            text = f'{label}: {name}' if k == 0 else name
-            dr.text((x0, y0 + 4), text, font=ImageFont.load_default(min(20, max(8, int(1.75 * s / len(text))))), fill=(230, 230, 230))
+            dr.text((x0 + s / 2, y0 + 44), name, font=small, fill=(190, 190, 190), anchor='mm')
             img.paste(disc(pos, col, *view, s), (x0, y0 + head))
         lat, land = np.degrees(np.arcsin(pos[:, 2])), rows[:, 2] != 3
         belts = [(-90, -75), (-75, -60), (-60, -30), (-30, 30), (30, 60), (60, 75), (75, 90.1)]

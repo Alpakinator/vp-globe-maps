@@ -33,6 +33,7 @@ CvFractal::CvFractal()
 	m_iFracX = -1;
 	m_iFracY = -1;
 	m_bSphere = false;
+	m_bRead = false;
 }
 
 CvFractal::~CvFractal()
@@ -55,6 +56,7 @@ void CvFractal::reset()
 	m_iFracX = -1;
 	m_iFracY = -1;
 	m_bSphere = false;
+	m_bRead = false;
 }
 
 void CvFractal::fracInit(int iNewXs, int iNewYs, int iGrain, CvRandom& random, int iFlags, CvFractal* pRifts, int iFracXExp/*=7*/, int iFracYExp/*=6*/)
@@ -296,6 +298,7 @@ void CvFractal::fracInitInternal(int iNewXs, int iNewYs, int iGrain, CvRandom& r
 
 int CvFractal::getHeight(int iX, int iY)
 {
+	m_bRead = true;
 	int iErrX = 0;
 	int iErrY = 0;
 	int iSum = 0;

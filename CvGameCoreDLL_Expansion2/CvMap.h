@@ -323,6 +323,8 @@ public:
 	// Both answer for the globe itself too, so nobody else needs to know how the cells are stored.
 	bool isRoundWorld(int iGridW, int iGridH) const;
 	bool globeDirection(int iX, int iY, GlobeNet::Vec& kDirection) const;  // false on flat maps and for void plots
+	// the place of the script's flat map that a globe reads for this direction, the world turned by so many columns
+	int flatPlotUnder(const GlobeNet::Vec& kDirection, int iTurned, int iTopLatitude, int iBottomLatitude) const;
 	int plotCell(int iX, int iY) const;     // the globe cell of a plot, -1 for a void plot (globe only)
 	CvPlot* cellPlot(int iCell) const;      // the plot of a globe cell (globe only)
 	bool isVoidPlot(int iX, int iY) const;  // false on flat maps
@@ -441,6 +443,9 @@ public:
 
 	void recalculateAreas();
 	void calculateAreas();
+	// Until a planned globe is one, its poles are the flat map's edges, where nothing meets. A script that counts its continents
+	// must know which of them will be one: joins the areas or the landmasses that touch near a pole of the globe.
+	void joinOverPoles(bool bLandmasses);
 
 	// Landmasses
 	int getNumLandmasses();

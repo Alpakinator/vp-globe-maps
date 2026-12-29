@@ -38,6 +38,7 @@ protected:
 	static int lBuildRidges(lua_State* L);
 
 	//! GC for Fractal instance
+	static int lIsRead(lua_State* L);
 	static int lDestroy(lua_State* L);
 
 	//! Lua equivilant of GetHeight and GetHeightFromPercent.
