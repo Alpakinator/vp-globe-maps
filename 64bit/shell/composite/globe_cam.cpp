@@ -4,6 +4,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "exe_import.h"
 #include "globe_cam.h"
 #include "globe_overlay.h"
 #include "globe_scene.h"
@@ -234,31 +235,10 @@ float* WINAPI Ortho(float* out, float l, float r, float b, float t, float zn, fl
 	return s_ortho(out, l, r, b, t, zn, zf);
 }
 
-DWORD* FindSlot(uintptr_t base, const char* dll, const char* name)
-{
-	const IMAGE_NT_HEADERS* nt = (const IMAGE_NT_HEADERS*)(base + ((const IMAGE_DOS_HEADER*)base)->e_lfanew);
-	const IMAGE_DATA_DIRECTORY& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
-	if (!dir.VirtualAddress) return nullptr;
-	for (const IMAGE_IMPORT_DESCRIPTOR* d = (const IMAGE_IMPORT_DESCRIPTOR*)(base + dir.VirtualAddress); d->Name; ++d)
-	{
-		if (_strnicmp((const char*)(base + d->Name), dll, strlen(dll)) != 0 || !d->OriginalFirstThunk) continue;
-		const DWORD* names = (const DWORD*)(base + d->OriginalFirstThunk);
-		DWORD* slots = (DWORD*)(base + d->FirstThunk);
-		for (int i = 0; names[i]; ++i)
-			if (!IMAGE_SNAP_BY_ORDINAL32(names[i]) && strcmp((const char*)(base + names[i] + 2), name) == 0) return &slots[i];
-	}
-	return nullptr;
-}
-bool Put(DWORD* slot, DWORD value)
-{
-	DWORD old;
-	if (!VirtualProtect(slot, 4, PAGE_READWRITE, &old)) return false;
-	InterlockedExchange((volatile LONG*)slot, (LONG)value);
-	VirtualProtect(slot, 4, old, &old);
-	return true;
-}
-
 }  // namespace
+
+using exe_import::FindSlot;
+using exe_import::Put;
 
 bool GlobeCam_Install(uintptr_t base, void (*log)(const char* fmt, ...))
 {

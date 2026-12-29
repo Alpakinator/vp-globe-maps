@@ -297,7 +297,7 @@ Status Minimap::update(const Inputs& in, bool* changed)
 {
     if (changed) *changed = false;
     if (!inited_) return Status::fail(Err::BadLayout, "minimap: update before init");
-    C5R_TRY(validate(in));
+    C5R_TRY(validate(in, !haveBase_ || in.meshKey == 0 || in.meshKey != meshKey_));
     // the keys: the inputs' C5MM bytes without the ice (compared on its own: the huge save's mesh is 10 MB)
     Inputs k;
     k.panel = in.panel;

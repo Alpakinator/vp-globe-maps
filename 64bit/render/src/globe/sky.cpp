@@ -30,7 +30,11 @@ cbuffer Sky : register(b0) {
     float4 cLook;                   // the low air: how much of it one look straight down meets, how white it is; the light in all air
     float4 cSky;                    // the high air: its scale, how much of it; the blue behind it that hides the stars; its share before the ground
 };
+#if MULTI
+Texture2DMS<float> tDepth : register(t0);      // the world is drawn with several samples to a pixel
+#else
 Texture2D<float> tDepth : register(t0);
+#endif
 struct V { float4 pos : SV_Position; float2 at : TEXCOORD0; };
 V vs(uint i : SV_VertexID) {
     V v;
@@ -59,9 +63,9 @@ float3 stars(float3 d, float grid, float share, float pixel) {
     return tint * (0.25 + 0.75 * n.y * n.y) * saturate(size + 0.5 - off);
 }
 // how much air stands along the ray between two distances, 1: one look straight down; its density falls to a third every
-// `scale` upwards
-float column(float3 o, float3 d, float along, float h2, float from, float to, float scale) {
-    const float R = cEye.w, T = R + 6 * scale;
+// `scale` upwards, from `lift` over the sea on
+float column(float3 o, float3 d, float along, float h2, float from, float to, float scale, float lift) {
+    const float R = cEye.w + lift, T = R + 6 * scale;
     if (h2 >= T * T) return 0;
     const float half_ = sqrt(T * T - h2);
     const float a = max(from, along - half_), b = min(to, along + half_);
@@ -76,9 +80,9 @@ struct Air { float4 light : SV_Target0; float4 kept : SV_Target1; };
 // The air, one scattering, and what it lets through, each for red, green and blue. High air scatters blue first: a long way
 // through it is pale, a shorter one is blue, little of it is dark blue. Low air is what gathers before the ground at the
 // horizon. The game lights all ground alike, so the air has no night.
-Air through(float3 o, float3 d, float along, float h2, float to, bool open) {
-    const float low = column(o, d, along, h2, 0, to, cAir.x);
-    float high = column(o, d, along, h2, 0, to, cSky.x) * cSky.y;
+Air through(float3 o, float3 d, float along, float h2, float to, bool open, float lift) {
+    const float low = column(o, d, along, h2, 0, to, cAir.x, lift);
+    float high = column(o, d, along, h2, 0, to, cSky.x, lift) * cSky.y;
     if (!open) high *= cSky.w;                                          // the sky stands behind the world, not before it
     const float s = dot(d, cSun.xyz);
     const float3 blue = float3(0.085, 0.36, 1) * high;
@@ -105,15 +109,25 @@ float4 space(V v) : SV_Target {
     const float3 o = cEye.xyz + float3(0, 0, cEye.w);
     const float along = -dot(o, d), h2 = dot(o, o) - along * along;
     [branch] if (along <= 0 || h2 >= cEye.w * cEye.w) {
-        const Air a = through(o, d, along, h2, 1e6, true);
+        const Air a = through(o, d, along, h2, 1e6, true, 0);
         c = a.light.rgb + c * (1 - a.kept.rgb);
     }
     return float4(c, 1);
 }
+#if MULTI
+Air air(V v, uint one : SV_SampleIndex) {
+#else
 Air air(V v) {
+    const uint one = 0;
+#endif
     const float3 d = ray(v.at), o = cEye.xyz + float3(0, 0, cEye.w);
     const float R = cEye.w, along = -dot(o, d), h2 = dot(o, o) - along * along;     // nearest approach to the middle
-    const float z = tDepth.Load(int3(v.pos.xy, 0));
+    const float z = 
+#if MULTI
+        tDepth.Load(int2(v.pos.xy), one);
+#else
+        tDepth.Load(int3(v.pos.xy, one));
+#endif
     const bool thing = z > 0 && z < 1, ground = along > 0 && h2 < R * R;
     if (!ground && !thing) discard;                                     // the empty sky: space() has its air
     float to = ground ? along - sqrt(R * R - h2) : 1e6;
@@ -121,7 +135,11 @@ Air air(V v) {
         const float4 at = mul(float4(v.at, z, 1), cUnproj);
         to = min(to, max(dot(at.xyz / at.w - cEye.xyz, d), 0));
     }
-    return through(o, d, along, h2, to, false);
+    // The air lies on the ground there is: what stands higher at the same distance has as much of it before it. Over the
+    // round edge the look goes down to its lowest place first.
+    float lift = 0;
+    if (thing) lift = clamp(to < along ? length(o + d * to) - R : sqrt(h2) - R, 0, 60);
+    return through(o, d, along, h2, to, false, lift);
 }
 )";
 
@@ -134,9 +152,10 @@ template <class T> void rel(T*& p) {
     p = nullptr;
 }
 
-ID3DBlob* compile(const char* entry, const char* target) {
+ID3DBlob* compile(const char* entry, const char* target, bool multi = false) {
+    const D3D_SHADER_MACRO mac[] = {{"MULTI", multi ? "1" : "0"}, {nullptr, nullptr}};
     ID3DBlob *b = nullptr, *e = nullptr;
-    if (FAILED(D3DCompile(kHlsl, sizeof(kHlsl) - 1, "globe_sky.hlsl", nullptr, nullptr, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &b, &e))) rel(b);
+    if (FAILED(D3DCompile(kHlsl, sizeof(kHlsl) - 1, "globe_sky.hlsl", mac, nullptr, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &b, &e))) rel(b);
     rel(e);
     return b;
 }
@@ -145,7 +164,7 @@ ID3DBlob* compile(const char* entry, const char* target) {
 
 struct Sky::Impl {
     ID3D11VertexShader* vs = nullptr;
-    ID3D11PixelShader *space = nullptr, *air = nullptr;
+    ID3D11PixelShader *space = nullptr, *air = nullptr, *airMulti = nullptr;
     ID3D11Buffer* cb = nullptr;
     ID3D11BlendState *solid = nullptr, *over = nullptr;
     ID3D11DepthStencilState* flat = nullptr;
@@ -165,11 +184,11 @@ struct Sky::Impl {
         if (src) {
             D3D11_TEXTURE2D_DESC d;
             src->GetDesc(&d);
-            if (d.Width != of.Width || d.Height != of.Height || d.Format != of.Format) {
+            if (d.Width != of.Width || d.Height != of.Height || d.Format != of.Format || d.SampleDesc.Count != of.SampleDesc.Count) {
                 rel(depth);
                 rel(copy);
                 of = d;
-                const bool can = d.SampleDesc.Count == 1 && d.ArraySize == 1 && d.MipLevels == 1 && (d.Format == DXGI_FORMAT_D32_FLOAT || d.Format == DXGI_FORMAT_R32_TYPELESS);
+                const bool can = d.ArraySize == 1 && d.MipLevels == 1 && (d.Format == DXGI_FORMAT_D32_FLOAT || d.Format == DXGI_FORMAT_R32_TYPELESS);
                 ID3D11Device* dev = nullptr;
                 ctx->GetDevice(&dev);
                 if (can && dev) {
@@ -179,8 +198,8 @@ struct Sky::Impl {
                     d.CPUAccessFlags = d.MiscFlags = 0;
                     D3D11_SHADER_RESOURCE_VIEW_DESC s = {};
                     s.Format = DXGI_FORMAT_R32_FLOAT;
-                    s.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-                    s.Texture2D.MipLevels = 1;
+                    s.ViewDimension = d.SampleDesc.Count > 1 ? D3D11_SRV_DIMENSION_TEXTURE2DMS : D3D11_SRV_DIMENSION_TEXTURE2D;
+                    if (d.SampleDesc.Count == 1) s.Texture2D.MipLevels = 1;
                     if (FAILED(dev->CreateTexture2D(&d, nullptr, &copy)) || FAILED(dev->CreateShaderResourceView(copy, &s, &depth))) rel(copy);
                 }
                 rel(dev);
@@ -198,15 +217,17 @@ struct Sky::Impl {
         ID3D11Device* dev = nullptr;
         ctx->GetDevice(&dev);
         if (!dev) return false;
-        ID3DBlob *v = compile("vs", "vs_5_0"), *s = compile("space", "ps_5_0"), *a = compile("air", "ps_5_0");
-        if (v && s && a) {
+        ID3DBlob *v = compile("vs", "vs_5_0"), *s = compile("space", "ps_5_0"), *a = compile("air", "ps_5_0"), *m = compile("air", "ps_5_0", true);
+        if (v && s && a && m) {
             dev->CreateVertexShader(v->GetBufferPointer(), v->GetBufferSize(), nullptr, &vs);
             dev->CreatePixelShader(s->GetBufferPointer(), s->GetBufferSize(), nullptr, &space);
             dev->CreatePixelShader(a->GetBufferPointer(), a->GetBufferSize(), nullptr, &air);
+            dev->CreatePixelShader(m->GetBufferPointer(), m->GetBufferSize(), nullptr, &airMulti);
         }
         rel(v);
         rel(s);
         rel(a);
+        rel(m);
         D3D11_BUFFER_DESC bd = {};
         bd.ByteWidth = sizeof(Constants);
         bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
@@ -231,7 +252,7 @@ struct Sky::Impl {
         r.DepthClipEnable = TRUE;
         dev->CreateRasterizerState(&r, &raster);
         dev->Release();
-        return ready = vs && space && air && cb && solid && over && flat && raster;
+        return ready = vs && space && air && airMulti && cb && solid && over && flat && raster;
     }
 
     void draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv, unsigned w, unsigned h, bool back) {
@@ -264,6 +285,7 @@ struct Sky::Impl {
         c.air[2] = 2.0f / static_cast<float>(h);
         LayerScope layer(Layer::Off);
         ctx->UpdateSubresource(cb, 0, nullptr, &c, 0, 0);
+        if (!back) ctx->OMSetRenderTargets(0, nullptr, nullptr);      // the depth is copied, so it may not be in use
         ID3D11ShaderResourceView* z = back ? nullptr : depthNow(ctx, dsv);
         ctx->OMSetRenderTargets(1, &rtv, nullptr);
         ctx->PSSetShaderResources(0, 1, &z);
@@ -279,7 +301,7 @@ struct Sky::Impl {
         ctx->DSSetShader(nullptr, nullptr, 0);
         ctx->GSSetShader(nullptr, nullptr, 0);
         ctx->VSSetShader(vs, nullptr, 0);
-        ctx->PSSetShader(back ? space : air, nullptr, 0);
+        ctx->PSSetShader(back ? space : z && of.SampleDesc.Count > 1 ? airMulti : air, nullptr, 0);
         ctx->VSSetConstantBuffers(0, 1, &cb);
         ctx->PSSetConstantBuffers(0, 1, &cb);
         ctx->Draw(3, 0);
@@ -288,7 +310,7 @@ struct Sky::Impl {
     }
 
     ~Impl() {
-        rel(depth); rel(copy); rel(vs); rel(space); rel(air); rel(cb); rel(solid); rel(over); rel(flat); rel(raster);
+        rel(depth); rel(copy); rel(vs); rel(space); rel(air); rel(airMulti); rel(cb); rel(solid); rel(over); rel(flat); rel(raster);
     }
 };
 

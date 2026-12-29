@@ -17,6 +17,7 @@ namespace globe {
 enum class Layer {
     Ground,   // cut along the net's edges
     Seam,     // only the strip beyond the cuts, laid over the other side; programs made for it only (lit.h)
+    Ice,      // cut too, but each side goes on a little beyond the cut and sinks into the sea there
     Object,   // whole, wherever its corners are
     Off       // not in the world (screen space)
 };
@@ -52,6 +53,7 @@ private:
 const char* netShader();
 
 void setLayer(Layer l);
+void setSea(float height);   // the sea's height in the world, for Layer::Ice; from the next begin() on
 // The sampler of the game's shadow map on a globe: the map covers the flat view only and ends in no shadow. Null: the own.
 ID3D11SamplerState* shadowSampler();
 struct LayerScope {

@@ -325,7 +325,7 @@ Status computeWaterFrame(const FrameInputs& in, uint8_t out[kWaterFrameBytes]) {
     copy(0x130, 0xB8, 4);
     if (globe::on()) {   // all ground curves away into the glare of the low sky light: less of it, and a softer sun
         for (uint32_t i = 0; i < 3; ++i) {
-            put1(out, 0x100 + 4 * i, f.get(0x70 + 4 * i) * 0.30f);
+            put1(out, 0x100 + 4 * i, f.get(0x70 + 4 * i) * 0.10f);
             put1(out, 0x110 + 4 * i, f.get(0x80 + 4 * i) * 0.07f);
         }
     }

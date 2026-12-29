@@ -86,7 +86,7 @@ float4 ps(V i) : SV_Target {
 
 // The game's own filter over the materials' heights; its normal maps count x to the west.
 float4 relief(V i) : SV_Target {
-    const float2 uv = float2(i.pos.xy) * cPage.xy, t = normalize(i.turn);
+    const float2 uv = float2(i.pos.xy) * cPage.xy;
     float3 a, b, c;    // the rows above, through and below
     a.x = tHeight.SampleLevel(sWrap, uv + cPage.xy * float2(-1, -1), 0).r;
     a.y = tHeight.SampleLevel(sWrap, uv + cPage.xy * float2(0, -1), 0).r;
@@ -98,7 +98,9 @@ float4 relief(V i) : SV_Target {
     c.z = tHeight.SampleLevel(sWrap, uv + cPage.xy * float2(1, 1), 0).r;
     const float x = (a.x + 2 * b.x + c.x - a.z - 2 * b.z - c.z) * cPage.z * -1;
     const float y = (a.x + 2 * a.y + a.z - c.x - 2 * c.y - c.z) * cPage.z;
-    const float3 n = normalize(float3(x * t.x + y * t.y, y * t.x - x * t.y, 4));
+    // Not turned to north as the ground is: a material has a grain, and light across the grain is darker than light along
+    // it (snow by a seventh), so turned, one snow field had two brightnesses with a straight line where the net is cut.
+    const float3 n = normalize(float3(x, y, 4));
     return float4(n * 0.5 + 0.5, 0);
 }
 )";

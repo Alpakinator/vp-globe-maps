@@ -65,6 +65,7 @@
 #include "fow_models.h"      // ticket 0339: the server's fog mask behind the white handle for the EXE's model draws
 #include "unit_filter.h"     // epic 0040, issue 4752: the unit-draw filter (the EXE's pass-0 unit draws dropped while the server draws units)
 #include "globe_cam.h"
+#include "file_watch.h"
 #include "globe_stack.h"
 #include "globe_overlay.h"
 #include "globe_scene.h"
@@ -1285,6 +1286,7 @@ static void CamValidate()
 		Log("camera: EXE image at 0x%08X%s: %s, %d byte patterns match - camera read enabled (delta 0x%08X)",
 			base, fake ? " (VPSHELL_EXE_BASE: a test host's fake image)" : "", VpExeBuildLabel(build), kVPCamNumSigs, base - VPEXE_IMAGE_BASE);
 		GlobeStack_Install(g_exeBase, (const volatile float*)CamA(VPCAM_VA_PERIOD), Log);
+		if (!fake) FileWatch_Install(g_exeBase, Log);
 	}
 	else
 		Log("camera: REFUSED: image at 0x%08X%s: %s - the camera is never read in this process", base, fake ? " (VPSHELL_EXE_BASE)" : "", why);
@@ -1612,7 +1614,25 @@ static void GlobeOnViews()
 		GlobeCamEnv e = { gvs, (float*)CamA(VPCAM_VA_VIEW), (const float*)CamA(VPCAM_VA_PROJ), (const float*)(grid + VPCAM_GRID_SX),
 			CamRd<uint32_t>(grid + VPCAM_GRID_SAMPLES_X), CamRd<uint32_t>(grid + VPCAM_GRID_SAMPLES_Y), n, (globe & VPSHELL_GLOBE_FAR) != 0,
 			GlobeAngles_Unpack(g_hdr->globeAngles), g_cfg.globeSlope, &g_hdr->globeLook, Log, IconScale_OnProject };
+		// Near the net's edge the EXE has copies of its view, one map width to a side. They move with the view, or the
+		// camera is refused as inconsistent and the world's picture stands still while the camera moves there.
+		const uint32_t views = CamRd<uint32_t>(CamA(VPCAM_VA_NUMVIEWS));
+		const float period = CamRd<float>(CamA(VPCAM_VA_PERIOD));
+		float side[4] = {};
+		for (uint32_t i = 1; i < views && i < 4; ++i)
+		{
+			const float* v = e.view0 + 16 * i;
+			float d = 0;
+			for (int c = 0; c < 3; ++c) d += (v[12 + c] - e.view0[12 + c]) * e.view0[c];
+			side[i] = d < 0 ? -period : period;
+		}
 		GlobeCam_OnViews(e);
+		for (uint32_t i = 1; i < views && i < 4 && GlobeCam_On(); ++i)
+		{
+			float* v = e.view0 + 16 * i;
+			memcpy(v, e.view0, 64);
+			for (int c = 0; c < 4; ++c) v[12 + c] += side[i] * e.view0[c];
+		}
 		GlobeOverlayWindow w;
 		double px = 0, py = 0, fx = 0, fy = 0;
 		GlobeCam_OverlayWindow(w, px, py, fx, fy);

@@ -20,6 +20,7 @@
 #include "c5r/shaders/reflect.h"
 #include "c5r/shaders/shadersection.h"
 #include "c5r/terrainsets/lean.h"
+#include "c5r/globe/bend.h"
 #include "c5r/globe/globe.h"
 #include "c5r/globe/lit.h"
 #include "c5r/water/water.h"
@@ -754,6 +755,7 @@ Status Renderer::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3
     Impl& p = *p_;
     const bool round = globe::on();   // a globe has no side copies, and its ground in view comes from all over the net
     const uint32_t copies = in.wrapX && !round ? 3u : 1u;
+    globe::setSea(p.fields.get(field::kWaterHeight));
     // every IceFrame first: a bad input draws nothing
     std::vector<std::vector<uint8_t>> frames(copies, std::vector<uint8_t>(kIceFrameBytes, 0));
     for (uint32_t k = 0; k < copies; ++k) C5R_TRY(computeIceFrame(p.fields, in, k, frames[k].data()));
