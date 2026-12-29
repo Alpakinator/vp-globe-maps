@@ -291,23 +291,25 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
 static const char kShadow[] = R"(
 float2 mirror(float2 p, bool north) { return north ? p : float2(-p.x, 3 * cLatInt.z - p.y); }
 
+// one way out: Microsoft's compiler takes a place that comes from several for one that may be missing
 float2 unfold(float2 at, float2 mid) {
     const float N = cLatInt.z;
     const float2 t = cLatInt.xy + cLat.xy;
-    if (t.y > 2 * N || t.y < N) {
-        const bool north = t.y > 2 * N;
-        const float2 m = mirror(mid, north), h = mirror(t, north);
-        if (m.y > 2 * N) {
-            const float k = floor((2 * m.x + m.y - 2 * N) / (2 * N)), own = floor((2 * h.x + h.y - 2 * N) / (2 * N));
-            float d = k - own;
-            d -= 5 * round(d / 5);
-            float2 v = mirror(at, north) - float2(k * N, 3 * N);
-            [loop] for (int i = 0; i < 2 && d > 0.5; i++) { turnCCW(v); d--; }
-            [loop] for (int j = 0; j < 2 && d < -0.5; j++) { turnCW(v); d++; }
-            return mirror(v + float2(own * N, 3 * N), north);
+    const bool north = t.y > 2 * N;
+    const float2 m = mirror(mid, north), h = mirror(t, north);
+    float2 to = at + float2(5 * N * round((t.x + 0.5 * t.y - mid.x - 0.5 * mid.y) / (5 * N)), 0);
+    if ((north || t.y < N) && m.y > 2 * N) {
+        const float k = floor((2 * m.x + m.y - 2 * N) / (2 * N)), own = floor((2 * h.x + h.y - 2 * N) / (2 * N));
+        float d = k - own;
+        d -= 5 * round(d / 5);
+        float2 v = mirror(at, north) - float2(k * N, 3 * N);
+        [unroll] for (int i = 0; i < 2; i++) {
+            if (d > 0.5) { turnCCW(v); d--; }
+            else if (d < -0.5) { turnCW(v); d++; }
         }
+        to = mirror(v + float2(own * N, 3 * N), north);
     }
-    return at + float2(5 * N * round((t.x + 0.5 * t.y - mid.x - 0.5 * mid.y) / (5 * N)), 0);
+    return to;
 }
 
 // Around a pole the unfolded net has an opening of a sixth, and each piece has copies of the tiles past its edges. Up to
