@@ -19,6 +19,7 @@
 // When an answer is exact (the generation rule) [C on the pin: the map's size, wrap and plot array change only in
 // CvMap::init / reset / uninit / Read, reached from CvGame's init and the engine's map and game calls; no Lua function of
 // the DLL reaches them (grep of CvGameCoreDLL_Expansion2/Lua for init, reset, uninit, read of the map: none)]:
+//   - Globe maps: Map.BecomeGlobe does change the neighbours, so the generation moves around a call of it (kMoves).
 //   - DLL code runs only while the EXE waits in a call into the server. A Lua call (kRt_LuaCall, kRt_LuaSweep, and the
 //     Lua bookkeeping calls kRt_LuaRelease and kRt_LuaDescribeType) never changes the map; any other call into the
 //     server (an engine call: ICvGame2::Init, a load, the map's Init, World Builder, ...) may.
@@ -46,7 +47,8 @@ enum Kind
 	kNone = 0,
 	kDims = 1,
 	kCoords = 2,
-	kPlotSelf = 3
+	kPlotSelf = 3,
+	kMoves = 4  // globe maps: the one Lua function that changes the map's structure; never answered here
 };
 
 inline Kind KindOfName(const char* name)
@@ -62,6 +64,7 @@ inline Kind KindOfName(const char* name)
 	         {"Map.PlotDirection", kCoords},
 	         {"Map.PlotXYWithRangeCheck", kCoords},
 	         {"Map.GetPlotByIndex", kCoords},
+	         {"Map.BecomeGlobe", kMoves},
 	         {"Plot.GetX", kPlotSelf},
 	         {"Plot.GetY", kPlotSelf},
 	         {"Plot.GetIndex", kPlotSelf}};
@@ -80,11 +83,13 @@ struct Gen
 
 // The methods that never change the map (the Lua crossings and their bookkeeping): vp_wire.h's values, repeated here
 // so that this header needs no proxy include (proxy/tests/mapanswer checks them against vp_wire.h).
+// Ticket 5605: + kRt_LuaCallLean (a kRt_LuaCall in a fixed record; it never reaches EngineCall either, its send path
+// in proxy_rt.cpp skips the engine-call scope, but a method that is a Lua call must be one here too).
 const uint32_t kRtLuaDescribeType = 0xFFF00011u, kRtLuaCall = 0xFFF00012u, kRtLuaRelease = 0xFFF00014u,
-               kRtLuaSweep = 0xFFF00015u;
+               kRtLuaSweep = 0xFFF00015u, kRtLuaCallLean = 0xFFF00016u;
 inline bool IsLuaMethod(uint32_t m)
 {
-	return m == kRtLuaCall || m == kRtLuaSweep || m == kRtLuaRelease || m == kRtLuaDescribeType;
+	return m == kRtLuaCall || m == kRtLuaSweep || m == kRtLuaRelease || m == kRtLuaDescribeType || m == kRtLuaCallLean;
 }
 
 // An engine call is sent (begin = true) or has returned (begin = false); `mine` is this thread's own count.
