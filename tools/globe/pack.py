@@ -5,9 +5,9 @@ PARTS_DIR holds the built programs of the 64-bit patch. OUT_DIR/<mod folder> is 
 import hashlib, re, shutil, subprocess, sys
 from pathlib import Path
 
-MADE_FOR = '0.1b9h3'
-COMMIT = '27ff3693a29a572ec31d1f96c1fa042b9eacd459'
-START = 'a18b89d'  # this repository's first commit: the source of COMMIT, unchanged
+MADE_FOR = '0.1b10'
+COMMIT = '702d8704cc1eb819b8ff7de647cb22f895df8ecc'
+START = '12ce879'  # where the source of COMMIT, unchanged, came into this repository
 VERSION = 1
 NAME = 'Globe Maps'
 MOD_ID = '6a3c1f52-9d0e-4b7a-8c41-2f5be07d93a6'
