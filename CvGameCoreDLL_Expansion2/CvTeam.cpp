@@ -1000,7 +1000,7 @@ void CvTeam::UpdateXPFromExploration()
 		return;
 
 	// Add XP to all units of this team
-	int iTotalPlots = GC.getMap().numPlots();
+	int iTotalPlots = GC.getMap().numWorldPlots();
 	const CivsList& veMembers = getPlayers();
 	for (CivsList::const_iterator it = veMembers.begin(); it != veMembers.end(); ++it)
 	{
@@ -6174,6 +6174,13 @@ void CvTeam::ChangeNumRevealedPlots(int iChange)
 {
 	m_iNumRevealedPlots += iChange;
 	ASSERT(m_iNumRevealedPlots >= 0 && m_iNumRevealedPlots <= GC.getMap().numPlots());
+}
+
+/// After loading a globe: void plots that an older version revealed do not count
+void CvTeam::SetNumRevealedPlotsFromMap(int iCount)
+{
+	m_iMaxNumRevealedPlots = max(iCount, m_iMaxNumRevealedPlots - max(0, m_iNumRevealedPlots - iCount));
+	m_iNumRevealedPlots = iCount;
 }
 
 int CvTeam::GetMaxNumRevealedPlots() const

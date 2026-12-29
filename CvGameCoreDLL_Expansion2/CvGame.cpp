@@ -2074,7 +2074,7 @@ void CvGame::DoCacheMapScoreMod()
 		iBaseNumTiles *= kWorldInfo.getGridHeight();
 	}
 
-	int iNumTilesOnThisMap = GC.getMap().numPlots();
+	int iNumTilesOnThisMap = GC.getMap().numWorldPlots();
 
 	int iScoreMod = 100 * iBaseNumTiles / iNumTilesOnThisMap;
 
@@ -5806,7 +5806,7 @@ bool CvGame::circumnavigationAvailable() const
 		return false;
 	}
 
-	const int iPlots = kMap.getGlobe() != NULL ? kMap.getGlobe()->numCells() : kMap.numPlots();	// a globe's grid has places without a cell
+	const int iPlots = kMap.numWorldPlots();
 	if(kMap.getLandPlots() > ((iPlots * 2) / 3))
 	{
 		return false;

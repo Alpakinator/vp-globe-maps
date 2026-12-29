@@ -10862,7 +10862,7 @@ void CvCity::addProductionExperience(CvUnit* pUnit, bool bHalveXP, UnitCreationR
 		}
 
 		// XP from exploration
-		int iExplorationXPTimes100 = pUnit->getUnitInfo().GetXPFromExploration() * 100 * GET_TEAM(pUnit->getTeam()).GetMaxNumRevealedPlots() / GC.getMap().numPlots();
+		int iExplorationXPTimes100 = pUnit->getUnitInfo().GetXPFromExploration() * 100 * GET_TEAM(pUnit->getTeam()).GetMaxNumRevealedPlots() / GC.getMap().numWorldPlots();
 		if (iExplorationXPTimes100 != 0)
 		{
 			iExplorationXPTimes100 /= (bHalveXP ? 2 : 1);

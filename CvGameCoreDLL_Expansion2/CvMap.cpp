@@ -1793,9 +1793,56 @@ void CvMap::setGlobeRiverEdge(CvPlot* pPlot, DirectionTypes eDirection, bool bRi
 	}
 }
 
+void CvMap::clearVoidPlots()
+{
+	if (!m_pGlobe)
+		return;
+	for (int iPlot = 0; iPlot < numPlots(); iPlot++)
+	{
+		CvPlot* pPlot = plotByIndexUnchecked(iPlot);
+		if (!isVoidPlot(pPlot))
+			continue;
+		const int iArea = pPlot->getArea();
+		const int iLandmass = pPlot->getLandmass();
+		const int iContinent = pPlot->getContinent();
+		pPlot->clearVoid();
+		// older saves gave each void plot an area, a landmass (a lake) and a continent of its own
+		if (iArea != -1)
+			m_areas.Remove(iArea);
+		if (iLandmass != -1)
+			m_landmasses.Remove(iLandmass);
+		if (iContinent != -1)
+			m_continents.Remove(iContinent);
+	}
+}
+
+void CvMap::recountRevealedPlots()
+{
+	if (!m_pGlobe)
+		return;
+	for (int iTeam = 0; iTeam < MAX_TEAMS; iTeam++)
+	{
+		int iRevealed = 0;
+		for (int iPlot = 0; iPlot < numPlots(); iPlot++)
+			if (plotByIndexUnchecked(iPlot)->isRevealed((TeamTypes)iTeam))
+				iRevealed++;
+		GET_TEAM((TeamTypes)iTeam).SetNumRevealedPlotsFromMap(iRevealed);
+	}
+}
+
 bool CvMap::isVoidPlot(int iX, int iY) const
 {
 	return m_pGlobe != NULL && m_pGlobe->cellAtStorage(iX, iY) < 0;
+}
+
+bool CvMap::isVoidPlot(const CvPlot* pPlot) const
+{
+	return m_pGlobe != NULL && m_pGlobe->cellAtStorage(pPlot->getX(), pPlot->getY()) < 0;
+}
+
+int CvMap::numWorldPlots() const
+{
+	return m_pGlobe ? m_pGlobe->numCells() : m_iGridSize;
 }
 
 //	--------------------------------------------------------------------------------
@@ -2211,7 +2258,7 @@ CvPlot* CvMap::syncRandPlot(int iFlags, int iArea, int iMinUnitDistance, int iTi
 
 		ASSERT(pTestPlot != NULL, "TestPlot is not assigned a valid value");
 
-		if(!pTestPlot)
+		if(!pTestPlot || isVoidPlot(pTestPlot))
 			continue;
 
 		if((iArea == -1) || (pTestPlot->getArea() == iArea))
@@ -2936,6 +2983,7 @@ void CvMap::Read(FDataStream& kStream)
 
 	CvStreamLoadVisitor serialVisitor(kStream);
 	Serialize(*this, serialVisitor);
+	clearVoidPlots();
 
 	setup();
 
@@ -3004,7 +3052,7 @@ void CvMap::calculateAreas()
 		CvPlot* pLoopPlot = plotByIndexUnchecked(iI);
 		ASSERT(pLoopPlot != NULL, "plotByIndexUnchecked returned null - invalid plot index");
 		//ignore plots which are already assigned
-		if(pLoopPlot->getArea() != -1) 
+		if(pLoopPlot->getArea() != -1 || isVoidPlot(pLoopPlot)) 
 			continue;
 
 		//use flag for "wide connection"
@@ -3032,7 +3080,7 @@ void CvMap::calculateAreas()
 		CvPlot* pLoopPlot = plotByIndexUnchecked(iI);
 		ASSERT(pLoopPlot != NULL, "plotByIndexUnchecked returned null - invalid plot index");
 		//ignore plots which are already assigned
-		if(pLoopPlot->getArea() != -1) 
+		if(pLoopPlot->getArea() != -1 || isVoidPlot(pLoopPlot)) 
 			continue;
 
 		//use flag for "single connection"
@@ -3748,7 +3796,7 @@ void CvMap::calculateLandmasses()
 	for(int iI = 0; iI < numPlots(); iI++)
 	{
 		pLoopPlot = plotByIndexUnchecked(iI);
-		if(pLoopPlot->getLandmass() == -1)
+		if(pLoopPlot->getLandmass() == -1 && !isVoidPlot(pLoopPlot))
 		{
 			pLandmass = addLandmass();
 			pLandmass->init(pLandmass->GetID(), pLoopPlot->isWater());
@@ -3814,7 +3862,7 @@ void CvMap::recalculateContinents()
 	for (int iI = 0; iI < numPlots(); iI++)
 	{
 		pLoopPlot = plotByIndexUnchecked(iI);
-		if (pLoopPlot->getContinent() == -1)
+		if (pLoopPlot->getContinent() == -1 && !isVoidPlot(pLoopPlot))
 		{
 			pContinent = addContinent();
 			pContinent->init(pContinent->GetID(), !pLoopPlot->isDeepWater());
@@ -3922,6 +3970,9 @@ void CvMap::CalculateRivers()
 	{
 		pLoopPlot = plotByIndexUnchecked(iI);
 
+		if (isVoidPlot(pLoopPlot))
+			continue;
+
 		if (pLoopPlot->isLake())
 		{
 			if (pLoopPlot->GetRiverID(DIRECTION_NORTHEAST) == -1)
@@ -4011,7 +4062,9 @@ int CvMap::GetTerrainPlotCount(TerrainTypes eTerrain) const
 {
 	PRECONDITION(eTerrain > NO_TERRAIN, "eTerrain is expected to be non-negative (invalid Index)");
 	PRECONDITION(eTerrain < NUM_TERRAIN_TYPES, "eTerrain is expected to be within maximum bounds (invalid Index)");
-	return m_viTerrainPlotCounts[eTerrain];
+	// the void plots of a globe are ocean in the grid, but not in the world
+	const int iVoid = eTerrain == TERRAIN_OCEAN ? numPlots() - numWorldPlots() : 0;
+	return m_viTerrainPlotCounts[eTerrain] - iVoid;
 }
 
 void CvMap::ChangeTerrainPlotCount(TerrainTypes eTerrain, int iChange)
