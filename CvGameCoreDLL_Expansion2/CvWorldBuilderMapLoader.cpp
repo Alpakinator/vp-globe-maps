@@ -2014,7 +2014,15 @@ int CvWorldBuilderMapLoader::GetMapPreview(lua_State* L)
 			}
 		}
 
-		lua_createtable(L, 0, 8);
+		lua_createtable(L, 0, 10);
+
+		lua_pushstring(L, "Width");
+		lua_pushinteger(L, sg_kTempMap.GetWidth());
+		lua_rawset(L, -3);
+
+		lua_pushstring(L, "Height");
+		lua_pushinteger(L, sg_kTempMap.GetHeight());
+		lua_rawset(L, -3);
 
 		lua_pushstring(L, "MapSize");
 		lua_pushinteger(L, eWorldSize);
