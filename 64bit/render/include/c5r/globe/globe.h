@@ -70,5 +70,10 @@ bool onCopy(float x, float y);
 // right place on the globe. False when they are more than 16 steps apart (dx, dy unchanged).
 bool wayTo(int x0, int y0, int x1, int y1, float& dx, float& dy);
 
+// How the ground at a sample of the height field is turned against north: a flat direction (x, y) is
+// (x c - y s, x s + y c) to the east and to the north. For what is lit before it is drawn: the pieces of the net then take
+// the sun from the same side. False on a flat map (c = 1, s = 0).
+bool groundTurn(const heightfield::HeightGrid& g, double sampleX, double sampleY, float& c, float& s);
+
 }  // namespace globe
 }  // namespace c5r
