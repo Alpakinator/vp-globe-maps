@@ -4,6 +4,7 @@
 // programs are read from the player's EXE and the cloud textures from the player's install at run time; nothing of
 // either is in this file.
 #include <c5r/fow/fow.h>
+#include <c5r/globe/globe.h>
 
 #include <windows.h>
 #include <d3d11.h>
@@ -420,7 +421,14 @@ Status CloudRenderer::draw(ID3D11DeviceContext* ctx, const CloudInput& in, Cloud
     uint32_t cullDropped = 0;
     for (uint32_t v = 0; v < g.numViews; ++v) {
         const View& vw = g.views[v];
-        C5R_TRY(planeBlocks(vw.viewProj, w, work[v].blocks));
+        if (globe::on()) {   // blocks from all over the map; the hidden ones are left out below
+            work[v].blocks[0] = 0;
+            work[v].blocks[1] = W;
+            work[v].blocks[2] = -1;
+            work[v].blocks[3] = H + 1;
+        } else {
+            C5R_TRY(planeBlocks(vw.viewProj, w, work[v].blocks));
+        }
         work[v].cullFirst = static_cast<uint32_t>(p->cullWorld.size() / 16);
         int x0, x1, y0, y1;   // inclusive-exclusive loop bounds
         bool fromFootprint = vw.x1 <= vw.x0;
@@ -435,7 +443,7 @@ Status CloudRenderer::draw(ID3D11DeviceContext* ctx, const CloudInput& in, Cloud
         for (int gx = x0; gx < x1; ++gx)
             for (int gy = y0; gy < y1; ++gy) {
                 if (gx < 0 || gx >= W || gy < 0 || gy >= H) continue;
-                if (!p->flags[static_cast<size_t>(gy) * W + gx]) continue;
+                if (globe::on() || !p->flags[static_cast<size_t>(gy) * W + gx]) continue;   // on a globe their depth would not bend
                 float hw[2];
                 hexToWorldXY(w, gx, gy, hw);
                 const float cx = w.sx * kHalf + hw[0];
@@ -522,11 +530,13 @@ Status CloudRenderer::draw(ID3D11DeviceContext* ctx, const CloudInput& in, Cloud
                 const ViewWork& vw = work[v];
                 const float* vpm = g.views[v].viewProj;
                 std::vector<float> quads;   // world matrices in block order (bx outer, by inner), at most kPlaneCap
-                for (int bx = vw.blocks[0]; bx < vw.blocks[1] && quads.size() < kPlaneCap * 16; ++bx)
-                    for (int by = vw.blocks[2]; by < vw.blocks[3] && quads.size() < kPlaneCap * 16; ++by) {
+                const size_t cap = globe::on() ? static_cast<size_t>(W) * (H + 2) * 16 : kPlaneCap * 16;
+                for (int bx = vw.blocks[0]; bx < vw.blocks[1] && quads.size() < cap; ++bx)
+                    for (int by = vw.blocks[2]; by < vw.blocks[3] && quads.size() < cap; ++by) {
                         const float hx = w.sx * kHalf, hy = w.sy * kHalf;
                         const float cx = (static_cast<float>(bx * 64) * w.sx + hx) + w.minX;
                         const float cy = (static_cast<float>(by * 64) * w.sy + hy) + w.minY;
+                        if (globe::on() && globe::boxHidden(cx - 32, cx + 32, cy - 32, cy + 32, 0, kPlaneHeight[plane])) continue;
                         float m[16];
                         quadWorld(hx, hy, cx, cy, kPlaneHeight[plane], m);
                         quads.insert(quads.end(), m, m + 16);
