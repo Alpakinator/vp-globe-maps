@@ -84,6 +84,7 @@ public:
 
 	// --- geometry (for the renderer, map generation and soft heuristics; never for rule decisions)
 	void position(int iCell, double& x, double& y, double& z) const;  // unit vector
+	void positionAt(double fColumn, double fRow, double& x, double& y, double& z) const;  // the same for any point of the storage grid
 	int latitude(int iCell) const { return m_aiLatitude[iCell]; }      // whole degrees, -90..90
 	int longitude(int iCell) const { return m_aiLongitude[iCell]; }    // whole degrees, -180..179
 

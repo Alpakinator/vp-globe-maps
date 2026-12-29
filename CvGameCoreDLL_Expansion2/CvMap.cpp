@@ -1413,7 +1413,8 @@ void CvMap::globePlotsInView(double fX, double fY, const GlobeView& kView, std::
 	}
 
 	// the globe touches the flat world at the point looked at, north up, as the globe's camera has it
-	const GlobeNet::Vec kUp = GlobeNet::toSphere(iN, fX - fY * 0.5, fY - GlobeNet::MARGIN);
+	GlobeNet::Vec kUp;
+	m_pGlobe->positionAt(fX, fY, kUp.x, kUp.y, kUp.z);
 	GlobeNet::Vec kEast = GlobeNet::vec(-kUp.y, kUp.x, 0);
 	kEast = GlobeNet::dot(kEast, kEast) < 1e-16 ? GlobeNet::vec(0, 1, 0) : GlobeNet::unit(kEast);
 	const GlobeNet::Vec kNorth = GlobeNet::cross(kUp, kEast);
