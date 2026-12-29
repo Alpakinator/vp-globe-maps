@@ -323,6 +323,11 @@ public:
 	bool ghostNearNet(int iPlotIndex) const;  // at most two steps from a real cell
 	int firstGhost(int iPlotIndex) const { return m_viGhostFirst.empty() ? -1 : m_viGhostFirst[iPlotIndex]; }
 	int nextGhost(int iPlotIndex) const { return m_viGhostNext[iPlotIndex]; }
+	// The storage plot where pFar is seen by someone walking on from pNear: pFar itself, or its ghost where a cut lies
+	// between them. pFar too when they are more than four steps apart.
+	CvPlot* seenFrom(const CvPlot* pNear, CvPlot* pFar) const;
+	// Before the engine plays a combat: brings the two sides together on its flat ground when a cut lies between them.
+	void showCombatTogether(CvCombatInfo& kInfo) const;
 	CvPlot* gridNeighbor(int iX, int iY, DirectionTypes eDirection) const;  // the grid's own neighbour, void plots included
 	static void SetPendingGlobe(int iN);
 	static int GetPendingGlobe();

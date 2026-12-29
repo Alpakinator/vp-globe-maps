@@ -3705,6 +3705,7 @@ CvUnitCombat::ATTACK_RESULT CvUnitCombat::Attack(CvUnit& kAttacker, CvPlot& targ
 				}
 				kCombatInfo.setVisualizeCombat(isTargetVisibleToActivePlayer);
 
+				GC.getMap().showCombatTogether(kCombatInfo);
 				CvInterfacePtr<ICvCombatInfo1> pDllCombatInfo(new CvDllCombatInfo(&kCombatInfo));
 				uiParentEventID = gDLL->GameplayUnitCombat(pDllCombatInfo.get());
 
@@ -3797,6 +3798,7 @@ CvUnitCombat::ATTACK_RESULT CvUnitCombat::AttackRanged(CvUnit& kAttacker, int iX
 			}
 			kCombatInfo.setVisualizeCombat(isTargetVisibleToActivePlayer);
 
+			GC.getMap().showCombatTogether(kCombatInfo);
 			CvInterfacePtr<ICvCombatInfo1> pDllCombatInfo(new CvDllCombatInfo(&kCombatInfo));
 			uiParentEventID = gDLL->GameplayUnitCombat(pDllCombatInfo.get());
 
@@ -3833,6 +3835,7 @@ CvUnitCombat::ATTACK_RESULT CvUnitCombat::AttackRanged(CvUnit& kAttacker, int iX
 
 			kCombatInfo.setVisualizeCombat(isTargetVisibleToActivePlayer);
 
+			GC.getMap().showCombatTogether(kCombatInfo);
 			CvInterfacePtr<ICvCombatInfo1> pDllCombatInfo(new CvDllCombatInfo(&kCombatInfo));
 			uiParentEventID = gDLL->GameplayCityCombat(pDllCombatInfo.get());
 
@@ -3966,6 +3969,7 @@ CvUnitCombat::ATTACK_RESULT CvUnitCombat::AttackAir(CvUnit& kAttacker, CvPlot& t
 			}
 
 			kCombatInfo.setVisualizeCombat(isTargetVisibleToActivePlayer);
+			GC.getMap().showCombatTogether(kCombatInfo);
 			CvInterfacePtr<ICvCombatInfo1> pDllCombatInfo(new CvDllCombatInfo(&kCombatInfo));
 			uiParentEventID = gDLL->GameplayCityCombat(pDllCombatInfo.get());
 
@@ -4029,6 +4033,7 @@ CvUnitCombat::ATTACK_RESULT CvUnitCombat::AttackAirSweep(CvUnit& kAttacker, CvPl
 			}
 			kCombatInfo.setVisualizeCombat(isTargetVisibleToActivePlayer);
 
+			GC.getMap().showCombatTogether(kCombatInfo);
 			CvInterfacePtr<ICvCombatInfo1> pDllCombatInfo(new CvDllCombatInfo(&kCombatInfo));
 			uiParentEventID = gDLL->GameplayUnitCombat(pDllCombatInfo.get());
 
@@ -4143,6 +4148,7 @@ CvUnitCombat::ATTACK_RESULT CvUnitCombat::AttackCity(CvUnit& kAttacker, CvPlot& 
 			}
 			kCombatInfo.setVisualizeCombat(isTargetVisibleToActivePlayer);
 
+			GC.getMap().showCombatTogether(kCombatInfo);
 			CvInterfacePtr<ICvCombatInfo1> pDllCombatInfo(new CvDllCombatInfo(&kCombatInfo));
 			uiParentEventID = gDLL->GameplayCityCombat(pDllCombatInfo.get());
 
@@ -4280,6 +4286,7 @@ CvUnitCombat::ATTACK_RESULT CvUnitCombat::AttackNuclear(CvUnit& kAttacker, int i
 					kAttacker.setAttackPlot(pPlot, false);
 			}
 
+			GC.getMap().showCombatTogether(kCombatInfo);
 			CvInterfacePtr<ICvCombatInfo1> pDllCombatInfo(new CvDllCombatInfo(&kCombatInfo));
 			uiParentEventID = gDLL->GameplayUnitCombat(pDllCombatInfo.get());
 

@@ -1469,6 +1469,60 @@ CvPlot* CvMap::ghostSource(int iPlotIndex, int& iTurn) const
 	return m_pMapPlots + m_viGhostSource[iPlotIndex];
 }
 
+CvPlot* CvMap::seenFrom(const CvPlot* pNear, CvPlot* pFar) const
+{
+	if (!isGlobe() || !pNear || !pFar || pNear == pFar)
+		return pFar;
+	const int iN = m_iGridWidth / 5;
+	int iQ, iR, iTurn;
+	GlobeNet::toLattice(pNear->getX(), pNear->getY(), iQ, iR);
+	CvPlot* pBest = pFar;
+	int iBest = 5;
+	for (int iDR = -4; iDR <= 4; iDR++)
+		for (int iDQ = -4; iDQ <= 4; iDQ++)
+		{
+			const int iSteps = (abs(iDQ) + abs(iDR) + abs(iDQ + iDR)) / 2;
+			const int iY = iR + iDR + GlobeNet::MARGIN;
+			if (iSteps == 0 || iSteps >= iBest || iY < 0 || iY >= m_iGridHeight)
+				continue;
+			int iX, iRow;
+			GlobeNet::canonical(iN, iQ + iDQ, iR + iDR, iX, iRow, iTurn);
+			if (iX != pFar->getX() || iRow != pFar->getY())
+				continue;
+			GlobeNet::toStorage(iN, iQ + iDQ, iR + iDR, iX, iRow);
+			CvPlot* pPlot = m_pMapPlots + plotNum(iX, iRow);
+			if (pPlot != pFar && ghostSource(pPlot->GetPlotIndex(), iTurn) != pFar)
+				continue;
+			pBest = pPlot;
+			iBest = iSteps;
+		}
+	return pBest;
+}
+
+void CvMap::showCombatTogether(CvCombatInfo& kInfo) const
+{
+	if (!isGlobe())
+		return;
+	CvUnit* pAttacker = kInfo.getUnit(BATTLE_UNIT_ATTACKER);
+	CvUnit* pDefender = kInfo.getUnit(BATTLE_UNIT_DEFENDER);
+	CvCity* pCity = kInfo.getCity(BATTLE_UNIT_ATTACKER);
+	CvPlot* pFrom = pAttacker ? pAttacker->plot() : pCity ? pCity->plot() : NULL;
+	CvPlot* pTarget = pDefender ? pDefender->plot() : kInfo.getPlot();
+	if (!pFrom || !pTarget)
+		return;
+	if (pAttacker)
+		pAttacker->ShowAt(pFrom);
+	if (pDefender)
+		pDefender->ShowAt(pTarget);
+	CvPlot* pSeen = seenFrom(pFrom, pTarget);
+	if (pSeen == pTarget)
+		return;
+	if (pDefender && !kInfo.getCity(BATTLE_UNIT_DEFENDER))
+		pDefender->ShowAt(pSeen);
+	else if (pAttacker)
+		pAttacker->ShowAt(seenFrom(pTarget, pFrom));
+}
+
 CvPlot* CvMap::gridNeighbor(int iX, int iY, DirectionTypes eDirection) const
 {
 	int iX2 = 0, iY2 = 0;

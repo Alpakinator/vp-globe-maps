@@ -1633,6 +1633,8 @@ void CvUnit::reset(int iID, UnitTypes eUnit, PlayerTypes eOwner, bool bConstruct
 	m_iScenarioData = 0;
 
 	m_unitMoveLocs.clear();
+	m_pMoveStart = NULL;
+	m_iShownGhost = -1;
 
 	uninitInfos();
 
@@ -21309,6 +21311,8 @@ void CvUnit::setXY(int iX, int iY, bool bGroup, bool bUpdate, bool bShow, bool b
 
 			if(bShow)
 			{
+				if (m_unitMoveLocs.empty())
+					m_pMoveStart = pOldPlot;
 				QueueMoveForVisualization(pNewPlot);
 			}
 			else
@@ -30172,20 +30176,56 @@ void CvUnit::PublishQueuedVisualizationMoves()
 		CvPlotIndexVector kPlotArray;
 
 		kPlotArray.reserve(m_unitMoveLocs.size());
-		for(std::vector<CvPlot*>::const_iterator itr = m_unitMoveLocs.begin(); itr != m_unitMoveLocs.end(); ++itr)
+		if (GC.getMap().isGlobe())
+		{
+			// the engine walks on its flat ground: over a cut the unit goes on to the ghost beside it, which is the same
+			// place on the globe, and stands on the plot itself from there
+			CvPlot* pLast = m_pMoveStart ? m_pMoveStart : m_unitMoveLocs.front();
+			ShowAt(pLast);
+			for (std::vector<CvPlot*>::const_iterator itr = m_unitMoveLocs.begin(); itr != m_unitMoveLocs.end(); ++itr)
+			{
+				CvPlot* pSeen = GC.getMap().seenFrom(pLast, *itr);
+				kPlotArray.push_back(pSeen->GetPlotIndex());
+				if (pSeen != *itr)
+				{
+					gDLL->GameplayUnitMoved(pDllUnit.get(), kPlotArray);
+					kPlotArray.clear();
+					m_iShownGhost = pSeen->GetPlotIndex();
+					ShowAt(*itr);
+				}
+				pLast = *itr;
+			}
+		}
+		else for(std::vector<CvPlot*>::const_iterator itr = m_unitMoveLocs.begin(); itr != m_unitMoveLocs.end(); ++itr)
 		{
 			kPlotArray.push_back((*itr)->GetPlotIndex());
 		}
 
-		gDLL->GameplayUnitMoved(pDllUnit.get(), kPlotArray);
+		if (!kPlotArray.empty())
+			gDLL->GameplayUnitMoved(pDllUnit.get(), kPlotArray);
 		m_unitMoveLocs.clear();
+		m_pMoveStart = NULL;
 	}
+}
+
+//	--------------------------------------------------------------------------------
+void CvUnit::ShowAt(CvPlot* pkPlot)
+{
+	const int iPlot = pkPlot->GetPlotIndex();
+	const bool bGhost = pkPlot != plot() && GC.getMap().isVoidPlot(pkPlot->getX(), pkPlot->getY());
+	if (iPlot == m_iShownGhost || (!bGhost && m_iShownGhost < 0))
+		return;
+	CvInterfacePtr<ICvUnit1> pDllUnit(new CvDllUnit(this));
+	CvInterfacePtr<ICvPlot1> pDllPlot(new CvDllPlot(pkPlot));
+	gDLL->GameplayUnitTeleported(pDllUnit.get(), pDllPlot.get());
+	m_iShownGhost = bGhost ? iPlot : -1;
 }
 
 //	--------------------------------------------------------------------------------
 void CvUnit::SetPosition(CvPlot* pkPlot)
 {
 	VALIDATE_OBJECT();
+	m_iShownGhost = -1;
 
 	CvInterfacePtr<ICvUnit1> pDllUnit(new CvDllUnit(this));
 	CvInterfacePtr<ICvPlot1> pDllPlot(new CvDllPlot(pkPlot));

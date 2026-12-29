@@ -2352,6 +2352,10 @@ protected:
 
 	bool HasQueuedVisualizationMoves() const;
 	void QueueMoveForVisualization(CvPlot* pkPlot);
+public:
+	// globe maps: where the engine shows the unit, its plot or a ghost of it (CvMap::seenFrom); the same place on the globe
+	void ShowAt(CvPlot* pkPlot);
+protected:
 	void PublishQueuedVisualizationMoves();
 
 	bool EmergencyRebase();
@@ -2742,6 +2746,8 @@ protected:
 
 	//not serialized
 	std::vector<CvPlot*> m_unitMoveLocs;
+	CvPlot* m_pMoveStart;	// globe maps: the plot the queued moves start from
+	int m_iShownGhost;	// globe maps: the ghost the engine shows the unit on, -1 none; not saved
 
 	int m_iEmbarkedAllWaterCount;
 	int m_iEmbarkedDeepWaterCount;
