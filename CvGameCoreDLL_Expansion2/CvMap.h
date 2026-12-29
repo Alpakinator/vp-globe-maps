@@ -29,6 +29,7 @@
 #include "CvEnumMap.h"
 
 class CvGlobeTopology;
+namespace GlobeNet { struct Vec; }
 
 //////////////////////////////////////////////////////////////////////////
 // CvLandmass is a contiguous set of land (or water) plots
@@ -317,6 +318,11 @@ public:
 	{
 		return m_pGlobe != NULL;
 	}
+	// Map scripts work on a flat map even when it is to become a globe. For them and their fractals: is a grid of this size
+	// the whole of a world that is or will be a globe, and in which direction from its middle does a place of the grid lie?
+	// Both answer for the globe itself too, so nobody else needs to know how the cells are stored.
+	bool isRoundWorld(int iGridW, int iGridH) const;
+	bool globeDirection(int iX, int iY, GlobeNet::Vec& kDirection) const;  // false on flat maps and for void plots
 	int plotCell(int iX, int iY) const;     // the globe cell of a plot, -1 for a void plot (globe only)
 	CvPlot* cellPlot(int iCell) const;      // the plot of a globe cell (globe only)
 	bool isVoidPlot(int iX, int iY) const;  // false on flat maps

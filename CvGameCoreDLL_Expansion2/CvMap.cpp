@@ -1356,6 +1356,32 @@ int CvMap::GetPlannedGlobe()
 	return s_iPlannedGlobeN;
 }
 
+bool CvMap::isRoundWorld(int iGridW, int iGridH) const
+{
+	if (iGridW != m_iGridWidth || iGridH != m_iGridHeight)
+		return false;
+	return m_pGlobe != NULL || (s_iPlannedGlobeN > 0 && m_bWrapX && iGridW == GlobeNet::width(s_iPlannedGlobeN) && iGridH == GlobeNet::height(s_iPlannedGlobeN));
+}
+
+bool CvMap::globeDirection(int iX, int iY, GlobeNet::Vec& kDirection) const
+{
+	if (!isRoundWorld(m_iGridWidth, m_iGridHeight) || iX < 0 || iX >= m_iGridWidth || iY < 0 || iY >= m_iGridHeight)
+		return false;
+	if (m_pGlobe)
+	{
+		const int iCell = m_pGlobe->cellAtStorage(iX, iY);
+		if (iCell < 0)
+			return false;
+		m_pGlobe->position(iCell, kDirection.x, kDirection.y, kDirection.z);
+		return true;
+	}
+	// the middle of the piece of ground that becomeGlobe reads this plot for
+	const double fLatitude = (m_iBottomLatitude + (iY + 0.5) * (m_iTopLatitude - m_iBottomLatitude) / m_iGridHeight) * GlobeNet::PI / 180;
+	const double fLongitude = (iX + ((iY & 1) ? 0.5 : 0.0)) * 2 * GlobeNet::PI / m_iGridWidth;
+	kDirection = GlobeNet::vec(cos(fLatitude) * cos(fLongitude), cos(fLatitude) * sin(fLongitude), sin(fLatitude));
+	return true;
+}
+
 bool CvMap::becomeGlobe(int iN)
 {
 	if (m_pGlobe || !m_bWrapX || m_iGridWidth != GlobeNet::width(iN) || m_iGridHeight != GlobeNet::height(iN))
