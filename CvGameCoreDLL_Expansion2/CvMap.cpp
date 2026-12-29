@@ -1188,6 +1188,7 @@ void CvMap::PrecalcNeighbors()
 namespace
 {
 	int s_iPendingGlobeN = 0;
+	int s_iPlannedGlobeN = 0;
 	// The map stream has no version of its own, and the save version is set by the game's header, which the EXE may
 	// read after the map. So a globe marks itself in the stream: the bottom latitude, always -90..90 otherwise, is
 	// written as GLOBE_LATITUDE_MARK - N. Flat maps write exactly what they always did.
@@ -1248,6 +1249,27 @@ bool CvMap::initGlobe(int iN)
 	return true;
 }
 
+bool CvMap::PlanGlobe(CvMapInitData& kData)
+{
+	s_iPlannedGlobeN = 0;
+	int iOption = 0;
+	if (GetPendingGlobe() > 0 || !kData.m_bWrapX || !CvPreGame::GetGameOption("GAMEOPTION_GLOBE", iOption) || iOption == 0)
+		return false;
+	// the globe whose number of cells is nearest the flat map's number of plots
+	int iN = (int)(sqrt(max(0, kData.m_iGridW * kData.m_iGridH - 2) / 10.0) + 0.5);
+	iN = min(max(iN, 8), (int)CvGlobeTopology::MAX_N);
+	kData.m_iGridW = GlobeNet::width(iN);
+	kData.m_iGridH = GlobeNet::height(iN);
+	kData.m_bWrapY = false;
+	s_iPlannedGlobeN = iN;
+	return true;
+}
+
+int CvMap::GetPlannedGlobe()
+{
+	return s_iPlannedGlobeN;
+}
+
 bool CvMap::becomeGlobe(int iN)
 {
 	if (m_pGlobe || !m_bWrapX || m_iGridWidth != GlobeNet::width(iN) || m_iGridHeight != GlobeNet::height(iN))
@@ -1305,6 +1327,12 @@ bool CvMap::becomeGlobe(int iN)
 	return true;
 }
 
+bool CvMap::ghostNearNet(int iPlotIndex) const
+{
+	const int iY = iPlotIndex / m_iGridWidth;
+	return !m_viGhostRange.empty() && m_viGhostRange[iPlotIndex] <= 2 && iY >= GlobeNet::MARGIN && iY < m_iGridHeight - GlobeNet::MARGIN;
+}
+
 void CvMap::initGlobeGhosts()
 {
 	// how far beyond a cut the drawing of a real cell can look: height field blends, rivers, coasts, roads, fog edges
@@ -1357,6 +1385,7 @@ void CvMap::initGlobeGhosts()
 			viQueue.push_back(iPlot2);
 		}
 	}
+	m_viGhostRange.swap(viRange);
 }
 
 CvPlot* CvMap::ghostSource(int iPlotIndex, int& iTurn) const
@@ -1491,6 +1520,7 @@ void CvMap::uninit()
 	m_vGlobeRiver.clear();
 	m_viGhostSource.clear();
 	m_viGhostTurn.clear();
+	m_viGhostRange.clear();
 	m_viGhostFirst.clear();
 	m_viGhostNext.clear();
 

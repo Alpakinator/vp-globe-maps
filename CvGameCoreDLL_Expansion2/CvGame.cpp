@@ -583,7 +583,17 @@ bool CvGame::InitMap(CvGameInitialItemsOverrides& kGameInitialItemsOverrides)
 		CvMapGenerator* pGenerator = FNEW(CvMapGenerator(strMapName.c_str()), c_eMPoolTypeGame, 0);
 
 		CvMapInitData kData;
-		if(pGenerator->GetMapInitData(kData, CvPreGame::worldSize()))
+		bool bInitData = pGenerator->GetMapInitData(kData, CvPreGame::worldSize());
+		if (!bInitData)
+		{
+			// what CvMap::init takes without data
+			kData.m_bWrapX = true;
+			kData.m_bWrapY = false;
+		}
+		// the Globe option: the script gets a flat grid of the globe's size; MapGenerator.lua turns its land into the globe
+		if (CvMap::PlanGlobe(kData))
+			bInitData = true;
+		if(bInitData)
 			kMap.init(&kData);
 		else
 			kMap.init();

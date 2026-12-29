@@ -7,6 +7,11 @@
 			<Help>TXT_KEY_GAME_OPTION_BARB_GG_GA_POINTS_HELP</Help>
 		</Row>
 		<Row>
+			<Type>GAMEOPTION_GLOBE</Type>
+			<Description>TXT_KEY_GAME_OPTION_GLOBE</Description>
+			<Help>TXT_KEY_GAME_OPTION_GLOBE_HELP</Help>
+		</Row>
+		<Row>
 			<Type>GAMEOPTION_CHILL_BARBARIANS</Type>
 			<Description>TXT_KEY_GAME_OPTION_CHILL_BARBARIANS</Description>
 			<Help>TXT_KEY_GAME_OPTION_CHILL_BARBARIANS_HELP</Help>

@@ -194,7 +194,7 @@ cl /nologo /O2 %CRT% %SAN% /W3 /EHsc /Zi %EXEINC% /DUNICODE /D_UNICODE /DFARM_GU
    "%ROOT%composite\farm_guard.cpp" /Fo"%OBJ86%\peer\\" /Fd"%OBJ86%\peer\farm_guard_peer.pdb" /Fe"%BIN%\farm_guard_peer.dll" /link /DEBUG || exit /b 1
 rem ticket 0792: landmark_box_test.exe, the unit test of composite\landmark_box.cpp (shell\tests\test_landmark_box.py; test program only)
 cl /nologo /O2 %CRT% %SAN% /W3 /EHsc /Zi %EXEINC% /DUNICODE /D_UNICODE /I "%ROOT%common" /I "%ROOT%composite" "%ROOT%tests\landmark_box_test.cpp" ^
-   "%ROOT%composite\landmark_box.cpp" /Fo"%OBJ86%\\" /Fd"%OBJ86%\landmark_box_test.pdb" /Fe"%BIN%\landmark_box_test.exe" /link /DEBUG || exit /b 1
+   "%ROOT%composite\landmark_box.cpp" "%ROOT%composite\globe_cam.cpp" /Fo"%OBJ86%\\" /Fd"%OBJ86%\landmark_box_test.pdb" /Fe"%BIN%\landmark_box_test.exe" /link /DEBUG || exit /b 1
 rem ticket 5200: minimap_copy_host.exe, the unit test of composite\minimap_copy.cpp on a WARP device (shell\tests\test_minimap_copy.py; test program only)
 cl /nologo /O2 %CRT% %SAN% /W3 /EHsc /Zi %EXEINC% /DUNICODE /D_UNICODE /I "%ROOT%common" /I "%ROOT%composite" "%ROOT%tests\minimap_copy_host.cpp" ^
    "%ROOT%composite\minimap_copy.cpp" /Fo"%OBJ86%\\" /Fd"%OBJ86%\minimap_copy_host.pdb" /Fe"%BIN%\minimap_copy_host.exe" /link /DEBUG d3d11.lib dxgi.lib || exit /b 1

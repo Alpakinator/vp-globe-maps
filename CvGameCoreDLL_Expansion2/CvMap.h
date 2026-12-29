@@ -229,6 +229,9 @@ public:
 	bool initGlobe(int iN);
 	// a finished flat map on a globe's grid turns into that globe; for map scripts, before starts and resources
 	bool becomeGlobe(int iN);
+	// the Globe option: sets the grid of the globe a new map will become; false when it stays flat
+	static bool PlanGlobe(CvMapInitData& kData);
+	static int GetPlannedGlobe();
 	void initGlobeGhosts();
 
 	void verifyUnitValidPlot(PlayerTypes eForSpecificPlayer = NO_PLAYER);
@@ -317,6 +320,7 @@ public:
 	// direction d in the grid there is direction (d + iTurn) % 6 of that plot. firstGhost and nextGhost list the plot
 	// indices that show a plot, -1 at the end. Only the engine's interface reads these, never a rule.
 	CvPlot* ghostSource(int iPlotIndex, int& iTurn) const;
+	bool ghostNearNet(int iPlotIndex) const;  // at most two steps from a real cell and off the margin rows
 	int firstGhost(int iPlotIndex) const { return m_viGhostFirst.empty() ? -1 : m_viGhostFirst[iPlotIndex]; }
 	int nextGhost(int iPlotIndex) const { return m_viGhostNext[iPlotIndex]; }
 	CvPlot* gridNeighbor(int iX, int iY, DirectionTypes eDirection) const;  // the grid's own neighbour, void plots included
@@ -513,6 +517,7 @@ protected:
 	vector<unsigned short> m_vGlobeRiver;	//globe maps only: per plot, bit d a river on edge d, bit 8+d its flow clockwise
 	vector<int> m_viGhostSource;			//globe maps only, not saved: see ghostSource
 	vector<int> m_viGhostTurn;
+	vector<int> m_viGhostRange;
 	vector<int> m_viGhostFirst;
 	vector<int> m_viGhostNext;
 	CvPlot** m_pPlotNeighbors;			//precomputed neighbors for each plot

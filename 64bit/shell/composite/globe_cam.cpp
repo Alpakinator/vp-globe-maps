@@ -233,6 +233,8 @@ bool GlobeCam_Install(uintptr_t base, void (*log)(const char* fmt, ...))
 	__except (EXCEPTION_EXECUTE_HANDLER) { log("globe camera: exception 0x%08X at the import slots", GetExceptionCode()); return false; }
 }
 
+bool GlobeCam_On() { return s.on; }
+
 void GlobeCam_Uninstall()
 {
 	__try

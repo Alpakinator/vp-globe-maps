@@ -9,6 +9,7 @@
 // means this Present writes nothing) before it writes a node. The EXE's listener is never called inside a __try: a fault
 // in the EXE's own code stays the EXE's (the proxy's crash filter, D118/D119).
 #include "landmark_box.h"
+#include "globe_cam.h"
 #include <math.h>
 #include <float.h>
 #include <stdarg.h>
@@ -298,7 +299,8 @@ static const void* Prepare(const void* snap)
 	{
 		g_sweepFrame = (uint32_t)w.strip + 1;
 		g_st.sweepStrips++;
-		InterlockedExchange(&g_sweepNext, k + 1 >= g_sweepTotal ? -1 : k + 1);
+		// a globe shows far more of the world than the flat box: there the sweep goes round for good
+		InterlockedExchange(&g_sweepNext, k + 1 < g_sweepTotal ? k + 1 : GlobeCam_On() ? 0 : -1);
 		if (k + 1 >= g_sweepTotal) g_st.sweeps++;
 	}
 	g_st.growSum += (double)(w.grow[0] + w.grow[1] + w.grow[2] + w.grow[3]);

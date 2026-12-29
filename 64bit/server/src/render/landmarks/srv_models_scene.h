@@ -32,6 +32,7 @@
 #include "srv_render_common.h"
 #include "shell_model_tap.h"
 #include "c5r/status.h"
+#include "c5r/globe/globe.h"
 #include <d3d11.h>
 #include <algorithm>
 #include <cfloat>
@@ -550,6 +551,8 @@ public:
 			st->sameCamera = same;
 		if(same && !m_o.store)
 			return;
+		// a globe shows ground far outside the EXE's flat box: everything the store holds out there is drawn
+		const bool globe = m_o.store && c5r::globe::on();
 		const GroundBox bc = CullGroundBox(tapVp), bf = CullGroundBox(frameVp);
 		if(!bf.ok || (!bc.ok && (!m_o.store || t.complete)))
 			return;
@@ -557,14 +560,14 @@ public:
 		// ticket 5555: every entry chosen lies inside camera P's box + lead ((e) below): only that box's cells are visited
 		CellRect rc[3];
 		int nr = 0;
-		const bool boxed = AddCellRects(bf, m_o.lead > 0.0f ? m_o.lead : 0.0f, wrapPeriod, rc, nr);
+		const bool boxed = !globe && AddCellRects(bf, m_o.lead > 0.0f ? m_o.lead : 0.0f, wrapPeriod, rc, nr);
 		visit(rc, nr, !m_o.index || !boxed, m_visitSelect, m_totSelect, [&](const Entry& e) {
 			if(e.last >= t.present || (m_o.maxAgePresents > 0 && e.last < t.present - m_o.maxAgePresents) || held.count(e.id) ||
 			   !e.box.ok)
 				return;
 			if(m_o.store && !(e.bit & t.ownedBits))
 				return;   // the EXE draws its class at P
-			if(!(GroundBoxOutside(bf, e.x, e.y, wrapPeriod) < m_o.lead))
+			if(!globe && !(GroundBoxOutside(bf, e.x, e.y, wrapPeriod) < m_o.lead))
 				return;   // (e): not in the EXE's box at P either
 			if(st)
 				st->candidates++;
@@ -580,6 +583,11 @@ public:
 			const float dc = ex ? ExactBoxOutside(t, e.x, e.y) : GroundBoxOutside(bc, e.x, e.y, wrapPeriod);
 			if(ex ? dc > -m_o.exactGuard : dc > m_o.culledBy)
 			{
+				if(globe)
+				{
+					out.push_back(&e);
+					return;
+				}
 				if(same)
 					return;   // a still camera: nothing re-enters
 				const float dl = e.exact ? 0.0f : GroundBoxOutside(e.box, e.x, e.y, wrapPeriod);

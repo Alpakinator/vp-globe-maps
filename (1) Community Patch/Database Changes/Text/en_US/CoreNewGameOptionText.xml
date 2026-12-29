@@ -8,6 +8,13 @@
 			<Text>Allows all players to accumulate Great General and Great Admiral points from fighting Barbarians.</Text>
 		</Row>
 
+		<Row Tag="TXT_KEY_GAME_OPTION_GLOBE">
+			<Text>Globe</Text>
+		</Row>
+		<Row Tag="TXT_KEY_GAME_OPTION_GLOBE_HELP">
+			<Text>The map is a globe of hexes and twelve pentagons, with about as many tiles as the flat map. Units can cross the poles, and no route ends at an edge. Works with every random map that wraps from east to west; other maps stay flat.</Text>
+		</Row>
+
 		<Row Tag="TXT_KEY_GAME_OPTION_CHILL_BARBARIANS">
 			<Text>Chill Barbarians</Text>
 		</Row>

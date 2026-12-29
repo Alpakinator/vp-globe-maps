@@ -40,6 +40,7 @@ void CvLuaMap::CreateFunctable(lua_State* L)
 	Method(GetFractalFlags);
 	Method(GetGridSize);
 	Method(SetGlobe);
+	Method(GetPlannedGlobe);
 	Method(BecomeGlobe);
 	Method(IsGlobe);
 	Method(GetGlobeSize);
@@ -341,6 +342,13 @@ int CvLuaMap::lSetGlobe(lua_State* L)
 int CvLuaMap::lIsGlobe(lua_State* L)
 {
 	lua_pushboolean(L, GC.getMap().isGlobe());
+	return 1;
+}
+//------------------------------------------------------------------------------
+// Map.GetPlannedGlobe(): N of the globe this new map is to become (the Globe option), 0 for a flat map
+int CvLuaMap::lGetPlannedGlobe(lua_State* L)
+{
+	lua_pushinteger(L, CvMap::GetPlannedGlobe());
 	return 1;
 }
 //------------------------------------------------------------------------------

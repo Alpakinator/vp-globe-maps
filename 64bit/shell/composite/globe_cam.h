@@ -27,3 +27,5 @@ void GlobeCam_OnViews(const GlobeCamEnv& env);
 // The two import slots; once. False: the reason is logged and nothing is changed.
 bool GlobeCam_Install(uintptr_t exeBase, void (*log)(const char* fmt, ...));
 void GlobeCam_Uninstall();
+// A globe is being shown.
+bool GlobeCam_On();
