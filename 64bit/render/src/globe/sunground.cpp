@@ -54,6 +54,7 @@ float4 vs(uint i : SV_VertexID) : SV_Position { return float4(i == 1 ? 3 : -1, i
 )";
 
 const char kRest[] = R"(
+static const float SOFT = 0.8;               // world units of height
 static const float ROW = 0.86602540378;     // between two rows of samples, in columns
 float height(float2 p) { return Height.SampleLevel(Wrap, (float2(p.x, p.y / ROW) + 0.5) * cField.xy, 0); }
 
@@ -95,7 +96,9 @@ float shaded(float2 p, float2 d, float3 on, float3 way) {
                 float2 q = p + d * k;
                 [branch] if (round_) q = sampleAt(latticeOf(normalize(on + step_ * k), cNet.x));
                 const float h = height(q);
-                if (start + rise * k < h * cNet.z) lit = min(lit, 1 - saturate((h * 255 - 64) / 96));
+                // the game's rule is yes or no; this is soft where a shadow ends, and where the walk does
+                const float under = saturate((h * cNet.z - start - rise * k) / SOFT) * saturate((41 - k) / 8.0);
+                lit = min(lit, 1 - under * saturate((h * 255 - 64) / 96));
             }
         }
     }
@@ -137,7 +140,8 @@ float4 ps(float4 pos : SV_Position) : SV_Target {
     const float3 world = n.x * x + n.y * y + n.z * on;
     // as it was painted: with the sun of this place's own north
     const float3 east = normalize(float3(-on.y, on.x, 0) + float3(1e-6, 0, 0)), north = cross(on, east);
-    const float3 was = float3(dot(world, east), dot(world, north), n.z);
+    // (toward the poles as if it were level, see paintedPlain())
+    const float3 was = normalize(lerp(float3(dot(world, east), dot(world, north), n.z), float3(0, 0, 1), smoothstep(0.8, 0.95, abs(on.z))));
     // as it is lit now
     const float3 now = sunward(world, on), sx = sunward(x, on), sy = sunward(y, on);
     const float2 to = float2(dot(sx, cSun.xyz), dot(sy, cSun.xyz));
@@ -205,6 +209,10 @@ void forget() {
 }  // namespace
 
 void sunOnGround(bool on) { s_on = on; }
+float paintedPlain(float polar) {
+    const float t = std::min(std::max((polar - 0.8f) / 0.15f, 0.0f), 1.0f);
+    return t * t * (3 - 2 * t);
+}
 bool sunOnGround() { return s_on && announced() > 0; }
 
 void groundPainted(int sampleX, int sampleY, unsigned style, ID3D11ShaderResourceView* sun, ID3D11ShaderResourceView* shade) {

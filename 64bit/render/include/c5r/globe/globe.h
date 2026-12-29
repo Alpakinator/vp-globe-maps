@@ -76,7 +76,7 @@ bool wayTo(int x0, int y0, int x1, int y1, float& dx, float& dy);
 // How the ground at a sample of the height field is turned against north: a flat direction (x, y) is
 // (x c - y s, x s + y c) to the east and to the north. For what is lit before it is drawn: the pieces of the net then take
 // the sun from the same side. False on a flat map (c = 1, s = 0).
-bool groundTurn(const heightfield::HeightGrid& g, double sampleX, double sampleY, float& c, float& s);
+bool groundTurn(const heightfield::HeightGrid& g, double sampleX, double sampleY, float& c, float& s, float* polar = nullptr);   // polar: the sine of the latitude, no sign
 
 // Where the flat place (x, y) comes to lie when the net is unfolded around the middle of the view (kShadow in
 // globe_hlsl.h): the way there for its surroundings, a matrix for row vectors. False: it lies where it is.

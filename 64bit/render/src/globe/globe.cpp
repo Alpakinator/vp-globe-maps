@@ -263,13 +263,14 @@ bool wayTo(int x0, int y0, int x1, int y1, float& dx, float& dy) {
 
 bool onCopy(float x, float y) { return !s_t.own[plotAt(s_f, x, y)]; }
 
-bool groundTurn(const heightfield::HeightGrid& g, double sampleX, double sampleY, float& c, float& s) {
+bool groundTurn(const heightfield::HeightGrid& g, double sampleX, double sampleY, float& c, float& s, float* polar) {
     c = 1;
     s = 0;
     const int n = s_announced.load();
     if (!n || g.samplesX != 64u * GlobeNet::width(n) || g.samplesY != 64u * (GlobeNet::height(n) + 4)) return false;
     const double y = (sampleY - 128) / 64, r = y - GlobeNet::MARGIN, q = (sampleX - 32) / 64 - y * 0.5;
     const Vec up = GlobeNet::toSphere(n, q, r), ahead = GlobeNet::toSphere(n, q + 0.01, r);
+    if (polar) *polar = static_cast<float>(std::abs(up.z));
     const Vec east = GlobeNet::vec(-up.y, up.x, 0), north = GlobeNet::cross(up, east);
     const double e = GlobeNet::dot(ahead, east), o = GlobeNet::dot(ahead, north), l = std::sqrt(e * e + o * o);
     if (!(l > 1e-9)) return true;   // a pole: any side will do

@@ -18,6 +18,10 @@ namespace globe {
 void sunOnGround(bool on);
 bool sunOnGround();         // and the map is a globe
 
+// Toward the poles the light of the moment turns ever further from the painted one, and slopes painted dark would have
+// to be lit up again, with all their grain. So there the paint takes the ground as level: 0 not at all, 1 fully.
+float paintedPlain(float polar);
+
 // From the paint of a tile: its style and that style's light, in the sun and in the shade.
 void groundPainted(int sampleX, int sampleY, unsigned style, ID3D11ShaderResourceView* sun, ID3D11ShaderResourceView* shade);
 

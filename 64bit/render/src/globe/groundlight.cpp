@@ -14,6 +14,7 @@
 #include <string>
 
 #include "c5r/globe/globe.h"
+#include "c5r/globe/sunground.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -120,10 +121,14 @@ bool groundLight(const heightfield::HeightGrid& g, int originX, int originY, uin
     out.gridH = gridH;
     out.ground = &g;
     out.turn.resize(static_cast<size_t>(gridW) * gridH * 2);
+    const bool sun = sunOnGround();
+    if (sun) out.plain.resize(static_cast<size_t>(gridW) * gridH);
     for (uint32_t j = 0; j < gridH; ++j)
         for (uint32_t i = 0; i < gridW; ++i) {
             float* t = &out.turn[(static_cast<size_t>(j) * gridW + i) * 2];
-            groundTurn(g, originX - 1.0 + i, originY - 1.0 + j, t[0], t[1]);
+            float polar = 0;
+            groundTurn(g, originX - 1.0 + i, originY - 1.0 + j, t[0], t[1], &polar);
+            if (sun) out.plain[static_cast<size_t>(j) * gridW + i] = paintedPlain(polar);
         }
     return out.n > 0;
 }
@@ -134,6 +139,13 @@ void GroundLight::turnNormals(std::vector<float>& normals) const {
         const float x = v[0], y = v[1], c = turn[i * 2], s = turn[i * 2 + 1];
         v[0] = x * c - y * s;
         v[1] = x * s + y * c;
+        if (i < plain.size()) {
+            v[0] *= 1 - plain[i];
+            v[1] *= 1 - plain[i];
+            v[2] += (1 - v[2]) * plain[i];
+            const float l = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+            for (int k = 0; k < 3; ++k) v[k] /= l;
+        }
     }
 }
 
