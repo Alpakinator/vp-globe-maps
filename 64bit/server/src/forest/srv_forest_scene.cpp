@@ -3,6 +3,8 @@
 // measurements behind each rule: research/05-graphics-composition/trees.md 2, 9, 10, 11 and 13.
 #include "srv_forest_scene.h"
 #include "c5r/globe/globe.h"
+#include "c5r/globe/ground.h"
+#include "c5r/globe/globe.h"
 #include "c5r/gamefs/gamefiles.h"
 #include "c5r/bake/post.h"
 #include "c5r/shaders/shadersection.h"
@@ -1152,6 +1154,8 @@ c5r::Status ForestScene::drawStage(ID3D11DeviceContext* ctx, ID3D11RenderTargetV
 				*stats = st;
 			return os;
 		}
+		if(c5r::globe::on())
+			c5r::globe::GroundOverlay::forTrees(ctx, m_ovlRtv, w, h);
 		st.overlayPass = true;
 	}
 	// 3. the trees into the scene's colour and depth, t3 = the Screen Overlay
