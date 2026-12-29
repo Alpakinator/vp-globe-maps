@@ -1,0 +1,70 @@
+#ignore everything except files used in the mod
+*
+!*/
+!*.cpp
+!*.h
+!*.sql
+!*.xml
+!*.lua
+
+!*.civ5mod
+!*.civ5pkg
+!*.civ5proj
+!*.civ5proj
+!*.civ5sln
+!*.civ5sln
+!*.Civ5Map
+!*.dds
+!*.def
+!*.dge
+!*.dll
+!*.pdb
+!*.filters
+!*.fsmxml
+!*.ftsxml
+!*.fxsxml
+!*.ggxml
+!*.gitattributes
+!*.gr2
+!*.hpp
+!*.ico
+!*.inl
+!*.iss
+!*.lib
+!*.md
+!*.modinfo
+!*.mp3
+!*.natvis
+!*.py
+!*.rc
+!*.rtf
+!*.sh
+!*.sln
+!*.txt
+!*.vcxproj
+!*.yml
+
+!docs/images/*
+
+#the following files should never be changed
+(2) Vox Populi/Mapscripts/EMP
+
+#ignore output from Visual Studio, ModBuddy, and Inno
+.vs/
+.vscode/
+BuildOutput/
+BuildTemp/
+Build/
+Packages/
+Output/
+
+#ignore clang build intermediates
+clang-build/
+clang-output/
+
+#ignore output from any other IDEs/tools
+.idea/
+
+#do not ignore lua-language-server configuration (LuaCATS)
+!.luacheckrc
+!.luarc.json
