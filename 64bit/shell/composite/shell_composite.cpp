@@ -65,6 +65,7 @@
 #include "fow_models.h"      // ticket 0339: the server's fog mask behind the white handle for the EXE's model draws
 #include "unit_filter.h"     // epic 0040, issue 4752: the unit-draw filter (the EXE's pass-0 unit draws dropped while the server draws units)
 #include "globe_cam.h"
+#include "globe_stack.h"
 #include "globe_overlay.h"
 #include "globe_scene.h"
 #include "farm_guard.h"      // ticket 0527: the farm builder guard (the builder's listener word; the free-list check after each call)
@@ -1276,8 +1277,11 @@ static void CamValidate()
 	MemoryBarrier();
 	InterlockedExchange(&g_camValidated, ok ? 1 : -1);
 	if (ok)
+	{
 		Log("camera: EXE image at 0x%08X%s: %s, %d byte patterns match - camera read enabled (delta 0x%08X)",
 			base, fake ? " (VPSHELL_EXE_BASE: a test host's fake image)" : "", VpExeBuildLabel(build), kVPCamNumSigs, base - VPEXE_IMAGE_BASE);
+		GlobeStack_Install(g_exeBase, (const volatile float*)CamA(VPCAM_VA_PERIOD), Log);
+	}
 	else
 		Log("camera: REFUSED: image at 0x%08X%s: %s - the camera is never read in this process", base, fake ? " (VPSHELL_EXE_BASE)" : "", why);
 }
