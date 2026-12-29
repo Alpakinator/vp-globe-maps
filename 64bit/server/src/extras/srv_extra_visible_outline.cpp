@@ -1,6 +1,7 @@
 // srv_extra_visible_outline.cpp - the extra VisibleAreaOutline (ticket 4938). See srv_extra_visible_outline.h.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "srv_extra_visible_outline.h"
+#include "c5r/globe/globe.h"
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <math.h>
@@ -49,6 +50,8 @@ void AxialToWorld(const HeightGrid& g, float hx, float hy, float lift, float out
 
 float OutlineWrapWidth(const HeightGrid& g)
 {
+	if(c5r::globe::on())   // a globe has no side copies: all three would lie on the same ground
+		return 0.0f;
 	return (g.wrapX && g.samplesX > 0) ? (float)(g.samplesX - 1) * g.sx : 0.0f;
 }
 

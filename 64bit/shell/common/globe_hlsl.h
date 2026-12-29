@@ -116,8 +116,8 @@ P place(float4 clip, float strip, bool given) {
     p.eye = at + float3(cTouch.xy, 0) + float3(dot(w3, x), dot(w3, y), dot(w3, p.on));
 #endif
 #if OVERLAY
-    p.pos.z = clip.z;                                    // the order of the overlay's layers
-    p.front = dot(p.on, cUp.xyz) - 0.02;                 // the far half of the sphere falls on the near one
+    p.pos.z = clip.z * p.pos.w;                          // the order of the overlay's layers
+    p.front = dot(p.on, cEyeDir.xyz) - cEyeDir.w;        // what lies beyond the horizon falls on what is before it
 #endif
     return p;
 }
@@ -158,6 +158,10 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
     const float2 mid = (a.lat + b.lat + c.lat) / 3 + float2(cTouch.z, 3);
     const float row = round(mid.y), column = mid.x + 0.5 * mid.y - 0.5 * (row - 2 * floor(row / 2));
     if (column < -0.5 || column >= 5 * cLatInt.z - 0.5) return;
+    if (cEyeAt.z > cEyeAt.x) {                            // the grid: one block of its mesh (globe_overlay.cpp)
+        const float2 m = (mul(i[0].POS, cUnproj).xy + mul(i[1].POS, cUnproj).xy + mul(i[2].POS, cUnproj).xy) / 3;
+        if (any(m < cEyeAt.xy) || any(m >= cEyeAt.zw)) return;
+    }
 #endif
     // wholly behind the globe
     if (max(max(dot(a.on, cEyeDir.xyz), dot(b.on, cEyeDir.xyz)), dot(c.on, cEyeDir.xyz)) < cEyeDir.w) return;

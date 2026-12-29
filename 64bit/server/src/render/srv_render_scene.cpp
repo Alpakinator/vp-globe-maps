@@ -1699,15 +1699,9 @@ c5r::Status Scene::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, I
 			const float* gm = m_ovlFrame.overlayProj[3];
 			if(onGlobe && gm[0] == VPSHELL_OVERLAY_GLOBE && (int)gm[1] == c5r::globe::frame().n)
 			{
-				const float* gw = m_ovlFrame.overlayProj[2];
 				groundMarks.picture = m_ovlFrame.srv;
-				groundMarks.q = (int)gm[2];
-				groundMarks.r = (int)gm[3];
-				groundMarks.grid = gm[4] != 0;
-				groundMarks.sx = gw[0];
-				groundMarks.sy = gw[5];
-				groundMarks.tx = gw[12];
-				groundMarks.ty = gw[13];
+				memcpy(groundMarks.sphere, m_ovlFrame.overlayProj[2], sizeof(groundMarks.sphere));
+				memcpy(groundMarks.eye, gm + 4, sizeof(groundMarks.eye));
 				groundMarks.waterZ = m_haveGrid ? m_grid.waterZ : 0;
 				op.overlay.srv = nullptr;   // laid on the ground after the water, not through the terrain's own uv
 			}
@@ -1855,6 +1849,13 @@ c5r::Status Scene::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, I
 				op.shadow.srv = m_shFrame.srv;
 				op.shadow.strength = m_shFrame.strength;
 				memcpy(op.shadow.matrix, sc.matrix, sizeof(op.shadow.matrix));
+				// The ground reads the map at 0.5 x - 0.5, from -1 to 0, and leaves it to a repeating sampler. On a globe the
+				// map ends at its edge (globe::shadowSampler), so the same place is given as 0 to 1.
+				for(int k = 0; onGlobe && k < 3; ++k)
+				{
+					op.shadow.matrix[k][12] += 2.0f;
+					op.shadow.matrix[k][13] -= 2.0f;
+				}
 				m_shc.derivedCopies += (sc.fromExe[0] ? 0 : 1) + (sc.fromExe[2] ? 0 : 1);
 				m_shc.unmatchedViews += sc.unmatchedViews;
 				if(sc.unmatchedViews && m_shLastBad != "unmatched")
