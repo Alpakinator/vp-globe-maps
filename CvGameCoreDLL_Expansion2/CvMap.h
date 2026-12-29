@@ -328,6 +328,12 @@ public:
 	bool globeDirection(int iX, int iY, GlobeNet::Vec& kDirection) const;  // false on flat maps and for void plots
 	// the place of the script's flat map that a globe reads for this direction, the world turned by so many columns
 	int flatPlotUnder(const GlobeNet::Vec& kDirection, int iTurned, int iTopLatitude, int iBottomLatitude) const;
+	// The plots a camera sees on the globe. fX, fY: the point of the grid it looks at, in columns and rows (a part of a hex
+	// counts). kView: the camera's matrix, for places in the flat world seen from that point: x east, y north, z up. A plot is
+	// in view when its middle comes out between the edges (x / depth, y / depth) or is less than a hex outside of them, and it
+	// is not behind the horizon.
+	struct GlobeView { double m[4][3]; double fLeft, fRight, fBottom, fTop; };
+	void globePlotsInView(double fX, double fY, const GlobeView& kView, std::vector<int>& viPlots) const;
 	int plotCell(int iX, int iY) const;     // the globe cell of a plot, -1 for a void plot (globe only)
 	CvPlot* cellPlot(int iCell) const;      // the plot of a globe cell (globe only)
 	// The one question whether a plot of the storage grid is no place of the world. Such a plot is never revealed, visible or

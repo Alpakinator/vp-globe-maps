@@ -1394,6 +1394,66 @@ int CvMap::flatPlotUnder(const GlobeNet::Vec& kDirection, int iTurned, int iTopL
 	return plotNum(iX % m_iGridWidth, iY);
 }
 
+void CvMap::globePlotsInView(double fX, double fY, const GlobeView& kView, std::vector<int>& viPlots) const
+{
+	viPlots.clear();
+	if (!m_pGlobe)
+		return;
+	const int iN = m_pGlobe->getN();
+	const int iCells = m_pGlobe->numCells();
+	// the middle of every cell: the same for all globes of a size, and asked for with every move of the camera
+	static int s_iN = 0;
+	static std::vector<GlobeNet::Vec> s_vkMiddle;
+	if (s_iN != iN)
+	{
+		s_vkMiddle.resize(iCells);
+		for (int iCell = 0; iCell < iCells; iCell++)
+			m_pGlobe->position(iCell, s_vkMiddle[iCell].x, s_vkMiddle[iCell].y, s_vkMiddle[iCell].z);
+		s_iN = iN;
+	}
+
+	// the globe touches the flat world at the point looked at, north up, as the globe's camera has it
+	const GlobeNet::Vec kUp = GlobeNet::toSphere(iN, fX - fY * 0.5, fY - GlobeNet::MARGIN);
+	GlobeNet::Vec kEast = GlobeNet::vec(-kUp.y, kUp.x, 0);
+	kEast = GlobeNet::dot(kEast, kEast) < 1e-16 ? GlobeNet::vec(0, 1, 0) : GlobeNet::unit(kEast);
+	const GlobeNet::Vec kNorth = GlobeNet::cross(kUp, kEast);
+	const double fRadius = GlobeNet::radius(iN);
+
+	// the camera's place: where all three of its coordinates are 0
+	const double (*m)[3] = kView.m;
+	const GlobeNet::Vec c0 = GlobeNet::vec(m[0][0], m[1][0], m[2][0]);
+	const GlobeNet::Vec c1 = GlobeNet::vec(m[0][1], m[1][1], m[2][1]);
+	const GlobeNet::Vec c2 = GlobeNet::vec(m[0][2], m[1][2], m[2][2]);
+	const GlobeNet::Vec k12 = GlobeNet::cross(c1, c2), k20 = GlobeNet::cross(c2, c0), k01 = GlobeNet::cross(c0, c1);
+	const double fDet = GlobeNet::dot(c0, k12);
+	if (fabs(fDet) < 1e-9)
+		return;
+	const double fEyeX = -(m[3][0] * k12.x + m[3][1] * k20.x + m[3][2] * k01.x) / fDet;
+	const double fEyeY = -(m[3][0] * k12.y + m[3][1] * k20.y + m[3][2] * k01.y) / fDet;
+	const double fEyeZ = -(m[3][0] * k12.z + m[3][1] * k20.z + m[3][2] * k01.z) / fDet + fRadius;
+	const double fAway = sqrt(fEyeX * fEyeX + fEyeY * fEyeY + fEyeZ * fEyeZ);
+	const double HALF_HEX = 32.0;
+	const double fHorizon = fAway > fRadius ? cos(acos(fRadius / fAway) + HALF_HEX / fRadius) : -1.0;
+
+	for (int iCell = 0; iCell < iCells; iCell++)
+	{
+		const GlobeNet::Vec& p = s_vkMiddle[iCell];
+		const double e = GlobeNet::dot(p, kEast), n = GlobeNet::dot(p, kNorth), u = GlobeNet::dot(p, kUp);
+		if (e * fEyeX + n * fEyeY + u * fEyeZ < fHorizon * fAway)
+			continue;
+		const double x = e * fRadius, y = n * fRadius, z = (u - 1) * fRadius;
+		const double fDepth = x * m[0][2] + y * m[1][2] + z * m[2][2] + m[3][2];
+		if (fDepth > -1)
+			continue;	// the camera looks along -z
+		const double fAcross = (x * m[0][0] + y * m[1][0] + z * m[2][0] + m[3][0]) / fDepth;
+		const double fAlong = (x * m[0][1] + y * m[1][1] + z * m[2][1] + m[3][1]) / fDepth;
+		const double fRoom = -2 * HALF_HEX / fDepth;
+		if (fAcross < kView.fLeft - fRoom || fAcross > kView.fRight + fRoom || fAlong < kView.fBottom - fRoom || fAlong > kView.fTop + fRoom)
+			continue;
+		viPlots.push_back(cellPlot(iCell)->GetPlotIndex());
+	}
+}
+
 void CvMap::joinOverPoles(bool bLandmasses)
 {
 	const double POLAR = 0.9659258;	// from 75 degrees of latitude; farther out the flat map's neighbours are the globe's
