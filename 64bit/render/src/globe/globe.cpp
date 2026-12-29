@@ -275,5 +275,59 @@ bool groundTurn(const heightfield::HeightGrid& g, double sampleX, double sampleY
     return true;
 }
 
+bool inverse(const double m[16], double out[16]) { return invert(m, out); }
+
+bool unfold(double x, double y, float way[16]) {
+    if (!on()) return false;
+    const Frame& f = s_f;
+    const double N = f.n;
+    double q, r;
+    f.place.toLattice(x, y, q, r);
+    const bool north = f.r > 2 * N, polar = north || f.r < N;
+    const auto mirror = [&](double& a, double& b) { if (!north) { a = -a; b = 3 * N - b; } };
+    double mq = q, mr = r, tq = f.q, tr = f.r;
+    mirror(mq, mr);
+    mirror(tq, tr);
+    const bool turn = polar && mr > 2 * N;
+    double k = 0, own = 0, d = 0, shift = 0;
+    if (turn) {
+        k = std::floor((2 * mq + mr - 2 * N) / (2 * N));
+        own = std::floor((2 * tq + tr - 2 * N) / (2 * N));
+        d = k - own;
+        d -= 5 * std::round(d / 5);
+        if (k == own) return false;
+    } else {
+        shift = 5 * N * std::round((f.q + 0.5 * f.r - q - 0.5 * r) / (5 * N));
+        if (shift == 0) return false;
+    }
+    const auto go = [&](double a, double b, double& ox, double& oy) {
+        if (turn) {
+            mirror(a, b);
+            a -= k * N;
+            b -= 3 * N;
+            for (int i = 0; i < d; ++i) GlobeNet::turnCCW(a, b);
+            for (int i = 0; i > d; --i) GlobeNet::turnCW(a, b);
+            a += own * N;
+            b += 3 * N;
+            mirror(a, b);
+        } else
+            a += shift;
+        f.place.toWorld(a, b, ox, oy);
+    };
+    // the way is a straight one: three points tell it, the same ones for all places that go it
+    double x0, y0, x1, y1, x2, y2, u0, v0, u1, v1, u2, v2;
+    f.place.toWorld(0, 0, x0, y0);
+    f.place.toWorld(N, 0, x1, y1);
+    f.place.toWorld(0, N, x2, y2);
+    go(0, 0, u0, v0);
+    go(N, 0, u1, v1);
+    go(0, N, u2, v2);
+    const double e = x1 - x0, g = x2 - x0, h = y2 - y0;    // y1 == y0
+    const double a = (u1 - u0) / e, b = (v1 - v0) / e, c = (u2 - u0 - g * a) / h, w = (v2 - v0 - g * b) / h;
+    const double m[16] = {a, b, 0, 0, c, w, 0, 0, 0, 0, 1, 0, u0 - x0 * a - y0 * c, v0 - x0 * b - y0 * w, 0, 1};
+    for (int i = 0; i < 16; ++i) way[i] = static_cast<float>(m[i]);
+    return true;
+}
+
 }  // namespace globe
 }  // namespace c5r

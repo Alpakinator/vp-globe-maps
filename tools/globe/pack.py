@@ -47,7 +47,8 @@ def main():
     (source / 'dll-mod.txt').write_text('\n'.join(lines) + '\n')
 
     files = []  # (path in the mod, in the game's file system)
-    for path, vfs in (('Core Files/New Lua/GlobeView.lua', 0), ('Core Files/New Lua/MinimapShape.lua', 0), ('Core Files/New Lua/MinimapShape.xml', 0),
+    for path, vfs in (('Core Files/New Lua/GlobeView.lua', 0), ('Core Files/New Lua/GlobeCamera.lua', 0), ('Core Files/New Lua/GlobeCamera.xml', 0), ('Assets/UI/DC45_GlobeCamera.dds', 1),
+                      ('Core Files/New Lua/MinimapShape.lua', 0), ('Core Files/New Lua/MinimapShape.xml', 0),
                       ('Core Files/Overrides/Includes/GlobeMaps.lua', 1), ('Core Files/Overrides/Includes/MapGenerator.lua', 1),
                       ('Core Files/Overrides/SetCivNames.lua', 1), ('Core Files/New Lua/WorldShape.lua', 1), ('Core Files/New Lua/WorldShape.xml', 1)):
         name = 'Lua/' + Path(path).name
@@ -57,8 +58,8 @@ def main():
     changes = CP / 'Database Changes'
     rows = re.findall(r'<Row>\s*<Type>GAMEOPTION_GLOBE(?:_VIEW)?</Type>.*?</Row>', (changes / 'CoreNewGameOptions.xml').read_text('utf-8'), re.S)
     text = re.findall(r'<Row Tag="TXT_KEY_(?:GAME_OPTION_GLOBE|WORLD_SHAPE).*?</Row>', (changes / 'Text/en_US/CoreNewGameOptionText.xml').read_text('utf-8'), re.S)
-    text += re.findall(r'<Row Tag="TXT_KEY_MINIMAP_(?:SHOW|WHOLE)_.*?</Row>', (changes / 'Text/en_US/UI/CoreNewUIText.xml').read_text('utf-8'), re.S)
-    assert len(rows) == 2 and len(text) == 17
+    text += re.findall(r'<Row Tag="TXT_KEY_(?:MINIMAP_(?:SHOW|WHOLE)|GLOBE_CAMERA)_.*?</Row>', (changes / 'Text/en_US/UI/CoreNewUIText.xml').read_text('utf-8'), re.S)
+    assert len(rows) == 2 and len(text) == 29
     (out / 'GlobeOption.xml').write_text('<?xml version="1.0" encoding="utf-8"?>\n<GameData>\n\t<GameOptions>\n\t\t' + '\n\t\t'.join(rows) + '\n\t</GameOptions>\n\t<Language_en_US>\n\t\t' + '\n\t\t'.join(text) + '\n\t</Language_en_US>\n</GameData>\n', 'utf-8')
     files.append(('GlobeOption.xml', 0))
     listed = ''.join(f'    <File md5="{hashlib.md5((out / p).read_bytes()).hexdigest().upper()}" import="{v}">{p}</File>\n' for p, v in files)
@@ -100,6 +101,10 @@ def main():
     <EntryPoint type="InGameUIAddin" file="Lua/GlobeView.lua">
       <Name>GlobeView</Name>
       <Description>Outlines and arcs on the globe</Description>
+    </EntryPoint>
+    <EntryPoint type="InGameUIAddin" file="Lua/GlobeCamera.xml">
+      <Name>GlobeCamera</Name>
+      <Description>The camera's angle on the globe</Description>
     </EntryPoint>
     <EntryPoint type="InGameUIAddin" file="Lua/MinimapShape.lua">
       <Name>MinimapShape</Name>

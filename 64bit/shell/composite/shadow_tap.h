@@ -42,5 +42,9 @@ struct ShadowTapEnv
 // copy has completed, then on a map frame copies this Present's ShadowBlur with its matrices and strength into a free slot.
 void ShadowTap_OnPresent(const ShadowTapEnv& env);
 
+// Globe maps: whether rtv is the target the EXE's casters are drawn into, and the matrix they are drawn with (16 floats).
+bool ShadowTap_IsCasters(ID3D11RenderTargetView* rtv);
+bool ShadowTap_Matrix(float m[16]);
+
 // The composite releases its device resources (resize, retarget, unload): drop the slots' textures (the section stays).
 void ShadowTap_Shutdown(const char* why);

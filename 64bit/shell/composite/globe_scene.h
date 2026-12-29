@@ -17,9 +17,10 @@ struct GlobeSceneConstants { float unproj[16], proj[16], latInt[4], lat[4], east
 // The EXE's main thread, with the frame's views; null: no globe.
 void GlobeScene_SetFrame(ID3D11Device* dev, uintptr_t exeBase, const GlobeSceneConstants* c, void (*log)(const char* fmt, ...));
 
-// The composite's detours, every context. scene: the scene's picture is bound together with a depth.
+// The composite's detours, every context. scene: the scene's picture is bound together with a depth; shadow: the map of
+// shadows is, whose casters are laid out as the unfolded net (kShadow in common/globe_hlsl.h).
 extern volatile LONG g_globeScene;          // a globe is shown
-void GlobeScene_OnOMSet(ID3D11DeviceContext* c, bool scene);
+void GlobeScene_OnOMSet(ID3D11DeviceContext* c, bool scene, bool shadow);
 void GlobeScene_OnReset(ID3D11DeviceContext* c);
 bool GlobeScene_Begin(ID3D11DeviceContext* c);   // before a draw; true: the stage is bound, call End after it
 void GlobeScene_End(ID3D11DeviceContext* c);

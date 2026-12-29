@@ -238,4 +238,59 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
 }
 )";
 
+// The game's map of shadows is one window of the flat net, but the ground beyond a cut lies elsewhere on the net. So the
+// net is unfolded about the pole the view stands at: a turn by whole sixths about that pole, a turn of the whole map
+// elsewhere. What casts and the ground (globe::unfold) take the same way. Macros: V, POS. cUnproj and cProj: the map's.
+static const char kShadow[] = R"(
+float2 mirror(float2 p, bool north) { return north ? p : float2(-p.x, 3 * cLatInt.z - p.y); }
+
+float2 unfold(float2 at, float2 mid) {
+    const float N = cLatInt.z;
+    const float2 t = cLatInt.xy + cLat.xy;
+    if (t.y > 2 * N || t.y < N) {
+        const bool north = t.y > 2 * N;
+        const float2 m = mirror(mid, north), h = mirror(t, north);
+        if (m.y > 2 * N) {
+            const float k = floor((2 * m.x + m.y - 2 * N) / (2 * N)), own = floor((2 * h.x + h.y - 2 * N) / (2 * N));
+            float d = k - own;
+            d -= 5 * round(d / 5);
+            float2 v = mirror(at, north) - float2(k * N, 3 * N);
+            [loop] for (int i = 0; i < 2 && d > 0.5; i++) { turnCCW(v); d--; }
+            [loop] for (int j = 0; j < 2 && d < -0.5; j++) { turnCW(v); d++; }
+            return mirror(v + float2(own * N, 3 * N), north);
+        }
+    }
+    return at + float2(5 * N * round((t.x + 0.5 * t.y - mid.x - 0.5 * mid.y) / (5 * N)), 0);
+}
+
+float2 lattice(float2 p) {
+    const float2 s = p * cLat.zw;
+    return cLatInt.xy + (cLat.xy + float2(s.x - 0.5 * s.y, s.y));
+}
+
+float4 moved(float3 at, float2 mid) {
+    const float2 l = (unfold(lattice(at.xy), mid) - cLatInt.xy) - cLat.xy;
+    return mul(float4(float2(l.x + 0.5 * l.y, l.y) / cLat.zw, at.z, 1), cProj);
+}
+
+// The corners are changed in variables of their own, not in i: Wine's shader compiler gives an array of structs that is
+// written to one place for all three, and nothing is left of the triangle.
+void put(inout TriangleStream<V> s, V v, float3 at, float2 mid, bool move) {
+    V o = v;
+    if (move) o.POS = moved(at, mid);
+    s.Append(o);
+}
+
+[maxvertexcount(3)]
+void main(triangle V i[3], inout TriangleStream<V> s) {
+    const float3 a = mul(i[0].POS, cUnproj).xyz, b = mul(i[1].POS, cUnproj).xyz, c = mul(i[2].POS, cUnproj).xyz;
+    const float2 mid = lattice((a.xy + b.xy + c.xy) / 3);
+    const bool move = any(abs(unfold(mid, mid) - mid) > 0.01);
+    put(s, i[0], a, mid, move);
+    put(s, i[1], b, mid, move);
+    put(s, i[2], c, mid, move);
+    s.RestartStrip();
+}
+)";
+
 }  // namespace globehlsl

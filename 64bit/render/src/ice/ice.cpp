@@ -752,7 +752,8 @@ Status Renderer::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3
         for (float v : in.cullBox)
             if (!std::isfinite(v)) return Status::fail(Err::BadLayout, "draw: cull box not finite");
     Impl& p = *p_;
-    const uint32_t copies = in.wrapX ? 3u : 1u;
+    const bool round = globe::on();   // a globe has no side copies, and its ground in view comes from all over the net
+    const uint32_t copies = in.wrapX && !round ? 3u : 1u;
     // every IceFrame first: a bad input draws nothing
     std::vector<std::vector<uint8_t>> frames(copies, std::vector<uint8_t>(kIceFrameBytes, 0));
     for (uint32_t k = 0; k < copies; ++k) C5R_TRY(computeIceFrame(p.fields, in, k, frames[k].data()));
@@ -793,11 +794,12 @@ Status Renderer::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3
         uint32_t kept = 0;
         for (size_t i = 0; i < p.chunks.size(); ++i) {
             keep[i] = 0;
-            if (in.haveCullBox && !chunkVisible(p.chunks[i], box)) {
+            if (!round && in.haveCullBox && !chunkVisible(p.chunks[i], box)) {
                 ++st.chunksCulled;
                 continue;
             }
-            if (in.cullToCamera && !boundsOnCamera(p.bounds[i], clip)) {
+            const ChunkBounds& b = p.bounds[i];
+            if (in.cullToCamera && (round ? globe::boxHidden(b.lo[0], b.hi[0], b.lo[1], b.hi[1], b.lo[2], b.hi[2]) : !boundsOnCamera(b, clip))) {
                 ++st.chunksOffCamera;
                 continue;
             }

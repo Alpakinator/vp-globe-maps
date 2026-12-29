@@ -70,6 +70,8 @@ struct VPShellHeader
 	volatile uint32_t globe;        // server: N of the globe map being played, 0 on a flat map; VPSHELL_GLOBE_FAR with it
 	volatile uint64_t clientLuid;   // adapter LUID of the client's device (diagnostics)
 	volatile int64_t clientFramesConsumed;
+	volatile uint32_t globeAngles;  // server: the camera's angles on a globe (globe_angle.h), 0 = the suggested ones
+	volatile uint32_t globeLook;    // client: the camera's angle and zoom now (globe_angle.h), 0 = no globe is shown
 };
 #pragma pack(pop)
 
@@ -146,7 +148,7 @@ struct VPShellCamera
 static_assert(sizeof(VPShellHeader) <= VPSHELL_SECTION_BYTES, "header too big");
 static_assert(offsetof(VPShellHeader, adapterLuid) == 32, "layout");
 static_assert(offsetof(VPShellHeader, frameCounter) == 40 + 256, "layout");
-static_assert(sizeof(VPShellHeader) == 376, "layout");
+static_assert(sizeof(VPShellHeader) == 384, "layout");
 static_assert(sizeof(VPShellHeader) <= VPSHELL_CAMERA_OFFSET, "camera block overlaps the header");
 static_assert(VPSHELL_CAMERA_OFFSET + sizeof(VPShellCamera) <= VPSHELL_SECTION_BYTES, "camera block too big");
 // identical on x86 (the DLL) and x64 (the server); shell/tests/camblock.py mirrors these numbers

@@ -2177,6 +2177,8 @@ Status Renderer::drawPass(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv,
         psBound = s;
         psKnown = true;
     };
+    float wayNow[16] = {0};   // on a globe: how the net is unfolded where the tile lies, for the shadow map
+    bool wayIs = false;
     for (int k = -copies; k <= copies; ++k) {
         const float shiftX = static_cast<float>(k) * wrapW;
         if ((ov.srv || shadowOn) && copies) {
@@ -2250,6 +2252,24 @@ Status Renderer::drawPass(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv,
                         ++st.seaTilesHidden;
                     }
                     continue;
+                }
+                if (onGlobe && shadowOn && !screenOverlay) {
+                    float way[16];
+                    const bool is = globe::unfold((x0 + x1) * 0.5, (y0 + y1) * 0.5, way);
+                    if (is != wayIs || (is && std::memcmp(way, wayNow, sizeof way) != 0)) {
+                        shadowMatrixForCopy(o.shadow, 0, 0.0f, shm);
+                        if (is) {
+                            float m[16];
+                            for (int i = 0; i < 4; ++i)
+                                for (int j = 0; j < 4; ++j)
+                                    m[i * 4 + j] = way[i * 4] * shm[j] + way[i * 4 + 1] * shm[4 + j] + way[i * 4 + 2] * shm[8 + j] + way[i * 4 + 3] * shm[12 + j];
+                            std::memcpy(shm, m, sizeof shm);
+                            std::memcpy(wayNow, way, sizeof way);
+                        }
+                        wayIs = is;
+                        C5R_TRY(put(*lFrame, "ShadowMatrix0", shm, 16, frame));
+                        C5R_TRY(p.upload(ctx, p.cbFrame, frame.data(), frame.size()));
+                    }
                 }
                 // TerrainTile (asset-pipeline.md 3.3): TileWorld translation, TileOffset, InvGridSize, LodStep, LodMip
                 const float tw[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -p.ox + shiftX, -p.oy, 0, 1};

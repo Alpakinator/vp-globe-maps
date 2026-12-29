@@ -76,5 +76,10 @@ bool wayTo(int x0, int y0, int x1, int y1, float& dx, float& dy);
 // the sun from the same side. False on a flat map (c = 1, s = 0).
 bool groundTurn(const heightfield::HeightGrid& g, double sampleX, double sampleY, float& c, float& s);
 
+// Where the flat place (x, y) comes to lie when the net is unfolded around the middle of the view (kShadow in
+// globe_hlsl.h): the way there for its surroundings, a matrix for row vectors. False: it lies where it is.
+bool unfold(double x, double y, float way[16]);
+bool inverse(const double m[16], double out[16]);
+
 }  // namespace globe
 }  // namespace c5r

@@ -65,6 +65,7 @@
 #include "fow_models.h"      // ticket 0339: the server's fog mask behind the white handle for the EXE's model draws
 #include "unit_filter.h"     // epic 0040, issue 4752: the unit-draw filter (the EXE's pass-0 unit draws dropped while the server draws units)
 #include "globe_cam.h"
+#include "globe_stack.h"
 #include "globe_overlay.h"
 #include "globe_scene.h"
 #include "farm_guard.h"      // ticket 0527: the farm builder guard (the builder's listener word; the free-list check after each call)
@@ -268,7 +269,7 @@ struct Config
 	int tapByteLayer = 1;       // 1 = the material byte layer goes into the tap too (C5HF flag bit 1)
 	int tapChunkKb = 4096;      // largest view of the tap section mapped at once (KiB, 1024 .. 65536)
 	int depthProbe = 0;         // epic 3200, issue 3208: log the EXE's depth clears and depth-stencil states (diagnostic)
-	double globeSlope = 58;     // globe maps: how steeply the camera looks down, degrees (the game's own is 45)
+	double globeSlope = 0;      // globe maps, for tests: one camera angle at every zoom, degrees; 0 = the player's angles
 	int lockstepProbe = 0;      // issue 9039: time from UpdateViews to the scene-clear list, per frame (diagnostic)
 	// issue 3304 (lockstep, hand-over, depth; vp_frame.h, research/05-graphics-composition/renderer-in-server-design.md 3-5)
 	int lockstep = 1;           // 1 = publish the camera at UpdateViews (the 9039 hook) and wait for that frame at the insertion; 1 since 0490
@@ -526,7 +527,7 @@ static void ReadConfig(Config& c, int sources = CFG_ALL)
 	if (get(L"tap_byte_layer", v, MAX_PATH) && v[0]) c.tapByteLayer = _wtoi(v) != 0;
 	if (get(L"tap_chunk_kb", v, MAX_PATH) && v[0]) c.tapChunkKb = std::max(1024, std::min(65536, _wtoi(v)));
 	if (get(L"depth_probe", v, MAX_PATH) && v[0]) c.depthProbe = _wtoi(v) != 0;
-	if (get(L"globe_camera_slope", v, MAX_PATH) && v[0]) { const double d = _wtof(v); c.globeSlope = d < 45 ? 45 : d > 80 ? 80 : d; }
+	if (get(L"globe_camera_slope", v, MAX_PATH) && v[0]) { const double d = _wtof(v); c.globeSlope = d <= 0 ? 0 : d < GLOBE_ANGLE_LEAST ? GLOBE_ANGLE_LEAST : d > GLOBE_ANGLE_MOST ? GLOBE_ANGLE_MOST : d; }
 	if (get(L"lockstep_probe", v, MAX_PATH) && v[0]) c.lockstepProbe = _wtoi(v) != 0;
 	if (get(L"lockstep", v, MAX_PATH) && v[0]) c.lockstep = _wtoi(v) != 0;
 	if (get(L"lockstep_bound_us", v, MAX_PATH) && v[0])
@@ -1276,8 +1277,11 @@ static void CamValidate()
 	MemoryBarrier();
 	InterlockedExchange(&g_camValidated, ok ? 1 : -1);
 	if (ok)
+	{
 		Log("camera: EXE image at 0x%08X%s: %s, %d byte patterns match - camera read enabled (delta 0x%08X)",
 			base, fake ? " (VPSHELL_EXE_BASE: a test host's fake image)" : "", VpExeBuildLabel(build), kVPCamNumSigs, base - VPEXE_IMAGE_BASE);
+		GlobeStack_Install(g_exeBase, (const volatile float*)CamA(VPCAM_VA_PERIOD), Log);
+	}
 	else
 		Log("camera: REFUSED: image at 0x%08X%s: %s - the camera is never read in this process", base, fake ? " (VPSHELL_EXE_BASE)" : "", why);
 }
@@ -1602,7 +1606,8 @@ static void GlobeOnViews()
 		const int n = (int)(globe & ~VPSHELL_GLOBE_FAR);
 		if (n && !GlobeCam_Install(g_exeBase, Log)) { s_dead = true; return; }
 		GlobeCamEnv e = { gvs, (float*)CamA(VPCAM_VA_VIEW), (const float*)CamA(VPCAM_VA_PROJ), (const float*)(grid + VPCAM_GRID_SX),
-			CamRd<uint32_t>(grid + VPCAM_GRID_SAMPLES_X), CamRd<uint32_t>(grid + VPCAM_GRID_SAMPLES_Y), n, (globe & VPSHELL_GLOBE_FAR) != 0, g_cfg.globeSlope, Log };
+			CamRd<uint32_t>(grid + VPCAM_GRID_SAMPLES_X), CamRd<uint32_t>(grid + VPCAM_GRID_SAMPLES_Y), n, (globe & VPSHELL_GLOBE_FAR) != 0,
+			GlobeAngles_Unpack(g_hdr->globeAngles), g_cfg.globeSlope, &g_hdr->globeLook, Log };
 		GlobeCam_OnViews(e);
 		GlobeOverlayWindow w;
 		double px = 0, py = 0, fx = 0, fy = 0;
@@ -6701,7 +6706,7 @@ static void Do_OMSet(PFN_OMSetRT tr, ID3D11DeviceContext* c, UINT n, ID3D11Rende
 	{
 		if (c == g_ctx) OnOMSet(n, rtvs, dsv); else OnDefOMSet(c, n, rtvs, dsv);
 		GlobeOverlay_OnOMSet(c, n, rtvs);
-		if (g_globeScene) GlobeScene_OnOMSet(c, n && rtvs && dsv && IsSceneTarget(rtvs[0]));
+		if (g_globeScene) GlobeScene_OnOMSet(c, n && rtvs && dsv && IsSceneTarget(rtvs[0]), n && rtvs && ShadowTap_IsCasters(rtvs[0]));
 		if (g_cfg.bakeTap && c == g_ctx) BakeTap_OnOMSet(c, n, rtvs, dsv);   // epic 3200, issue 3204
 		if (g_cfg.overlayTap) OverlayTap_OnOMSet(c, n, rtvs);   // epic 0167, issue 3703 (verify mode only; one flag test otherwise)
 	}

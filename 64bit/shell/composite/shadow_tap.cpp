@@ -693,6 +693,33 @@ static uint32_t Resolve(uint32_t q, uint32_t bbW, uint32_t bbH, bool* fault, cha
 	return 0;
 }
 
+bool ShadowTap_IsCasters(ID3D11RenderTargetView* rtv)
+{
+	if (!rtv || !g_aRaw || !g_aViewTab) return false;
+	D3D11_RENDER_TARGET_VIEW_DESC vd;
+	rtv->GetDesc(&vd);
+	if (vd.Format != FMT_RGBA16F || vd.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2D) return false;
+	bool fault = false, is = false;
+	uint32_t h = 0, ent[2] = {};
+	if (!SafeRead(g_aRaw, &h, 4, &fault) || !h || h >= g_viewMax || !SafeRead(g_aViewTab + 12u * h, ent, 8, &fault)) return false;
+	ID3D11Resource* r = nullptr;
+	rtv->GetResource(&r);
+	for (int k = 0; k < 2 && !is; ++k)
+	{
+		uint32_t vt = 0;
+		if (!ent[k] || !SafeRead(ent[k], &vt, 4, &fault) || (vt != g_refVt[0] && vt != g_refVt[1] && vt != g_refVt[2])) continue;
+		if (ID3D11Texture2D* t = TextureOfView(ent[k], &fault)) { is = (ID3D11Resource*)t == r; t->Release(); }
+	}
+	if (r) r->Release();
+	return is;
+}
+
+bool ShadowTap_Matrix(float m[16])
+{
+	bool fault = false;
+	return g_aSm && SafeRead(g_aSm, m, 64, &fault);
+}
+
 // ---- verify (shadow_verify=N) ---------------------------------------------------------------------------------------------
 static void VerifyCopy(ID3D11Device* dev, ID3D11DeviceContext* ctx, uint32_t slot, int64_t pc)
 {
