@@ -68,6 +68,7 @@
 #include "globe_stack.h"
 #include "globe_overlay.h"
 #include "globe_scene.h"
+#include "icon_scale.h"
 #include "farm_guard.h"      // ticket 0527: the farm builder guard (the builder's listener word; the free-list check after each call)
 #include "landmark_box.h"    // ticket 0792: the EXE's landmark cull box under the patch (the views listener's node word)
 #include "minimap_copy.h"    // ticket 5200 (epic 0377, R2): the minimap texture probe (minimap_probe, TEST ONLY)
@@ -269,6 +270,7 @@ struct Config
 	int tapByteLayer = 1;       // 1 = the material byte layer goes into the tap too (C5HF flag bit 1)
 	int tapChunkKb = 4096;      // largest view of the tap section mapped at once (KiB, 1024 .. 65536)
 	int depthProbe = 0;         // epic 3200, issue 3208: log the EXE's depth clears and depth-stencil states (diagnostic)
+	bool globeIconScale = true; // globe maps: icons over the map grow smaller with their distance (0 for comparing)
 	double globeSlope = 0;      // globe maps, for tests: one camera angle at every zoom, degrees; 0 = the player's angles
 	int lockstepProbe = 0;      // issue 9039: time from UpdateViews to the scene-clear list, per frame (diagnostic)
 	// issue 3304 (lockstep, hand-over, depth; vp_frame.h, research/05-graphics-composition/renderer-in-server-design.md 3-5)
@@ -527,6 +529,7 @@ static void ReadConfig(Config& c, int sources = CFG_ALL)
 	if (get(L"tap_byte_layer", v, MAX_PATH) && v[0]) c.tapByteLayer = _wtoi(v) != 0;
 	if (get(L"tap_chunk_kb", v, MAX_PATH) && v[0]) c.tapChunkKb = std::max(1024, std::min(65536, _wtoi(v)));
 	if (get(L"depth_probe", v, MAX_PATH) && v[0]) c.depthProbe = _wtoi(v) != 0;
+	if (get(L"globe_icon_scale", v, MAX_PATH) && v[0]) c.globeIconScale = _wtoi(v) != 0;
 	if (get(L"globe_camera_slope", v, MAX_PATH) && v[0]) { const double d = _wtof(v); c.globeSlope = d <= 0 ? 0 : d < GLOBE_ANGLE_LEAST ? GLOBE_ANGLE_LEAST : d > GLOBE_ANGLE_MOST ? GLOBE_ANGLE_MOST : d; }
 	if (get(L"lockstep_probe", v, MAX_PATH) && v[0]) c.lockstepProbe = _wtoi(v) != 0;
 	if (get(L"lockstep", v, MAX_PATH) && v[0]) c.lockstep = _wtoi(v) != 0;
@@ -876,6 +879,7 @@ static void ReleaseAll(const char* why)
 	OverlayTap_Shutdown(why);   // epic 0167, issue 3703
 	GlobeOverlay_Shutdown();
 	GlobeScene_Shutdown();
+	IconScale_Shutdown();
 	DecalTap_Shutdown(why);     // epic 0166, issue 4102
 	ShadowTap_Shutdown(why);    // epic 0169, issue 4304
 	IceTap_Shutdown(why);       // epic 0169, issue 4307
@@ -1607,7 +1611,7 @@ static void GlobeOnViews()
 		if (n && !GlobeCam_Install(g_exeBase, Log)) { s_dead = true; return; }
 		GlobeCamEnv e = { gvs, (float*)CamA(VPCAM_VA_VIEW), (const float*)CamA(VPCAM_VA_PROJ), (const float*)(grid + VPCAM_GRID_SX),
 			CamRd<uint32_t>(grid + VPCAM_GRID_SAMPLES_X), CamRd<uint32_t>(grid + VPCAM_GRID_SAMPLES_Y), n, (globe & VPSHELL_GLOBE_FAR) != 0,
-			GlobeAngles_Unpack(g_hdr->globeAngles), g_cfg.globeSlope, &g_hdr->globeLook, Log };
+			GlobeAngles_Unpack(g_hdr->globeAngles), g_cfg.globeSlope, &g_hdr->globeLook, Log, IconScale_OnProject };
 		GlobeCam_OnViews(e);
 		GlobeOverlayWindow w;
 		double px = 0, py = 0, fx = 0, fy = 0;
@@ -1615,6 +1619,7 @@ static void GlobeOnViews()
 		GlobeOverlay_SetFrame(g_dev, w, px, py, fx, fy, Log);
 		GlobeSceneConstants sc;
 		GlobeScene_SetFrame(g_dev, g_exeBase, GlobeCam_SceneConstants(sc) ? &sc : nullptr, Log);
+		IconScale_SetFrame(g_dev, g_exeBase, GlobeCam_On(), g_cfg.globeIconScale, Log);
 	}
 	__except (EXCEPTION_EXECUTE_HANDLER) { AsanAfterSeh(); s_dead = true; Log("globe camera: EXCEPTION 0x%08X - off", GetExceptionCode()); }
 }
@@ -4687,8 +4692,8 @@ template <int V> static void STDMETHODCALLTYPE D_Exec(ID3D11DeviceContext* c, ID
 // issue 4752: the unit-draw filter's detours (bodies in unit_filter.cpp)
 template <int V> static HRESULT STDMETHODCALLTYPE D_CreateVS(ID3D11Device* d, const void* b, SIZE_T n, ID3D11ClassLinkage* l, ID3D11VertexShader** o) { return UnitFilter_CreateVS((PFN_UfCreateVS)g_tr[H_CREATE_VS][V], d, b, n, l, o); }
 template <int V> static HRESULT STDMETHODCALLTYPE D_CreatePS(ID3D11Device* d, const void* b, SIZE_T n, ID3D11ClassLinkage* l, ID3D11PixelShader** o) { return UnitFilter_CreatePS((PFN_UfCreatePS)g_tr[H_CREATE_PS][V], d, b, n, l, o); }
-template <int V> static void STDMETHODCALLTYPE D_VSSet(ID3D11DeviceContext* c, ID3D11VertexShader* s, ID3D11ClassInstance* const* i, UINT n) { UnitFilter_VSSet((PFN_UfVSSet)g_tr[H_VSSET][V], c, s, i, n); }
-template <int V> static void STDMETHODCALLTYPE D_PSSet(ID3D11DeviceContext* c, ID3D11PixelShader* s, ID3D11ClassInstance* const* i, UINT n) { UnitFilter_PSSet((PFN_UfPSSet)g_tr[H_PSSET][V], c, s, i, n); }
+template <int V> static void STDMETHODCALLTYPE D_VSSet(ID3D11DeviceContext* c, ID3D11VertexShader* s, ID3D11ClassInstance* const* i, UINT n) { UnitFilter_VSSet((PFN_UfVSSet)g_tr[H_VSSET][V], c, IconScale_Shader(s), i, n); }
+template <int V> static void STDMETHODCALLTYPE D_PSSet(ID3D11DeviceContext* c, ID3D11PixelShader* s, ID3D11ClassInstance* const* i, UINT n) { UnitFilter_PSSet((PFN_UfPSSet)g_tr[H_PSSET][V], c, IconScale_Shader(s), i, n); }
 template <int V> static void STDMETHODCALLTYPE D_DrawII(ID3D11DeviceContext* c, UINT a, UINT b, UINT s, INT v, UINT si) { if (GlobeOverlay_Draw((PFN_GoDrawII)g_tr[H_DRAW_II][V], c, a, b, s, v, si)) return; GlobeSceneDraw on(c); UnitFilter_DrawII((PFN_UfDrawII)g_tr[H_DRAW_II][V], c, a, b, s, v, si); }
 template <int V> static void STDMETHODCALLTYPE D_DrawI(ID3D11DeviceContext* c, UINT a, UINT s, INT v) { GlobeSceneDraw on(c); UnitFilter_DrawI((PFN_UfDrawI)g_tr[H_DRAW_I][V], c, a, s, v); }
 template <int V> static void STDMETHODCALLTYPE D_Draw(ID3D11DeviceContext* c, UINT a, UINT s) { GlobeSceneDraw on(c); UnitFilter_Draw((PFN_UfDraw)g_tr[H_DRAW][V], c, a, s); }
@@ -7004,6 +7009,7 @@ static int ConfigValues(const Config& c, CfgKV* kv)
 	add("tap_test", "%s", c.tapTest > TAPT_NONE && c.tapTest < TAPT_COUNT ? kTapTestNames[c.tapTest] : "");
 	add("tap_test_load", "%d", c.tapTestLoad);
 	add("depth_probe", "%d", c.depthProbe);
+	add("globe_icon_scale", "%d", c.globeIconScale ? 1 : 0);
 	add("globe_camera_slope", "%.1f", c.globeSlope);
 	add("lockstep_probe", "%d", c.lockstepProbe);
 	add("lockstep", "%d", c.lockstep);

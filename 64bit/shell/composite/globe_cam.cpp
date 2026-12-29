@@ -57,6 +57,7 @@ struct State
 	const float* view0;
 	const float* proj;
 	uint32_t moves, jumps;
+	void (*projected)(const float* v, const float* out);
 	void (*log)(const char* fmt, ...);
 };
 State s;
@@ -156,6 +157,7 @@ float* WINAPI Project(float* out, const float* v, const void* viewport, const fl
 	s_project(out, f, viewport, proj, s.view0, world);
 	// behind the globe: well off the screen, where the EXE hides it
 	if (GlobeNet::dot(Sphere(v[0], v[1]), s.eyeDir) < s.cosHorizon) out[0] = out[1] = -100000.0f;
+	if (s.projected) s.projected(v, out);
 	return out;
 }
 
@@ -289,6 +291,16 @@ bool GlobeCam_Install(uintptr_t base, void (*log)(const char* fmt, ...))
 }
 
 bool GlobeCam_On() { return s.on; }
+
+bool GlobeCam_Place(const float place[3], double out[3], double eye[3], double middle[3], double back[3])
+{
+	if (!s.on) return false;
+	Bend(place, out);
+	eye[0] = s.tx + s.eye[0]; eye[1] = s.ty + s.eye[1]; eye[2] = s.eye[2] - s.radius;
+	middle[0] = s.tx; middle[1] = s.ty; middle[2] = 0;
+	for (int i = 0; i < 3; ++i) back[i] = s.cam[8 + i];
+	return true;
+}
 
 bool GlobeCam_Invert(const double m[16], double out[16])
 {
@@ -601,6 +613,7 @@ void GlobeCam_OnViews(const GlobeCamEnv& e)
 	s.width = 64.0 * GlobeNet::width(n) * s.sx;
 	s.view0 = e.view0;
 	s.log = e.log;
+	s.projected = e.projected;
 	s.proj = e.proj;
 	float* pos = &Mem<float>(e.gvs + GVS_POSITION);
 	float* goal = &Mem<float>(e.gvs + GVS_GOAL);
@@ -685,6 +698,8 @@ void GlobeCam_OnViews(const GlobeCamEnv& e)
 	memcpy(s.cam, m, sizeof(s.cam));
 	s.fresh = true;
 	s.eyeDir = GlobeNet::unit(Mix(Mix(s.east, cx, s.north, cy), 1, s.up, cz));
-	const double rise = acos(s.radius / (s.radius + 25.0));   // a flag stands a little above the ground
+	// a mark shows while its tile does: up to the tile's middle being half a tile behind the horizon. How high the mark
+	// stands does not count, or marks of hidden tiles hang in the sky and over nearer ground
+	const double rise = 40.0 / s.radius;
 	s.cosHorizon = cl > s.radius ? cos(acos(s.radius / cl) + rise) : -1;
 }
