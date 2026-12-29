@@ -66,6 +66,9 @@ void bend(double x, double y, double z, double out[3]);
 bool boxHidden(float x0, float x1, float y0, float y1, float z0, float z1);
 // True when the nearest plot is a copy beside a cut (its object is drawn at the cell itself).
 bool onCopy(float x, float y);
+// The way from plot (x0, y0) to plot (x1, y1) in the flat world, walking on over a cut: what is drawn along it is in the
+// right place on the globe. False when they are more than 16 steps apart (dx, dy unchanged).
+bool wayTo(int x0, int y0, int x1, int y1, float& dx, float& dy);
 
 }  // namespace globe
 }  // namespace c5r

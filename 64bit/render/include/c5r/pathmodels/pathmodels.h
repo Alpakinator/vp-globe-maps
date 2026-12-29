@@ -70,6 +70,8 @@ enum class CursorKind : uint8_t { Inaccessible = 0, Embark, Attack };
 struct PathInput {
     std::vector<PathNode> nodes;                // 0 .. kMaxNodes; node 0 is the unit's plot
     std::vector<Vec3> pos;                      // one ground position per node (nodePositions())
+    std::vector<Vec3> seen;                     // empty, or one per node: the node as seen from the one before it, where
+                                                // the step's connectors lead (globe maps: across a cut of the net)
     // Per node: the EXE's embark / disembark tests between this node and the previous one held (2.3; the DLL's
     // answers, served in part 2). Empty = none; else one entry per node (entry 0 is not read).
     std::vector<uint8_t> embark;

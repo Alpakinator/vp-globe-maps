@@ -4433,6 +4433,15 @@ bool Scene::arcDraw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3D1
 		                            : c5r::Status::fail(c5r::Err::NotFound, "no height field yet");
 		if(st.ok())
 			st = c5r::arc::spawnPoints(m_grid, m_arcPend[0], m_arcPend[1], m_arcPend[2], m_arcPend[3], planes, start, endXY);
+		if(st.ok() && c5r::globe::on())
+		{
+			float dx, dy;
+			if(c5r::globe::wayTo(m_arcPend[0], m_arcPend[1], m_arcPend[2], m_arcPend[3], dx, dy))
+			{
+				endXY[0] = start[0] + dx;
+				endXY[1] = start[1] + dy;
+			}
+		}
 		if(st.ok())
 			st = m_arc.spawn(start, endXY);
 		if(st.ok())
@@ -4776,6 +4785,18 @@ bool Scene::pathDraw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3D
 				}
 				in.lastIsAttack = (m_pathBits & kUiPathAttack) != 0;
 				st = pm::nodePositions(m_grid, in.nodes, fog, std::vector<uint8_t>(), kPathFloorZ, in.pos);
+				if(st.ok() && c5r::globe::on())
+				{
+					in.seen = in.pos;
+					for(size_t i = 1; i < in.nodes.size(); i++)
+					{
+						float dx, dy;
+						if(!c5r::globe::wayTo(in.nodes[i - 1].x, in.nodes[i - 1].y, in.nodes[i].x, in.nodes[i].y, dx, dy))
+							continue;
+						in.seen[i].x = in.pos[i - 1].x + dx;
+						in.seen[i].y = in.pos[i - 1].y + dy;
+					}
+				}
 			}
 			else if(m_pathMouseX >= 0 && m_pathMouseY >= 0)
 			{
@@ -4843,7 +4864,9 @@ bool Scene::pathDraw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3D
 		const float px = in.world.m[12], py = in.world.m[13], pz = in.world.m[14];
 		int best = -1;
 		float bestD = 1.25f;
-		for(uint32_t v = 0; v < nViews; ++v)
+		if(c5r::globe::on())
+			best = c5r::globe::boxHidden(px - 40, px + 40, py - 40, py + 40, pz, pz + 20) ? -1 : 0;
+		else for(uint32_t v = 0; v < nViews; ++v)
 		{
 			const float* m = vp[v].m;
 			const float cw = px * m[3] + py * m[7] + pz * m[11] + m[15];

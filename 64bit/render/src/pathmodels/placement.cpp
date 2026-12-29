@@ -166,7 +166,7 @@ Status placePath(const PathInput& in, std::vector<Instance>& out, PlacementStats
         }
         // The step's chevrons at a + j (b - a) / 7, j = 1 .. 6, or j = 1 .. 3 into the destination.
         const Vec3& a = in.pos[i - 1];
-        const Vec3& b = in.pos[i];
+        const Vec3& b = in.seen.size() == n ? in.seen[i] : in.pos[i];
         Mat4 frame;
         if (!connectorFrame(a, b, frame)) {
             ++st.zeroSteps;

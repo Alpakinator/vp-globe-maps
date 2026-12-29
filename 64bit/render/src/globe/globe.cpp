@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 
@@ -233,6 +234,24 @@ bool boxHidden(float x0, float x1, float y0, float y1, float z0, float z1) {
     for (const double* k : f.planes)
         if (k[0] * b[0] + k[1] * b[1] + k[2] * b[2] + k[3] < -ball) return true;
     return false;
+}
+
+bool wayTo(int x0, int y0, int x1, int y1, float& dx, float& dy) {
+    const Frame& f = s_f;
+    int q, r, best = 17;
+    GlobeNet::toLattice(x0, y0, q, r);
+    for (int b = -16; b <= 16; ++b)
+        for (int a = -16; a <= 16; ++a) {
+            const int steps = (std::abs(a) + std::abs(b) + std::abs(a + b)) / 2;
+            if (steps >= best) continue;
+            int x, y, turn;
+            GlobeNet::canonical(f.n, q + a, r + b, x, y, turn);
+            if (x != x1 || y != y1) continue;
+            best = steps;
+            dx = static_cast<float>(64.0 * (a + 0.5 * b) * f.place.sx);
+            dy = static_cast<float>(64.0 * b * f.place.sy);
+        }
+    return best < 17;
 }
 
 bool onCopy(float x, float y) { return !s_t.own[plotAt(s_f, x, y)]; }
