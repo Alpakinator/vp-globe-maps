@@ -112,7 +112,8 @@ def main():
         y0 = top + n * (s + head + gap)
         for k, (name, view) in enumerate(zip(names, views)):
             x0 = gap + k * (s + gap)
-            dr.text((x0, y0 + 4), f'{label}: {name}', font=font, fill=(230, 230, 230))
+            text = f'{label}: {name}' if k == 0 else name
+            dr.text((x0, y0 + 4), text, font=ImageFont.load_default(min(20, max(8, int(1.75 * s / len(text))))), fill=(230, 230, 230))
             img.paste(disc(pos, col, *view, s), (x0, y0 + head))
         lat, land = np.degrees(np.arcsin(pos[:, 2])), rows[:, 2] != 3
         belts = [(-90, -75), (-75, -60), (-60, -30), (-30, 30), (30, 60), (60, 75), (75, 90.1)]
