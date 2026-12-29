@@ -14,7 +14,7 @@ cbuffer Globe : register(b0) {
     float4 cEast, cNorth, cUp;     // the sphere's axes at the touching point
     float4 cEyeDir;                // the sphere point under the camera; w the horizon's cosine
     float4 cEyeAt;                 // the camera in the bent space
-    float4 cTouch;                 // the touching point in the world, x y; z whole turns to the map's own q
+    float4 cTouch;                 // the touching point in the world, x y; z whole turns to the map's own q; w the sea's height
 };
 )";
 
@@ -67,7 +67,7 @@ float3 toSphere(float2 at, float N) { return toSphereOf(at, N, 0, false); }
 )";
 
 // Macros: V the program's outputs, POS its position; GROUND, MAXV; OVERLAY 1 for the overlay's target;
-// SCREEN 1 for draws that may be no part of the world.
+// SCREEN 1 for draws that may be no part of the world; SINK 1 with GROUND for the ice.
 static const char kMain[] = R"(
 struct O {
     V v;
@@ -94,14 +94,27 @@ float2 lattice(float3 p) {
     return cLatInt.xy + (cLat.xy + float2(s.x - 0.5 * s.y, s.y));
 }
 
-P place(float4 clip, float strip, bool given) {
+#if SINK
+// The game breaks its ice into floes on the flat net, so the two sides of a cut have other floes and a cut through them
+// shows. Each side's go on past the cut there and dive into the sea, and the two meet as floes do. x, y: how far within
+// the cuts a corner is, in tiles; negative beyond one.
+static const float REACH = 0.45;
+float sunk(float e, float f) { return 70 * max(0, -min(e, f)); }
+// what is under water shows through it: right within the cuts, not beyond
+float afloat(float4 clip, float e, float f) {
+    const float4 w = mul(clip, cUnproj);
+    return w.z / w.w - sunk(e, f) - cTouch.w + 400 * max(0, min(e, f));
+}
+#endif
+
+P place(float4 clip, float strip, bool given, float down) {
     P p;
     p.front = 1;
     float4 w = mul(clip, cUnproj);
     float3 at = w.xyz / w.w;
     p.lat = lattice(at);
     p.on = toSphereOf(p.lat, cLatInt.z, strip, given);
-    float k = cLatInt.w + at.z;
+    float k = cLatInt.w + at.z - down;
 #if SEAM
     k += 0.6;                                            // over the ground of the other side
 #endif
@@ -121,6 +134,8 @@ P place(float4 clip, float strip, bool given) {
 #endif
     return p;
 }
+
+P place(float4 clip, float strip, bool given) { return place(clip, strip, given, 0); }
 
 void put(inout TriangleStream<O> s, V v, P p, float4 cut, float3 fade) {
     O o;
@@ -203,7 +218,13 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
         const bool both = max(max(x2.x, x2.y), x2.z) > axis && min(min(x2.x, x2.y), x2.z) < axis;
         if (max(max(x2.x, x2.y), x2.z) > axis) {
             if (both) { a = place(i[0].POS, j, true); b = place(i[1].POS, j, true); c = place(i[2].POS, j, true); }
+#if SINK
+            const float3 e0 = q - j * N, f0 = (j + 3) * N - qr, h = x2 - axis, e = e0 + REACH, f = f0 + REACH;
+            a = place(i[0].POS, j, true, sunk(e0.x, f0.x)); b = place(i[1].POS, j, true, sunk(e0.y, f0.y)); c = place(i[2].POS, j, true, sunk(e0.z, f0.z));
+            a.front = afloat(i[0].POS, e0.x, f0.x); b.front = afloat(i[1].POS, e0.y, f0.y); c.front = afloat(i[2].POS, e0.z, f0.z);
+#else
             const float3 e = q - j * N + room, f = (j + 3) * N - qr + room, h = x2 - axis;
+#endif
             put(s, i[0], a, float4(e.x, f.x, h.x, a.front), 0);
             put(s, i[1], b, float4(e.y, f.y, h.y, b.front), 0);
             put(s, i[2], c, float4(e.z, f.z, h.z, c.front), 0);
@@ -211,7 +232,13 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
         }
         if (min(min(x2.x, x2.y), x2.z) < axis) {
             if (both) { a = place(i[0].POS, j - 1, true); b = place(i[1].POS, j - 1, true); c = place(i[2].POS, j - 1, true); }
+#if SINK
+            const float3 e0 = (j + 2) * N - qr, f0 = q - (j - 1) * N, h = axis - x2, e = e0 + REACH, f = f0 + REACH;
+            a = place(i[0].POS, j - 1, true, sunk(e0.x, f0.x)); b = place(i[1].POS, j - 1, true, sunk(e0.y, f0.y)); c = place(i[2].POS, j - 1, true, sunk(e0.z, f0.z));
+            a.front = afloat(i[0].POS, e0.x, f0.x); b.front = afloat(i[1].POS, e0.y, f0.y); c.front = afloat(i[2].POS, e0.z, f0.z);
+#else
             const float3 e = (j + 2) * N - qr + room, f = q - (j - 1) * N + room, h = axis - x2;
+#endif
             put(s, i[0], a, float4(e.x, f.x, h.x, a.front), 0);
             put(s, i[1], b, float4(e.y, f.y, h.y, b.front), 0);
             put(s, i[2], c, float4(e.z, f.z, h.z, c.front), 0);

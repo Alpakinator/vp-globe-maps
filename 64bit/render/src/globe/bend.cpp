@@ -36,8 +36,8 @@ struct Element {
 struct Stage {   // one output signature with its geometry shaders: whole or cut, plain or with the light
     std::vector<Element> out;
     std::string key, why;
-    ID3D11GeometryShader* gs[9] = {};   // the last: into the map of shadows
-    bool tried[9] = {};
+    ID3D11GeometryShader* gs[11] = {};   // the last three: into the map of shadows; the ice, plain and with the light
+    bool tried[11] = {};
 };
 
 struct Lit {     // a pixel shader that takes the light from the bending stage
@@ -56,6 +56,7 @@ struct Constants {
 };
 
 Layer s_layer = Layer::Ground;
+float s_sea = 10;
 ID3D11SamplerState* s_shadow = nullptr;   // of the one Bend
 
 }  // namespace
@@ -232,8 +233,9 @@ struct Bend::Impl {
     }
 
     // light: 0, or the register the pixel shader takes it from
-    ID3D11GeometryShader* shader(Stage& st, bool ground, UINT light, UINT seam = 0, bool shadow = false) {
-        const int w = shadow ? 8 : (ground ? 1 : 0) + (light ? 2 : 0) + (seam ? 4 : 0);
+    ID3D11GeometryShader* shader(Stage& st, bool ground, UINT light, UINT seam = 0, bool shadow = false, bool ice = false) {
+        ground = ground || ice;
+        const int w = ice ? (light ? 10 : 9) : shadow ? 8 : (ground ? 1 : 0) + (light ? 2 : 0) + (seam ? 4 : 0);
         if (st.tried[w]) return st.gs[w];
         st.tried[w] = true;
         std::string src = std::string(kConstants) + kNet, pos;
@@ -259,7 +261,7 @@ struct Bend::Impl {
             return nullptr;
         }
         src += shadow ? kShadow : kMain;
-        const D3D_SHADER_MACRO mac[] = {{"POS", pos.c_str()}, {"GROUND", ground ? "1" : "0"}, {"MAXV", ground ? "6" : "3"}, {"OVERLAY", "0"}, {"LIT", light ? "1" : "0"}, {"SEAM", seam ? "1" : "0"}, {nullptr, nullptr}};
+        const D3D_SHADER_MACRO mac[] = {{"POS", pos.c_str()}, {"GROUND", ground ? "1" : "0"}, {"MAXV", ground ? "6" : "3"}, {"OVERLAY", "0"}, {"LIT", light ? "1" : "0"}, {"SEAM", seam ? "1" : "0"}, {"SINK", ice ? "1" : "0"}, {nullptr, nullptr}};
         ID3DBlob *b = nullptr, *err = nullptr;
         HRESULT h = D3DCompile(src.data(), src.size(), "globe_bend.hlsl", mac, nullptr, "main", "gs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &b, &err);
         if (FAILED(h) || !b) {
@@ -294,7 +296,7 @@ struct Bend::Impl {
             st.gs[w] = nullptr;
             say("LOUD: globe: CreateGeometryShader failed for outputs [%s]%s", st.key.c_str());
         } else
-            say("globe: bending stage (%s) for outputs [%s]", shadow ? "shadow" : seam ? "seam" : light ? "lit" : ground ? "ground" : "object", st.key.c_str());
+            say("globe: bending stage (%s) for outputs [%s]", shadow ? "shadow" : seam ? "seam" : ice ? "ice" : light ? "lit" : ground ? "ground" : "object", st.key.c_str());
         b->Release();
         return st.gs[w];
     }
@@ -325,9 +327,9 @@ struct Bend::Impl {
             auto it = stages.find(last);
             if (it != stages.end()) {
                 const auto l = lit.find(ps);
-                if (l != lit.end() && l->second.ps) want = shader(*it->second, s_layer == Layer::Ground, l->second.reg);
+                if (l != lit.end() && l->second.ps) want = shader(*it->second, s_layer == Layer::Ground, l->second.reg, 0, false, s_layer == Layer::Ice);
                 if (want) wantPs = l->second.ps;
-                else want = shader(*it->second, s_layer == Layer::Ground, 0);
+                else want = shader(*it->second, s_layer == Layer::Ground, 0, 0, false, s_layer == Layer::Ice);
             }
             if (want) ++draws;
             else ++failures;
@@ -451,6 +453,7 @@ static Constants constants() {
     for (int i = 0; i < 3; ++i) c.eyeAt[i] = static_cast<float>(f.eye[i]);
     c.touch[0] = static_cast<float>(f.tx);
     c.touch[1] = static_cast<float>(f.ty);
+    c.touch[3] = s_sea;
     return c;
 }
 
@@ -516,6 +519,7 @@ const char* netShader() { return kNet; }
 ID3D11SamplerState* shadowSampler() { return on() ? s_shadow : nullptr; }
 
 void setLayer(Layer l) { s_layer = l; }
+void setSea(float height) { s_sea = height; }
 LayerScope::LayerScope(Layer l) : before(s_layer) { s_layer = l; }
 LayerScope::~LayerScope() { s_layer = before; }
 

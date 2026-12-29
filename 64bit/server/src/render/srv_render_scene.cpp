@@ -3730,6 +3730,7 @@ void Scene::IceHook(void* user, ID3D11DeviceContext* ctx, ID3D11RenderTargetView
 		return;
 	s.m_iceDrawnFrame = true;   // tried once per frame, drawn or not
 	c5r::ice::FrameStats st;
+	c5r::globe::LayerScope layer(c5r::globe::Layer::Ice);
 	const c5r::Status ds = s.m_ice->draw(ctx, rtv, dsv, s.m_iceIn, &st);
 	if(!ds.ok())
 	{
