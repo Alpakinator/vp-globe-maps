@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The World Shape choice of the setup screens; WorldShape.lua moves each part into its screen -->
-<Context Font="TwCenMT20" FontStyle="Shadow" ColorSet="Beige_Black">
+<Context Font="TwCenMT18" FontStyle="Shadow" ColorSet="Beige_Black">
 	<!-- basic setup: a line under the map size and its help, placed from the picture at its left -->
-	<Container ID="BasicShape" Anchor="L,T" Size="425,27" Offset="127,82" ConsumeMouse="1" Hidden="1">
-		<Label Anchor="L,C" ColorSet="Beige_Black" Font="TwCenMT20" FontStyle="Shadow" String="TXT_KEY_WORLD_SHAPE" />
+	<Container ID="BasicShape" Anchor="L,T" Size="425,27" Offset="127,85" ConsumeMouse="1" Hidden="1">
+		<Label ID="BasicLabel" Anchor="L,C" ColorSet="Beige_Black" Font="TwCenMT20" FontStyle="Shadow" String="TXT_KEY_WORLD_SHAPE" />
 		<PullDown ID="BasicPullDown" Style="GenericPullDown" ScrollThreshold="400" Anchor="L,T" Offset="120,0" Size="204,27" SpaceForScroll="0" />
 		<Container Anchor="L,T" Offset="120,0" Size="204,27">
 			<Label ID="BasicFixed" Anchor="L,C" ColorSet="Beige_Black" Font="TwCenMT20" FontStyle="Shadow" Alpha="0.6" Hidden="1" />
@@ -11,7 +11,7 @@
 	</Container>
 	<!-- advanced setup: a row under the map size -->
 	<Container ID="AdvancedShape" Anchor="L,T" Size="450,32" Offset="20,0" Hidden="1">
-		<Label Anchor="L,C" ColorSet="Beige_Black" Font="TwCenMT20" FontStyle="Shadow" String="TXT_KEY_WORLD_SHAPE" />
+		<Label ID="AdvancedLabel" Anchor="L,C" ColorSet="Beige_Black" Font="TwCenMT20" FontStyle="Shadow" String="TXT_KEY_WORLD_SHAPE" />
 		<PullDown ID="AdvancedPullDown" Style="GenericPullDown" ScrollThreshold="400" Offset="150,0" Size="300,27" SpaceForScroll="0" />
 		<Container Anchor="L,T" Offset="150,0" Size="300,27">
 			<Label ID="AdvancedFixed" Anchor="L,C" ColorSet="Beige_Black" Font="TwCenMT20" FontStyle="Shadow" Alpha="0.6" Hidden="1" />

@@ -4,8 +4,7 @@
 include("GlobeMaps");
 
 local OPTION = "GAMEOPTION_GLOBE";
-local g_pullDown, g_fixed;	-- the choice this screen shows, and the words in its place for a map that has none
-local g_tip, g_open;
+local g_pullDown, g_fixed, g_label;	-- the choice this screen shows, the words in its place for a map that has none, its name
 local g_scripts = {};	-- file name -> what a map script says of its map, see ReadScript
 local g_shown;
 
@@ -113,7 +112,7 @@ local function Draw()
 	local look = Look();
 	local on = PreGame.GetGameOption(OPTION) == 1;
 	local flat, globe = Text("TXT_KEY_WORLD_SHAPE_FLAT", look.tiles), Text("TXT_KEY_WORLD_SHAPE_GLOBE", look.globe);
-	g_tip = Locale.ConvertTextKey(look.why or (look.maybe and "TXT_KEY_WORLD_SHAPE_MAYBE") or "TXT_KEY_WORLD_SHAPE_HELP");
+	local tip = Locale.ConvertTextKey(look.why or (look.maybe and "TXT_KEY_WORLD_SHAPE_MAYBE") or "TXT_KEY_WORLD_SHAPE_HELP");
 	g_pullDown:ClearEntries();
 	for i, text in ipairs({ flat, globe }) do
 		local entry = {};
@@ -124,21 +123,11 @@ local function Draw()
 	g_pullDown:CalculateInternals();
 	local button = g_pullDown:GetButton();
 	button:SetText((on and look.can) and globe or flat);
-	button:SetToolTipString(g_tip);
-	g_open = false;
 	g_pullDown:SetHide(not look.can);
 	g_fixed:SetHide(look.can);
 	g_fixed:SetText(flat);
-	g_fixed:SetToolTipString(g_tip);
-end
-
--- the help would lie over the open list, so it is there only while the list is closed
-local function ShowHelp()
-	local open = not g_pullDown:GetGrid():IsHidden();
-	if open ~= g_open then
-		g_open = open;
-		g_pullDown:GetButton():SetToolTipString(open and "" or g_tip);
-	end
+	g_fixed:SetToolTipString(tip);
+	g_label:SetToolTipString(tip);	-- not on the choice itself: it would lie over the open list
 end
 
 -- Into the screen: beside the size on the basic one, else as a row of the list with the map's type and size. A network
@@ -151,11 +140,11 @@ local function Place()
 	local home = g_sizePicture;
 	local part = Controls.BasicShape;
 	if home then
-		g_pullDown, g_fixed = Controls.BasicPullDown, Controls.BasicFixed;
+		g_pullDown, g_fixed, g_label = Controls.BasicPullDown, Controls.BasicFixed, Controls.BasicLabel;
 	else
 		home, part = g_choices, Controls.AdvancedShape;
 		if not home then return; end
-		g_pullDown, g_fixed = Controls.AdvancedPullDown, Controls.AdvancedFixed;
+		g_pullDown, g_fixed, g_label = Controls.AdvancedPullDown, Controls.AdvancedFixed, Controls.AdvancedLabel;
 	end
 	part:ChangeParent(home);
 	part:SetHide(false);
@@ -174,5 +163,4 @@ ContextPtr:SetUpdate(function()
 		g_shown = now;
 		Draw();
 	end
-	ShowHelp();
 end);
