@@ -138,10 +138,7 @@ float4 ps(float4 pos : SV_Position) : SV_Target {
     const float3 n = normalize(float3((height(p - float2(1.5, 0)) - height(p + float2(1.5, 0))) * cNet.z,
                                       (height(p - float2(0, 1.5)) - height(p + float2(0, 1.5))) * cNet.z, 3));
     const float3 world = n.x * x + n.y * y + n.z * on;
-    // as it was painted: with the sun of this place's own north
-    const float3 east = normalize(float3(-on.y, on.x, 0) + float3(1e-6, 0, 0)), north = cross(on, east);
-    // (toward the poles as if it were level, see paintedPlain())
-    const float3 was = normalize(lerp(float3(dot(world, east), dot(world, north), n.z), float3(0, 0, 1), smoothstep(0.8, 0.95, abs(on.z))));
+    const float3 was = float3(0, 0, 1);     // it was painted as if it were level (GroundLight::level)
     // as it is lit now
     const float3 now = sunward(world, on), sx = sunward(x, on), sy = sunward(y, on);
     const float2 to = float2(dot(sx, cSun.xyz), dot(sy, cSun.xyz));
@@ -209,10 +206,6 @@ void forget() {
 }  // namespace
 
 void sunOnGround(bool on) { s_on = on; }
-float paintedPlain(float polar) {
-    const float t = std::min(std::max((polar - 0.8f) / 0.15f, 0.0f), 1.0f);
-    return t * t * (3 - 2 * t);
-}
 bool sunOnGround() { return s_on && announced() > 0; }
 
 void groundPainted(int sampleX, int sampleY, unsigned style, ID3D11ShaderResourceView* sun, ID3D11ShaderResourceView* shade) {
