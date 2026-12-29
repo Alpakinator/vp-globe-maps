@@ -43,6 +43,9 @@ private:
 };
 
 // The layer of the draws that follow, of the Bend that is between begin() and end() (one per process).
+// HLSL: float3 toSphere(float2 lattice, float N), for a program that needs the sphere point itself.
+const char* netShader();
+
 void setLayer(Layer l);
 struct LayerScope {
     explicit LayerScope(Layer l);

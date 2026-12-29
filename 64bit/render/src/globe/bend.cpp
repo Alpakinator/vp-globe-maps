@@ -21,8 +21,7 @@ namespace {
 
 #include "forward.inl"
 
-// The stage. resolve() and toSphere() are CvGlobeNet.h's, in shader form; keep the two alike.
-const char kCommon[] = R"(
+const char kConstants[] = R"(
 cbuffer Globe : register(b0) {
     row_major float4x4 cUnproj;    // clip -> offset from the touching point (x, y), height, 1
     row_major float4x4 cProj;      // the same space, bent -> clip
@@ -31,20 +30,19 @@ cbuffer Globe : register(b0) {
     float4 cEast, cNorth, cUp;     // the sphere's axes at the touching point
     float4 cEyeDir;                // the sphere point under the camera; w the horizon's cosine
 };
+)";
+
+// resolve() and toSphere() are CvGlobeNet.h's, in shader form; keep the two alike.
+const char kNet[] = R"(
 static const float PI = 3.14159265358979;
 static const float EDGE = 1.10714871779409;
 
 void turnCW(inout float2 v)  { v = float2(v.x + v.y, -v.x); }
 void turnCCW(inout float2 v) { v = float2(-v.y, v.x + v.y); }
 
-float2 lattice(float3 p) {
-    float2 s = p.xy * cLat.zw;
-    return cLatInt.xy + (cLat.xy + float2(s.x - 0.5 * s.y, s.y));
-}
 float3 corner(float l, float up) { float a = 2 * PI * l / 5; return float3(0.894427191 * cos(a), 0.894427191 * sin(a), up * 0.447213595); }
 
-float3 toSphere(float2 at) {
-    const float N = cLatInt.z;
+float3 toSphere(float2 at, float N) {
     float3 w, v0, v1, v2;
     if (at.y >= N && at.y <= 2 * N) {
         float a = at.x / N;
@@ -85,12 +83,17 @@ struct O { V v; float4 cut : SV_ClipDistance0; };
 
 struct P { float2 lat; float3 on; float4 pos; };
 
+float2 lattice(float3 p) {
+    float2 s = p.xy * cLat.zw;
+    return cLatInt.xy + (cLat.xy + float2(s.x - 0.5 * s.y, s.y));
+}
+
 P place(float4 clip) {
     P p;
     float4 w = mul(clip, cUnproj);
     float3 at = w.xyz / w.w;
     p.lat = lattice(at);
-    p.on = toSphere(p.lat);
+    p.on = toSphere(p.lat, cLatInt.z);
     float k = cLatInt.w + at.z;
     float3 b = float3(dot(p.on, cEast.xyz) * k, dot(p.on, cNorth.xyz) * k, dot(p.on, cUp.xyz) * k - cLatInt.w);
     p.pos = mul(float4(b, 1), cProj);
@@ -304,7 +307,7 @@ struct Bend::Impl {
         const int w = ground ? 1 : 0;
         if (st.tried[w]) return st.gs[w];
         st.tried[w] = true;
-        std::string src = kCommon, pos;
+        std::string src = std::string(kConstants) + kNet, pos;
         src += "struct V {\n";
         // members in register order; the packing rule then gives back the same registers (checked below)
         std::vector<Element> e = st.out;
@@ -467,6 +470,8 @@ void Bend::end() {
     if (p.bound && p.ctx.r) p.ctx.r->GSSetShader(nullptr, nullptr, 0);
     p.bound = nullptr;
 }
+
+const char* netShader() { return kNet; }
 
 void setLayer(Layer l) { s_layer = l; }
 LayerScope::LayerScope(Layer l) : before(s_layer) { s_layer = l; }

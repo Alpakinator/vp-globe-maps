@@ -4,16 +4,19 @@
 // programs are read from the player's EXE and the cloud textures from the player's install at run time; nothing of
 // either is in this file.
 #include <c5r/fow/fow.h>
+#include <c5r/globe/bend.h>
 #include <c5r/globe/globe.h>
 
 #include <windows.h>
 #include <d3d11.h>
+#include <d3dcompiler.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <string>
 
 #include "c5r/gamefs/dds.h"
 #include "c5r/gamefs/gamefiles.h"
@@ -116,6 +119,46 @@ const uint32_t kBaseCbBytes = 3328;                     // FOWBaseLayer's own bu
 const uint32_t kCullCbBytes = 1536;                     // FOWDrawMask's own buffer [L]
 // FOWBaseLayer's own buffer (fog-of-war.md 3.5) [C, L]: WVP[24] at 0x000, World[24] at 0x600, OverlayProj at 0xC00, the
 // plane's FOWAnim at 0xC40. FOWDrawMask pass 3 reads WVP[24] at 0x000.
+// The planes on a globe: the same quads, but the cloud pictures are laid on the sphere from its three axes, so that they
+// run on across the net's edges and over the poles. Row 197 is ours: the lattice place of world (0, 0) and its scale.
+const char kGlobeHlsl[] = R"(
+cbuffer Cloud : register(b0) {
+    row_major float4x4 cWvp[24];
+    row_major float4x4 cWorld[24];
+    row_major float4x4 cOverlay;
+    float4 cAnim;
+    float4 cPlace;   // x, y scale; x, y offset
+    float4 cGlobe;   // N; radius
+};
+struct V { float4 pos : SV_Position; float3 on : TEXCOORD0; float2 uv : TEXCOORD1; };
+V vs(float3 p : POSITION, float3 n : NORMAL) {
+    const uint slot = (uint)(n.z + 0.5);
+    V v;
+    v.pos = mul(float4(p, 1), cWvp[slot]);
+    const float4 at = mul(float4(p, 1), cWorld[slot]);
+    v.uv = mul(at, cOverlay).xy;
+    const float2 s = at.xy * cPlace.xy + cPlace.zw;
+    v.on = toSphere(float2(s.x - 0.5 * s.y, s.y), cGlobe.x);
+    return v;
+}
+Texture2D tCloud : register(t0);
+Texture2D tMask : register(t1);
+SamplerState sCloud : register(s0);
+SamplerState sMask : register(s1);
+float4 ps(V v) : SV_Target {
+    const float m = tMask.Sample(sMask, v.uv).y;
+    const float3 on = normalize(v.on), p = on * cGlobe.y;
+    float3 w = pow(abs(on), 5);
+    w /= w.x + w.y + w.z;
+    const float4 c = w.x * tCloud.Sample(sCloud, (p.yz + cAnim.zw) * cAnim.xy) +
+                     w.y * tCloud.Sample(sCloud, (p.xz * float2(-1, 1) + cAnim.zw) * cAnim.xy) +
+                     w.z * tCloud.Sample(sCloud, (p.xy + cAnim.zw) * cAnim.xy);
+    clip(m - 0.01);
+    return float4(c.rgb, m * c.a);
+}
+)";
+const uint32_t kOffPlace = 0xC50;
+
 const uint32_t kOffWorld = 0x600, kOffOverlay = 0xC00, kOffAnim = 0xC40;
 
 } // namespace
@@ -197,6 +240,23 @@ struct CloudRenderer::Impl {
     ID3D11Device* dev = nullptr;
     ID3D11VertexShader* vsBase = nullptr;
     ID3D11PixelShader* psBase = nullptr;
+    ID3D11VertexShader* vsGlobe = nullptr;
+    ID3D11PixelShader* psGlobe = nullptr;
+    bool globeTried = false;
+    void buildGlobe()
+    {
+        if (globeTried) return;
+        globeTried = true;
+        const std::string src = std::string(globe::netShader()) + kGlobeHlsl;
+        ID3DBlob *v = nullptr, *q = nullptr;
+        if (SUCCEEDED(D3DCompile(src.data(), src.size(), "globe_cloud.hlsl", nullptr, nullptr, "vs", "vs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &v, nullptr)) &&
+            SUCCEEDED(D3DCompile(src.data(), src.size(), "globe_cloud.hlsl", nullptr, nullptr, "ps", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &q, nullptr))) {
+            dev->CreateVertexShader(v->GetBufferPointer(), v->GetBufferSize(), nullptr, &vsGlobe);
+            dev->CreatePixelShader(q->GetBufferPointer(), q->GetBufferSize(), nullptr, &psGlobe);
+        }
+        rel(v);
+        rel(q);
+    }
     ID3D11VertexShader* vsCull = nullptr;
     ID3D11PixelShader* psCull = nullptr;
     ID3D11InputLayout* layoutBase = nullptr;
@@ -217,7 +277,7 @@ struct CloudRenderer::Impl {
 
     ~Impl()
     {
-        rel(vsBase); rel(psBase); rel(vsCull); rel(psCull); rel(layoutBase); rel(layoutCull);
+        rel(vsBase); rel(psBase); rel(vsGlobe); rel(psGlobe); rel(vsCull); rel(psCull); rel(layoutBase); rel(layoutCull);
         rel(vb); rel(ib); rel(cbBase); rel(cbCull); rel(blendCull); rel(blendPlane); rel(depthCull); rel(depthPlane);
         rel(raster); rel(sampler);
         for (auto*& c : cloud) rel(c);
@@ -511,8 +571,12 @@ Status CloudRenderer::draw(ID3D11DeviceContext* ctx, const CloudInput& in, Cloud
     // 2. the three planes
     {
         ctx->IASetInputLayout(p->layoutBase);
-        ctx->VSSetShader(p->vsBase, nullptr, 0);
-        ctx->PSSetShader(p->psBase, nullptr, 0);
+        const bool round = globe::on();
+        if (round) p->buildGlobe();
+        const bool own = round && p->vsGlobe && p->psGlobe;
+        globe::LayerScope layer(globe::Layer::Ground);
+        ctx->VSSetShader(own ? p->vsGlobe : p->vsBase, nullptr, 0);
+        ctx->PSSetShader(own ? p->psGlobe : p->psBase, nullptr, 0);
         ctx->VSSetConstantBuffers(0, 1, &p->cbBase);
         ctx->PSSetConstantBuffers(0, 1, &p->cbBase);
         const float blendFactor[4] = {0, 0, 0, 0};
@@ -555,6 +619,15 @@ Status CloudRenderer::draw(ID3D11DeviceContext* ctx, const CloudInput& in, Cloud
                     }
                     std::memcpy(cb.data() + kOffOverlay, g.views[v].overlayProj, 64);
                     std::memcpy(cb.data() + kOffAnim, anim, 16);
+                    if (own) {
+                        const globe::Frame& f = globe::frame();
+                        const globe::Place& at = f.place;
+                        const float mine[8] = {static_cast<float>(1 / (64 * at.sx)), static_cast<float>(1 / (64 * at.sy)),
+                                               static_cast<float>((at.ox / at.sx - 32) / 64 - GlobeNet::MARGIN * 0.5),
+                                               static_cast<float>((at.oy / at.sy - 128) / 64) - GlobeNet::MARGIN,
+                                               static_cast<float>(f.n), static_cast<float>(f.radius), 0, 0};
+                        std::memcpy(cb.data() + kOffPlace, mine, sizeof mine);
+                    }
                     C5R_TRY(p->upload(ctx, p->cbBase, cb.data(), kBaseCbBytes));
                     ctx->DrawIndexed(6 * n, 0, 0);
                     ++draws;
