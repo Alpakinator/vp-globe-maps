@@ -3964,7 +3964,7 @@
 			<Text>Now: {1_Num: number #.0}° at {2_Num}% zoomed out</Text>
 		</Row>
 		<Row Tag="TXT_KEY_GLOBE_CAMERA_NOW_BEYOND">
-			<Text>Now: {1_Num: number #.0}°, on the way to the whole globe</Text>
+			<Text>Now: {1_Num: number #.0}°, whole globe zoom</Text>
 		</Row>
 		<Row Tag="TXT_KEY_GLOBE_CAMERA_RESET">
 			<Text>Suggested</Text>
