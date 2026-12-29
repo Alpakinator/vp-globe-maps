@@ -9,6 +9,7 @@
 #include "globe_overlay.h"
 #include "globe_scene.h"
 #include "../common/exe_camera.h"
+#include "../common/globe_pick.h"
 #include "../../../CvGameCoreDLL_Expansion2/CvGlobeNet.h"
 
 using GlobeNet::Vec;
@@ -57,7 +58,9 @@ struct State
 	Vec eyeDir;
 	const float* view0;
 	const float* proj;
-	uint32_t moves, jumps;
+	const unsigned char* heights;  // the EXE's height field, and the height of one of its steps
+	double step;
+	uint32_t moves, jumps, maps;
 	void (*projected)(const float* v, const float* out);
 	void (*log)(const char* fmt, ...);
 };
@@ -162,13 +165,87 @@ float* WINAPI Project(float* out, const float* v, const void* viewport, const fl
 	return out;
 }
 
+// The height field the terrain is made from: tiles of 16 x 16 heights, each either in a pool or the same all over.
+struct Heights
+{
+	uint32_t w, h, across, pooled;
+	const unsigned char* dir;
+	const unsigned char* pool;
+	double step, level;
+
+	double operator()(const double p[3], double l) const
+	{
+		const Vec v = Mix(Mix(s.east, p[0] / l, s.north, p[1] / l), 1, s.up, p[2] / l);
+		double q, r;
+		GlobeNet::fromSphere(s.n, v, q, r);
+		const double Y = r + GlobeNet::MARGIN;
+		int x = (int)floor(64.0 * (q + Y * 0.5) + 32.0) % (int)w;
+		const int y = (int)floor(64.0 * Y + 128.0);
+		if (x < 0) x += (int)w;
+		if (y < 0 || y >= (int)h) return level;
+		const unsigned char* const e = dir + (((uint32_t)y >> 4) * across + ((uint32_t)x >> 4)) * 8;
+		const uint32_t what = *reinterpret_cast<const uint32_t*>(e + 4);
+		uint16_t at = (uint16_t)what;
+		if (!*reinterpret_cast<const uint16_t*>(e))
+		{
+			if (what >= pooled) return level;
+			at = reinterpret_cast<const uint16_t*>(pool + what * 512)[(y & 15) * 16 + (x & 15)];
+		}
+		const double z = at * step;
+		return z > level ? z : level;                    // the sea's bed lies lower than its surface
+	}
+};
+
+// Where the line meets the ground, or false for the sky. Without a height field to read: the level the EXE asks for.
+bool Meet(const double d[3], double level, double& t)
+{
+	int steps = 0;
+	__try
+	{
+		const unsigned char* const g = s.heights;
+		Heights h;
+		h.w = Mem<uint32_t>((uintptr_t)g + VPCAM_GRID_SAMPLES_X);
+		h.h = Mem<uint32_t>((uintptr_t)g + VPCAM_GRID_SAMPLES_Y);
+		h.across = Mem<uint32_t>((uintptr_t)g + VPCAM_GRID_TILES_X);
+		h.dir = Mem<const unsigned char*>((uintptr_t)g + VPCAM_GRID_TILE_DIR);
+		h.pool = Mem<const unsigned char*>((uintptr_t)g + VPCAM_GRID_TILE_POOL);
+		h.pooled = Mem<uint32_t>((uintptr_t)g + VPCAM_GRID_TILE_COUNT);
+		h.step = s.step;
+		h.level = level;
+		if (g[VPCAM_GRID_READY] == 1 && h.w == 64u * GlobeNet::width(s.n) && h.h == 64u * (GlobeNet::height(s.n) + 4) &&
+			h.across == h.w / 16 && h.dir && h.pool && h.step > 0 && h.step < 0.01)
+		{
+			LARGE_INTEGER a, b, f;
+			QueryPerformanceCounter(&a);
+			const bool met = GlobePick::FirstGround(s.eye, d, s.radius, level, 65535 * h.step, h, t, steps);
+			QueryPerformanceCounter(&b);
+			QueryPerformanceFrequency(&f);
+			static uint32_t s_picks, s_steps;
+			static double s_sum, s_worst;
+			const double us = (b.QuadPart - a.QuadPart) * 1e6 / f.QuadPart;
+			s_sum += us;
+			if (us > s_worst) s_worst = us;
+			if ((uint32_t)steps > s_steps) s_steps = steps;
+			if (++s_picks == 200 || s_picks % 5000 == 0)
+				s.log("globe camera: the ground under the mouse: %u times, %.1f us each, %.1f us and %u steps at most", s_picks, s_sum / s_picks, s_worst, s_steps);
+			return met;
+		}
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) {}
+	static bool s_told;
+	if (!s_told) s.log("globe camera: LOUD: the height field is not where it should be: the mouse takes the ground as level");
+	s_told = true;
+	struct Level { double z; double operator()(const double*, double) const { return z; } } flat = { level };
+	return GlobePick::FirstGround(s.eye, d, s.radius, level, level, flat, t, steps);
+}
+
 float* WINAPI Line(float* out, const float* plane, const float* p1, const float* p2)
 {
 	// the mouse, not the dragging of the map: that one compares two rays in this same frame and is fine on flat ground
 	static const unsigned char kPick[4] = { 0xF3, 0x0F, 0x10, 0x0D };
 	if (!s.on || memcmp(_ReturnAddress(), kPick, 4) != 0 || plane[0] != 0 || plane[1] != 0 || plane[2] != 1)
 		return s_line(out, plane, p1, p2);
-	const double h = -plane[3], R = s.radius + h;
+	const double h = -plane[3];
 	// from the camera through whichever of the two points is farther from it: their order changes
 	const double* o = s.eye;
 	const double a1[3] = { p1[0] - s.tx - o[0], p1[1] - s.ty - o[1], p1[2] + s.radius - o[2] };
@@ -178,19 +255,26 @@ float* WINAPI Line(float* out, const float* plane, const float* p1, const float*
 	const double l = sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
 	if (!(l > 0)) return s_line(out, plane, p1, p2);
 	for (int i = 0; i < 3; ++i) d[i] /= l;
-	const double b = o[0] * d[0] + o[1] * d[1] + o[2] * d[2];
-	const double c = o[0] * o[0] + o[1] * o[1] + o[2] * o[2] - R * R;
-	const double q2 = b * b - c;
+	// the EXE asks in every frame: the same line from the same place meets the same ground
+	static struct { double eye[3], d[3], h; Vec up; uint32_t map; float x, y; } s_last;
+	if (s_last.map == s.maps && s_last.h == h && !memcmp(s_last.eye, o, sizeof(s_last.eye)) && !memcmp(s_last.d, d, sizeof(d)) && !memcmp(&s_last.up, &s.up, sizeof(Vec)))
+	{
+		out[0] = s_last.x; out[1] = s_last.y; out[2] = (float)h;
+		return out;
+	}
+	memcpy(s_last.eye, o, sizeof(s_last.eye)); memcpy(s_last.d, d, sizeof(d));
+	s_last.h = h; s_last.up = s.up; s_last.map = s.maps;
+	double t;
 	out[2] = (float)h;
-	if (q2 < 0 || -b - sqrt(q2) < 0)
+	if (!Meet(d, h, t))
 	{
 		// the sky: north of the map's last row, where the EXE finds no plot
 		out[0] = (float)s.tx;
 		out[1] = (float)((64.0 * (GlobeNet::height(s.n) + 6) + 128.0) * s.sy - s.oy);
+		s_last.x = out[0]; s_last.y = out[1];
 		return out;
 	}
-	const double t = -b - sqrt(q2);
-	const double x = (o[0] + d[0] * t) / R, y = (o[1] + d[1] * t) / R, z = (o[2] + d[2] * t) / R;
+	const double x = o[0] + d[0] * t, y = o[1] + d[1] * t, z = o[2] + d[2] * t;
 	const Vec p = GlobeNet::unit(Mix(Mix(s.east, x, s.north, y), 1, s.up, z));
 	double q, r;
 	GlobeNet::fromSphere(s.n, p, q, r);
@@ -208,6 +292,7 @@ float* WINAPI Line(float* out, const float* plane, const float* p1, const float*
 	else ToWorld(cq, cr, wx, wy);
 	out[0] = (float)wx;
 	out[1] = (float)wy;
+	s_last.x = out[0]; s_last.y = out[1];
 	return out;
 }
 
@@ -609,6 +694,8 @@ void GlobeCam_OnViews(const GlobeCamEnv& e)
 	}
 	s.sx = e.grid[0]; s.sy = e.grid[1]; s.ox = e.grid[3]; s.oy = e.grid[4];
 	s.width = 64.0 * GlobeNet::width(n) * s.sx;
+	s.heights = reinterpret_cast<const unsigned char*>(e.grid) - VPCAM_GRID_SX;
+	s.step = e.grid[2] / 255.0;
 	s.view0 = e.view0;
 	s.log = e.log;
 	s.projected = e.projected;
@@ -628,6 +715,7 @@ void GlobeCam_OnViews(const GlobeCamEnv& e)
 		s.at = OffPole(Sphere(ax, ay));
 		s.goal = OffPole(Sphere(gx, gy));
 		s.on = true;
+		s.maps++;
 		e.log("globe camera: on, GP(%d,0), radius %.1f", n, s.radius);
 	}
 	else

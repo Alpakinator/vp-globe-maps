@@ -66,6 +66,10 @@ inline void VPCamSetBuild(int build) { VPCamBuildSlot_() = build; }
 #define VPCAM_GRID_READY 0x09         // byte, 1 when ready
 #define VPCAM_GRID_SAMPLES_X 0x0C     // int 64 W
 #define VPCAM_GRID_SAMPLES_Y 0x10     // int 64 (H + 4)
+#define VPCAM_GRID_TILES_X 0x14       // int samples X / 16
+#define VPCAM_GRID_TILE_DIR 0x1C      // 8 bytes per 16 x 16 tile: word 0 = in the pool, else constant; +4 the index or the height
+#define VPCAM_GRID_TILE_POOL 0x28     // 256 ushort per tile, row by row
+#define VPCAM_GRID_TILE_COUNT 0x2C    // tiles in the pool
 #define VPCAM_GRID_SX 0xA8            // float sx, sy, height scale, ox, oy at +0xA8 .. +0xB8 (= VA 0xD91318 ..)
 
 // GameViewState = *(g_Civ5App + 0xC0)
