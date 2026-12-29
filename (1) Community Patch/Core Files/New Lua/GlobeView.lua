@@ -49,6 +49,56 @@ ContextPtr:SetShutdown(function()
 end);
 
 -------------------------------------------------------------------------------
+-- CameraView.lua lists the plots in view, for the yield icons and the worker planner. It takes the corners of the screen down
+-- to the net and lists the plots between them: beside a cut the wrong ones, and too few towards the edges of the screen. So
+-- here it gets the plots the camera sees on the globe, and a new list whenever the camera moves.
+local LEFT, RIGHT, BOTTOM, TOP = -0.45, 0.45, -0.25, 0.275;  -- the edges of the screen as CameraView.lua has them
+local x0, y0 = GridToWorld(0, 0);
+local x1 = GridToWorld(1, 0);
+local _, y1 = GridToWorld(0, 1);
+
+local function PlotsInView(cam, plots)
+	-- the point of the net in the middle of the screen
+	local a, b, c, d = cam[1][1], cam[2][1], cam[1][2], cam[2][2];
+	local det = a * d - b * c;
+	if math.abs(det) < 0.0001 then return; end
+	local x, y = (b * cam[4][2] - d * cam[4][1]) / det, (c * cam[4][1] - a * cam[4][2]) / det;
+	for index in pairs(Map.GetGlobePlotsInView(cam, x, y, (x - x0) / (x1 - x0), (y - y0) / (y1 - y0), LEFT, RIGHT, BOTTOM, TOP) or {}) do
+		plots[index] = true;
+	end
+end
+
+local viewTaken = false;
+local function TakeCameraView()
+	if viewTaken or not Map.GetGlobePlotsInView or not debug or not debug.getregistry then return; end
+	for _, value in pairs(debug.getregistry()) do
+		local env = type(value) == "function" and debug.getfenv(value);
+		if type(env) == "table" and rawget(env, "CountViewportPlots") then
+			local timer = env.ContextPtr[env.CPK.Util.Timer.Symbol];
+			for _, task in pairs(timer and timer.entries or {}) do
+				local place = {};
+				for i = 1, 60 do
+					local name = debug.getupvalue(task.callback, i);
+					if not name then break; end
+					place[name] = i;
+				end
+				if place.update_3d_view and place.should_update then
+					viewTaken = true;
+					debug.setupvalue(task.callback, place.update_3d_view, PlotsInView);
+					debug.setupvalue(task.callback, place.should_update, true);
+					Events.CameraViewChanged.Add(function()
+						debug.setupvalue(task.callback, place.should_update, true);
+					end);
+					return;
+				end
+			end
+		end
+	end
+	print("GlobeView: CameraView.lua not found, so yield icons may be missing beside the cuts");
+end
+Events.LoadScreenClose.Add(TakeCameraView);  -- its timer starts after all scripts are loaded
+
+-------------------------------------------------------------------------------
 local rangeOwner, rangeUnit = -1, -1;
 local rangeSent = nil;  -- the plots the engine has sent since StartUnitMoveHexRange
 

@@ -45,11 +45,6 @@ is degenerate and back-projecting corners gives no useful frustum shape.
 Instead the screen center is raycast to find the center hex, and a fixed
 `STRATEGIC_*` hex rectangle around it is marked visible.
 
-**Globe:** The plot grid is only storage there: beside a cut the tiles in view
-are elsewhere in it. `Map.GetGlobePlotsInView` gives the tiles the camera sees
-on the globe, through the same screen edges. The camera's own movement flags the
-recompute, as `VisibilityUpdated` goes by the flat map's rectangle.
-
 ## Tuning
 
 - `ADJUST_*` - fraction of the screen half-extent for 3D view.
@@ -128,10 +123,7 @@ local MAP_IS_WRAP_Y = Map.IsWrapY()
 
 local MAP_GW, MAP_GH = Map.GetGridSize()
 
-local MAP_IS_GLOBE = Map.IsGlobe ~= nil and Map.IsGlobe()
-
 local world_to_grid
-local world_to_grid_point
 
 do
 	local wx_00, wy_00 = GridToWorld(0, 0)
@@ -159,15 +151,6 @@ do
 		end
 
 		return lua_math_floor(dx * inv_ww + 0.5), gy
-	end
-
-	--- The same without rounding, in columns and rows from the middle of plot (0, 0).
-	--- @param wx number
-	--- @param wy number
-	--- @return number # Columns
-	--- @return number # Rows
-	world_to_grid_point = function(wx, wy)
-		return (wx - wx_00) * inv_ww, (wy - wy_00) * inv_wh
 	end
 end
 
@@ -342,16 +325,6 @@ local update_3d_view = function(cam, vis)
 	end
 end
 
---- The plots in view on a globe.
---- @param cam number[][] # Civ V view matrix
---- @return table<integer, boolean> # Set of visible plot indices
-local get_globe_view = function(cam)
-	local wx, wy = raycast_ground(cam, 0, 0)
-	local gx, gy = world_to_grid_point(wx, wy)
-
-	return Map.GetGlobePlotsInView(cam, wx, wy, gx, gy, EXTENT_L, EXTENT_R, EXTENT_B, EXTENT_T)
-end
-
 local EmitPlotEnterView = LuaEvents.PlotEnterView
 local EmitPlotLeaveView = LuaEvents.PlotLeaveView
 
@@ -376,8 +349,6 @@ local update = function()
 
 		if is_strategic_view then
 			update_st_view(cam, vis)
-		elseif MAP_IS_GLOBE then
-			vis = get_globe_view(cam)
 		else
 			update_3d_view(cam, vis)
 		end
@@ -413,7 +384,6 @@ end)
 
 CivEvents.CameraViewChanged.Add(function(camera)
 	camera_data = camera
-	should_update = should_update or MAP_IS_GLOBE
 end)
 
 CivEvents.VisibilityUpdated.Add(function()
