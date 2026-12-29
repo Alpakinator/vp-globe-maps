@@ -42,6 +42,8 @@ public:
     // in: the flat map's inputs (the panel's size and the camera frame in them are not used)
     Status update(const Inputs& in, int n, const GlobeView& v, bool* changed);
     void invalidate() { net_.invalidate(); haveNet_ = drawn_ = false; }
+    void redraw() { drawn_ = false; }          // the next update() makes a picture in any case
+    void takePicture(std::vector<uint8_t>& to) { to.swap(out_); }   // the newest picture, once; draw() fills out_ anew
     const std::vector<uint8_t>& rgba() const { return out_; }
     int width() const { return w_; }
     int height() const { return h_; }

@@ -547,6 +547,71 @@ struct TexturesJob : LiveWorker::Job
 	}
 };
 
+// One picture of the round minimap, made beside the render thread (it takes 5 to 30 ms, and a new land far more). The
+// panel is the job's alone from post() to done().
+struct GlobeJob : LiveWorker::Job
+{
+	mm::GlobePanel* panel = nullptr;
+	mm::Inputs in;
+	mm::GlobeView view;
+	int n = 0;
+	uint32_t loadGen = 0;
+	bool force = false;
+	bool changed = false;
+	c5r::Status st;
+	std::vector<uint8_t> rgba;
+	void run() override
+	{
+		if(force)
+			panel->redraw();
+		st = panel->update(in, n, view, &changed);
+		if(st.ok() && changed)
+			panel->takePicture(rgba);
+	}
+	// the meshes only when they are others: they are 10 MB and more
+	void take(const mm::Inputs& from)
+	{
+		in.panel = from.panel;
+		in.map = from.map;
+		in.box = from.box;
+		in.plots = from.plots;
+		memcpy(in.colours, from.colours, sizeof(in.colours));
+		in.cities = from.cities;
+		in.dots = from.dots;
+		if(in.meshKey == 0 || in.meshKey != from.meshKey)
+		{
+			in.iceTriangles = from.iceTriangles;
+			in.riverMesh = from.riverMesh;
+			in.riverTriangles = from.riverTriangles;
+			in.shoreline = from.shoreline;
+			in.shoreError = from.shoreError;
+			in.meshKey = from.meshKey;
+		}
+	}
+};
+
+// A picture written into a shared texture, beside the render thread: letting go of the texture's keyed mutex waits for the
+// graphics card, 6 to 9 ms while it draws a frame. The panel's own device is the job's alone from post() to done().
+struct HandJob : LiveWorker::Job
+{
+	ID3D11DeviceContext* ctx = nullptr;
+	ID3D11Texture2D* tex = nullptr;
+	IDXGIKeyedMutex* km = nullptr;
+	std::vector<uint8_t> rgba;
+	uint32_t w = 0, slot = 0, boxGen = 0, loadGen = 0;
+	uint64_t seq = 0;
+	bool written = false;   // false: the compositor holds it for its copy
+	void run() override
+	{
+		if(km->AcquireSync(0, 0) != S_OK && km->AcquireSync(1, 0) != S_OK)
+			return;
+		ctx->UpdateSubresource(tex, 0, nullptr, rgba.data(), (UINT)w * 4, 0);
+		km->ReleaseSync(1);
+		ctx->Flush();
+		written = true;
+	}
+};
+
 }  // namespace
 
 struct MinimapPass::Impl
@@ -592,9 +657,16 @@ struct MinimapPass::Impl
 	int64_t globeQpc = 0;             // the last picture of the globe
 	int64_t easeQpc = 0;
 	uint64_t pictureSeq = 0;
-	const std::vector<uint8_t>& rgba() const { return globeShown ? globePass.rgba() : pass.rgba(); }
-	int width() const { return globeShown ? globePass.width() : pass.width(); }
-	int height() const { return globeShown ? globePass.height() : pass.height(); }
+	std::shared_ptr<GlobeJob> globeJob;      // the picture being made
+	mm::Inputs globeIn;                      // the last job's inputs, handed on (its meshes are kept)
+	std::vector<uint8_t> globeOut;           // the newest picture, of globe globeOutN
+	int globeOutN = 0, globeOutW = 0, globeOutH = 0;
+	uint32_t globeOutLoad = 0;               // and of this load
+	mm::GlobeView globeOutView;
+	bool globeForce = false;                 // a picture was thrown away: make one in any case
+	const std::vector<uint8_t>& rgba() const { return globeShown ? globeOut : pass.rgba(); }
+	int width() const { return globeShown ? globeOutW : pass.width(); }
+	int height() const { return globeShown ? globeOutH : pass.height(); }
 	bool passReady = false;
 	mm::Inputs in;
 	mm::Frame lastFrame;
@@ -613,8 +685,11 @@ struct MinimapPass::Impl
 	mm::DotList dots;
 	int64_t dotQpc = 0;
 	uint64_t unitSelects = 0, pings = 0, dotsOffMap = 0;
-	// the shared textures
-	ID3D11Device* dev = nullptr;
+	// the shared textures, on a device of the panel's own: HandJob writes them on another thread, and the renderer's
+	// immediate context is the render thread's alone
+	ID3D11Device* ownDev = nullptr;
+	ID3D11DeviceContext* ownCtx = nullptr;
+	ID3D11Device* dev = nullptr;      // the renderer's device they were made for
 	ID3D11Texture2D* slot[VPSHELL_MMLIVE_SLOTS] = {};
 	IDXGIKeyedMutex* km[VPSHELL_MMLIVE_SLOTS] = {};
 	HANDLE nt[VPSHELL_MMLIVE_SLOTS] = {};
@@ -623,6 +698,8 @@ struct MinimapPass::Impl
 	uint64_t picSeq = 0;              // the published picture's sequence (0 none)
 	uint64_t drawnSeq = 0;            // the pass's sequence of the picture waiting to be published
 	uint32_t drawnBoxGen = 0, drawnLoadGen = 0;
+	uint32_t picBoxGen = 0, picLoadGen = 0;   // of the published picture
+	std::shared_ptr<HandJob> hand;            // the picture being written into its slot
 	uint32_t seqS = 0;
 	uint64_t published = 0, skipped = 0;
 	// waits by reason (counted per tick)
@@ -633,6 +710,8 @@ struct MinimapPass::Impl
 
 	void closeSlots()
 	{
+		handWorker.finishAll(this);   // a job writes into them
+		hand.reset();
 		for(uint32_t i = 0; i < VPSHELL_MMLIVE_SLOTS; ++i)
 		{
 			SafeRelease(km[i]);
@@ -643,6 +722,41 @@ struct MinimapPass::Impl
 		}
 		texW = texH = 0;
 		dev = nullptr;
+	}
+
+	void closeDevice()
+	{
+		closeSlots();
+		SafeRelease(ownCtx);
+		SafeRelease(ownDev);
+	}
+
+	// The panel's own device, on the adapter of the renderer's.
+	bool makeDevice(ID3D11Device* d)
+	{
+		if(ownDev && dev == d)
+			return true;
+		closeDevice();
+		IDXGIDevice* x = nullptr;
+		IDXGIAdapter* a = nullptr;
+		HRESULT hr = d->QueryInterface(__uuidof(IDXGIDevice), (void**)&x);
+		if(SUCCEEDED(hr))
+			hr = x->GetAdapter(&a);
+		const D3D_FEATURE_LEVEL want[] = {D3D_FEATURE_LEVEL_11_0};
+		if(SUCCEEDED(hr))
+			hr = D3D11CreateDevice(a, D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_SINGLETHREADED, want, 1, D3D11_SDK_VERSION,
+			                       &ownDev, nullptr, &ownCtx);
+		SafeRelease(a);
+		SafeRelease(x);
+		if(FAILED(hr))
+		{
+			char why[120];
+			_snprintf_s(why, sizeof(why), _TRUNCATE, "its own device could not be made (0x%08lX)", (unsigned long)hr);
+			closeDevice();
+			fail(why);
+			return false;
+		}
+		return true;
 	}
 
 	void fail(const char* why)
@@ -739,6 +853,8 @@ struct MinimapPass::Impl
 
 	bool makeSlots(ID3D11Device* d, uint32_t w, uint32_t h)
 	{
+		if(!makeDevice(d))
+			return false;
 		closeSlots();
 		epoch++;
 		const uint32_t pid = GetCurrentProcessId();
@@ -754,7 +870,7 @@ struct MinimapPass::Impl
 			td.Usage = D3D11_USAGE_DEFAULT;
 			td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
 			td.MiscFlags = D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX | D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
-			HRESULT hr = d->CreateTexture2D(&td, nullptr, &slot[i]);
+			HRESULT hr = ownDev->CreateTexture2D(&td, nullptr, &slot[i]);
 			wchar_t name[96];
 			_snwprintf_s(name, 96, _TRUNCATE, VPSHELL_MMLIVE_TEXTURE_FMT, pid, epoch, i);
 			IDXGIResource1* r = nullptr;
@@ -802,8 +918,8 @@ struct MinimapPass::Impl
 		L->dxgiFormat = DXGI_FORMAT_R8G8B8A8_TYPELESS;
 		L->newestSlot = newestSlot;
 		L->picSeq = picSeq;
-		L->picBoxGen = drawnBoxGen;
-		L->picLoadGen = drawnLoadGen;
+		L->picBoxGen = picBoxGen;
+		L->picLoadGen = picLoadGen;
 		L->pictures = published;
 		L->skipped = skipped;
 		for(uint32_t i = 0; i < VPSHELL_MMLIVE_SLOTS; ++i)
@@ -813,27 +929,46 @@ struct MinimapPass::Impl
 		seqS++;
 	}
 
-	// The drawn picture into the slot that is not the newest; true when published.
-	bool writeSlot(ID3D11DeviceContext* ctx, VPShellHeader* hdr)
+	// The drawn picture into the slot that is not the newest, by a job; true when one was published.
+	bool handOver(VPShellHeader* hdr)
 	{
-		const uint32_t s = picSeq == 0 ? 0 : (newestSlot ^ 1u);
-		HRESULT hr = km[s]->AcquireSync(0, 0);
-		if(hr != S_OK)
-			hr = km[s]->AcquireSync(1, 0);
-		if(hr != S_OK)
+		bool shown = false;
+		if(hand)
 		{
-			skipped++;   // the compositor holds it for its copy: the next tick
-			return false;
+			if(!hand->done())
+				return false;
+			const std::shared_ptr<HandJob> j = std::move(hand);
+			hand.reset();
+			shown = j->written;
+			if(shown)
+			{
+				newestSlot = j->slot;
+				picSeq = j->seq;
+				picBoxGen = j->boxGen;
+				picLoadGen = j->loadGen;
+				published++;
+				publishServer(hdr, VPMMS_PUBLISHING);
+			}
+			else
+				skipped++;   // tried again below
 		}
-		ctx->UpdateSubresource(slot[s], 0, nullptr, rgba().data(), (UINT)width() * 4, 0);
-		km[s]->ReleaseSync(1);
-		ctx->Flush();
-		newestSlot = s;
-		picSeq = drawnSeq;
-		published++;
-		publishServer(hdr, VPMMS_PUBLISHING);
-		return true;
+		if(drawnSeq == picSeq || drawnSeq == 0)
+			return shown;
+		const uint32_t s = picSeq == 0 ? 0 : (newestSlot ^ 1u);
+		hand = std::make_shared<HandJob>();
+		hand->ctx = ownCtx;
+		hand->tex = slot[s];
+		hand->km = km[s];
+		hand->rgba = rgba();
+		hand->w = (uint32_t)width();
+		hand->slot = s;
+		hand->seq = drawnSeq;
+		hand->boxGen = drawnBoxGen;
+		hand->loadGen = drawnLoadGen;
+		handWorker.post(this, hand);
+		return shown;
 	}
+	LiveWorker globeWorker, handWorker;   // last: their threads end before what their jobs use
 };
 
 namespace {
@@ -896,7 +1031,7 @@ MinimapPass::MinimapPass() : m(new Impl()) {}
 MinimapPass::~MinimapPass()
 {
 	if(m)
-		m->closeSlots();
+		m->closeDevice();
 }
 
 void MinimapPass::configure(bool on, const std::wstring& install)
@@ -1097,7 +1232,7 @@ void MinimapPass::releaseDevice()
 {
 	if(m->slot[0])
 		RNote("minimap: the device is released: the shared textures dropped (new ones with the next device)");
-	m->closeSlots();
+	m->closeDevice();
 }
 
 void MinimapPass::tick(ID3D11Device* dev, ID3D11DeviceContext* ctx, VPShellHeader* hdr, const MinimapFogOverride* fog)
@@ -1375,14 +1510,48 @@ void MinimapPass::tick(ID3D11Device* dev, ID3D11DeviceContext* ctx, VPShellHeade
 			else
 				s.view.axes = cam;
 		}
-		// a moving camera: 40 pictures a second are enough
-		if(st.ok() && (!wasGlobe || !s.globeQpc || QpcToMs(now - s.globeQpc) >= 25.0))
+		// the picture that is ready
+		if(st.ok() && s.globeJob && s.globeJob->done())
 		{
-			st = s.globePass.update(in, globe, s.view, &changed);
-			if(changed)
-				s.globeQpc = now;
+			const std::shared_ptr<GlobeJob> j = std::move(s.globeJob);
+			s.globeJob.reset();
+			st = j->threw().empty() ? j->st : c5r::Status::fail(c5r::Err::Io, j->threw());
+			if(st.ok() && j->changed)
+			{
+				if(j->n == globe && j->loadGen == b.loadGen && j->view.look == ask.look && j->view.width == ask.width && j->view.height == ask.height)
+				{
+					s.globeOut.swap(j->rgba);
+					s.globeOutN = globe;
+					s.globeOutLoad = b.loadGen;
+					s.globeOutW = j->view.width;
+					s.globeOutH = j->view.height;
+					s.globeOutView = j->view;
+					changed = true;
+				}
+				else
+					s.globeForce = true;
+			}
+			s.globeIn = std::move(j->in);
 		}
-		changed = changed || (st.ok() && !wasGlobe && s.globePass.width() > 0);
+		// the next one; a moving camera: 40 pictures a second are enough
+		if(st.ok() && !s.globeJob && (!wasGlobe || !s.globeQpc || QpcToMs(now - s.globeQpc) >= 25.0))
+		{
+			std::shared_ptr<GlobeJob> j = std::make_shared<GlobeJob>();
+			j->panel = &s.globePass;
+			j->in = std::move(s.globeIn);
+			j->take(in);
+			j->view = s.view;
+			j->n = globe;
+			j->loadGen = b.loadGen;
+			j->force = s.globeForce || s.globeOutN != globe || s.globeOutLoad != b.loadGen;
+			s.globeForce = false;
+			s.globeQpc = now;
+			s.globeJob = j;
+			s.globeWorker.post(this, j);
+		}
+		if(st.ok() && (s.globeOutN != globe || s.globeOutLoad != b.loadGen))
+			return;   // the first picture of this globe is being made: the one on the screen stays
+		changed = changed || (st.ok() && !wasGlobe);
 	}
 	else
 	{
@@ -1437,7 +1606,7 @@ void MinimapPass::tick(ID3D11Device* dev, ID3D11DeviceContext* ctx, VPShellHeade
 		PanelShown& p = g_panelShown;
 		p.valid = ask.on;
 		p.n = s.globeShown ? globe : 0;
-		p.view = s.view;
+		p.view = s.globeShown ? s.globeOutView : s.view;
 		p.map = in.map;
 		p.width = in.panel.width;
 		p.height = in.panel.height;
@@ -1454,11 +1623,8 @@ void MinimapPass::tick(ID3D11Device* dev, ID3D11DeviceContext* ctx, VPShellHeade
 			return;
 		s.publishServer(hdr, VPMMS_PUBLISHING);
 	}
-	if(s.drawnSeq != s.picSeq && s.drawnSeq != 0)
-	{
-		if(s.writeSlot(ctx, hdr))
-			m_published = s.published;
-	}
+	if(s.handOver(hdr))
+		m_published = s.published;
 	const int64_t now = Qpc();
 	if(!s.lastStatsQpc || QpcToMs(now - s.lastStatsQpc) >= (double)kStatsEveryMs)
 	{
