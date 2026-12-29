@@ -845,6 +845,8 @@ void Scene::releaseDevice()
 	m_ovlHave = false;
 	m_lastOverlay = c5t::Overlay();
 	m_boundOverlay = c5t::Overlay();
+	m_globeSky.reset();
+	m_globeGround.reset();
 	m_ovlResample.release();   // ticket 0674
 	releaseSource();
 	if(m_tap)
@@ -1437,6 +1439,7 @@ c5r::Status Scene::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, I
 	op.water = m_water.placeholder();
 	op.clearRgba = 0;
 	op.clearDepth = true;
+	c5r::globe::GroundOverlay::Input groundMarks;   // globe maps: the overlay as a picture of the sphere
 	// issue 3704: the overlay pair of decision 2 (i), each wrap copy with its EXE view's matrix
 	if(m_ovlHave)
 	{
@@ -1445,11 +1448,26 @@ c5r::Status Scene::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, I
 		if(OverlayCopiesFromFrame(m_ovlFrame, f.cam.wrapPeriod, oc, why))
 		{
 			op.overlay.srv = m_ovlFrame.srv;
+			const float* gm = m_ovlFrame.overlayProj[3];
+			if(onGlobe && gm[0] == VPSHELL_OVERLAY_GLOBE && (int)gm[1] == c5r::globe::frame().n)
+			{
+				const float* gw = m_ovlFrame.overlayProj[2];
+				groundMarks.picture = m_ovlFrame.srv;
+				groundMarks.q = (int)gm[2];
+				groundMarks.r = (int)gm[3];
+				groundMarks.grid = gm[4] != 0;
+				groundMarks.sx = gw[0];
+				groundMarks.sy = gw[5];
+				groundMarks.tx = gw[12];
+				groundMarks.ty = gw[13];
+				groundMarks.waterZ = m_haveGrid ? m_grid.waterZ : 0;
+				op.overlay.srv = nullptr;   // laid on the ground after the water, not through the terrain's own uv
+			}
 			memcpy(op.overlay.proj, oc.proj, sizeof(op.overlay.proj));
 			ovlDerivedCopies += (oc.fromExe[0] ? 0 : 1) + (oc.fromExe[2] ? 0 : 1);
 			// ticket 0793: every received overlay into the whole-map history (view 0's window as the EXE wrote it; the map
 			// keyed by the camera block's world box, wrap and grid seq), read by the move below on a camera-window frame
-			if(m_ovlHistOn && m_ovlFrame.srv && m_fow.state() != FowScene::kOff && m_fow.maskWindowCamera())
+			if(m_ovlHistOn && op.overlay.srv && m_fow.state() != FowScene::kOff && m_fow.maskWindowCamera())
 			{
 				c5r::fow::OverlayWorld hw;
 				hw.x0 = f.cam.aabbMin[0];
@@ -1824,6 +1842,12 @@ c5r::Status Scene::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, I
 	if(m_iceWanted && !m_iceDrawnFrame)
 		IceHook(this, ctx, rtv, dsv);
 	vppacing::PassMark(vppacing::kStDraw, &Qpc);   // ticket 0688: the arc, the extras, the path's depth
+	if(op.fow.enabled)   // globe maps
+	{
+		groundMarks.fog = op.fow.mask;
+		groundMarks.fogProj = op.overlay.proj[1];
+	}
+	m_globeGround.draw(ctx, rtv, dsv, w, h, groundMarks);
 	c5r::globe::setLayer(c5r::globe::Layer::Object);
 	raJoin(kSceneListM, {&m_raJobE}, true);   // ticket 5554 (W6): M joined at the middle's place (W4: E recorded first if queued)
 	const bool midListed = raTake(kSceneListM, f.frameId, "the arc to the trees");   // ticket 0753 (step 2): as recorded
@@ -3766,6 +3790,8 @@ bool Scene::unitShadowStep(ID3D11DeviceContext* ctx, const SceneFrame& f, c5t::O
 // the units' head on this thread and their body as the job, with the camera and ONE clock value by value (R1, R9).
 void Scene::globeFrame(const SceneFrame& f)
 {
+	if(m_hdr)
+		m_hdr->globe = static_cast<uint32_t>(c5r::globe::announced());   // the compositor moves the camera on the globe
 	if(m_haveGrid)
 		c5r::globe::beginFrame(m_grid, f.cam.view[0], f.cam.proj);
 	else

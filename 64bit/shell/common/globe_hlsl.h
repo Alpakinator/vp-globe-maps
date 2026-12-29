@@ -1,0 +1,181 @@
+// globe_hlsl.h - the globe's net in shader form, for the server's programs (render/src/globe) and the compositor's
+// (shell/composite/globe_overlay.cpp).
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+namespace globehlsl {
+
+static const char kConstants[] = R"(
+cbuffer Globe : register(b0) {
+    row_major float4x4 cUnproj;    // clip -> offset from the touching point (x, y), height, 1
+    row_major float4x4 cProj;      // the same space, bent -> clip
+    float4 cLatInt;                // whole part of the touching point's lattice place (q, r); N; radius
+    float4 cLat;                   // its fraction; lattice units per world unit in x and y
+    float4 cEast, cNorth, cUp;     // the sphere's axes at the touching point
+    float4 cEyeDir;                // the sphere point under the camera; w the horizon's cosine
+    float4 cEyeAt;                 // the camera in the bent space
+    float4 cTouch;                 // the touching point in the world, x y; z whole turns to the map's own q
+};
+)";
+
+// resolve() and toSphere() are CvGlobeNet.h's, in shader form; keep the two alike.
+static const char kNet[] = R"(
+static const float PI = 3.14159265358979;
+static const float EDGE = 1.10714871779409;
+
+void turnCW(inout float2 v)  { v = float2(v.x + v.y, -v.x); }
+void turnCCW(inout float2 v) { v = float2(-v.y, v.x + v.y); }
+
+float3 corner(float l, float up) { float a = 2 * PI * l / 5; return float3(0.894427191 * cos(a), 0.894427191 * sin(a), up * 0.447213595); }
+
+// strip: the pole triangle the point belongs to when that is known (given), else the nearest one
+float3 toSphereOf(float2 at, float N, float strip, bool given) {
+    float3 w, v0, v1, v2;
+    if (at.y >= N && at.y <= 2 * N) {
+        float a = at.x / N;
+        float k = floor(a);
+        a -= k;
+        float b = (at.y - N) / N;
+        if (a + b <= 1) {
+            w = float3(1 - a - b, a, b);
+            v0 = corner(k + 0.5, -1); v1 = corner(k + 1.5, -1); v2 = corner(k + 1, 1);
+        } else {
+            w = float3(1 - a, a + b - 1, 1 - b);
+            v0 = corner(k + 1, 1); v1 = corner(k + 2, 1); v2 = corner(k + 1.5, -1);
+        }
+    } else {
+        const bool north = at.y > 2 * N;
+        float2 s = north ? at : float2(-at.x, 3 * N - at.y);
+        float x2 = 2 * s.x + s.y - 3 * N;
+        float k = given ? strip : floor((x2 + N) / (2 * N));
+        x2 -= 2 * N * k;
+        float2 v = float2(s.x - k * N, s.y - 3 * N);
+        float n = 0;
+        if (x2 < 0) { [loop] for (int i = 0; i < 4 && !(v.y < 0 && v.x >= -1e-4); i++) { turnCCW(v); n--; } }
+        else        { [loop] for (int j = 0; j < 4 && !(v.y < 0 && v.x + v.y < 1e-4); j++) { turnCW(v); n++; } }
+        k += n;
+        // corners of the triangle under apex k: weights from the apex offset
+        const float a = v.x / N, b = 1 + v.y / N;
+        w = float3(1 - a - b, a, b);
+        if (north) { v0 = corner(k + 1, 1); v1 = corner(k + 2, 1); v2 = float3(0, 0, 1); }
+        else       { v0 = corner(-k + 0.5, -1); v1 = corner(-k - 0.5, -1); v2 = float3(0, 0, -1); }
+    }
+    w = sin(w * EDGE);
+    return normalize(w.x * v0 + w.y * v1 + w.z * v2);
+}
+float3 toSphere(float2 at, float N) { return toSphereOf(at, N, 0, false); }
+)";
+
+// Macros: V the program's outputs, POS its position; GROUND, MAXV; OVERLAY 1 for the overlay's target.
+static const char kMain[] = R"(
+struct O {
+    V v;
+#if LIT
+    float4 turn : GLOBETURN0; float3 eye : GLOBEEYE0;
+#endif
+    float4 cut : SV_ClipDistance0;
+};
+
+struct P {
+    float2 lat; float3 on; float4 pos; float front;
+#if LIT
+    float4 turn; float3 eye;       // how the ground there is turned against north; the camera as if all ground were flat
+#endif
+};
+
+float2 lattice(float3 p) {
+    float2 s = p.xy * cLat.zw;
+    return cLatInt.xy + (cLat.xy + float2(s.x - 0.5 * s.y, s.y));
+}
+
+P place(float4 clip, float strip, bool given) {
+    P p;
+    p.front = 1;
+    float4 w = mul(clip, cUnproj);
+    float3 at = w.xyz / w.w;
+    p.lat = lattice(at);
+    p.on = toSphereOf(p.lat, cLatInt.z, strip, given);
+    float k = cLatInt.w + at.z;
+    float3 b = float3(dot(p.on, cEast.xyz) * k, dot(p.on, cNorth.xyz) * k, dot(p.on, cUp.xyz) * k - cLatInt.w);
+    p.pos = mul(float4(b, 1), cProj);
+#if LIT
+    const float3 ahead = toSphereOf(p.lat + float2(0.02, 0), cLatInt.z, strip, given);
+    const float3 x = normalize(ahead - p.on * dot(ahead, p.on)), y = cross(p.on, x);
+    const float3 e = normalize(float3(-p.on.y, p.on.x, 0) + float3(0, 1e-6, 0)), n = cross(p.on, e);
+    p.turn = float4(dot(x, e), dot(x, n), dot(y, e), dot(y, n));
+    const float3 d = cEyeAt.xyz - b, w3 = d.x * cEast.xyz + d.y * cNorth.xyz + d.z * cUp.xyz;
+    p.eye = at + float3(cTouch.xy, 0) + float3(dot(w3, x), dot(w3, y), dot(w3, p.on));
+#endif
+#if OVERLAY
+    p.pos.z = clip.z;                                    // the order of the overlay's layers
+    p.front = dot(p.on, cUp.xyz) - 0.02;                 // the far half of the sphere falls on the near one
+#endif
+    return p;
+}
+
+void put(inout TriangleStream<O> s, V v, P p, float4 cut) {
+    O o;
+    o.v = v;
+    o.v.POS = p.pos;
+#if LIT
+    o.turn = p.turn;
+    o.eye = p.eye;
+#endif
+    o.cut = cut;
+    s.Append(o);
+}
+
+// The three corners are three variables: Wine's shader compiler gives an array of structs one place for all of them.
+[maxvertexcount(MAXV)]
+void main(triangle V i[3], inout TriangleStream<O> s) {
+    P a = place(i[0].POS, 0, false);
+    P b = place(i[1].POS, 0, false);
+    P c = place(i[2].POS, 0, false);
+#if OVERLAY
+    // The game draws the overlay twice, the second time one map's width aside. Only what lies on the map itself counts.
+    const float2 mid = (a.lat + b.lat + c.lat) / 3 + float2(cTouch.z, 3);
+    const float row = round(mid.y), column = mid.x + 0.5 * mid.y - 0.5 * (row - 2 * floor(row / 2));
+    if (column < -0.5 || column >= 5 * cLatInt.z - 0.5) return;
+#endif
+    // wholly behind the globe
+    if (max(max(dot(a.on, cEyeDir.xyz), dot(b.on, cEyeDir.xyz)), dot(c.on, cEyeDir.xyz)) < cEyeDir.w) return;
+#if GROUND
+    const float N = cLatInt.z;
+    const float top = max(max(a.lat.y, b.lat.y), c.lat.y), low = min(min(a.lat.y, b.lat.y), c.lat.y);
+    if (top > 2 * N || low < N) {
+        const bool north = top > 2 * N;
+        const float2 la = north ? a.lat : float2(-a.lat.x, 3 * N - a.lat.y);
+        const float2 lb = north ? b.lat : float2(-b.lat.x, 3 * N - b.lat.y);
+        const float2 lc = north ? c.lat : float2(-c.lat.x, 3 * N - c.lat.y);
+        const float3 q = float3(la.x, lb.x, lc.x), qr = q + float3(la.y, lb.y, lc.y), x2 = q + qr;
+        const float j = round(((x2.x + x2.y + x2.z) / 3 - 2 * N) / (2 * N));   // the gap nearest the triangle
+        const float axis = 2 * j * N + 2 * N;
+        const float room = 0.002;
+        const bool both = max(max(x2.x, x2.y), x2.z) > axis && min(min(x2.x, x2.y), x2.z) < axis;
+        if (max(max(x2.x, x2.y), x2.z) > axis) {
+            if (both) { a = place(i[0].POS, j, true); b = place(i[1].POS, j, true); c = place(i[2].POS, j, true); }
+            const float3 e = q - j * N + room, f = (j + 3) * N - qr + room, h = x2 - axis;
+            put(s, i[0], a, float4(e.x, f.x, h.x, a.front));
+            put(s, i[1], b, float4(e.y, f.y, h.y, b.front));
+            put(s, i[2], c, float4(e.z, f.z, h.z, c.front));
+            s.RestartStrip();
+        }
+        if (min(min(x2.x, x2.y), x2.z) < axis) {
+            if (both) { a = place(i[0].POS, j - 1, true); b = place(i[1].POS, j - 1, true); c = place(i[2].POS, j - 1, true); }
+            const float3 e = (j + 2) * N - qr + room, f = q - (j - 1) * N + room, h = axis - x2;
+            put(s, i[0], a, float4(e.x, f.x, h.x, a.front));
+            put(s, i[1], b, float4(e.y, f.y, h.y, b.front));
+            put(s, i[2], c, float4(e.z, f.z, h.z, c.front));
+            s.RestartStrip();
+        }
+        return;
+    }
+#endif
+    put(s, i[0], a, a.front);
+    put(s, i[1], b, b.front);
+    put(s, i[2], c, c.front);
+    s.RestartStrip();
+}
+)";
+
+}  // namespace globehlsl

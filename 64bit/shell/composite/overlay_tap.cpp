@@ -42,6 +42,7 @@
 //                             Presents and ms, the action (copy / missed / not a map frame); diagnostic (issue 0194)
 // The kill switch is overlay_tap=0 (Config of shell_composite.cpp, re-read when the ini changes).
 #include "overlay_tap.h"
+#include "globe_overlay.h"
 #include "exe_camera.h"
 #include <dxgi1_2.h>
 #include <math.h>
@@ -586,6 +587,13 @@ static uint32_t ReadProj(uint32_t& n, float (*proj)[16], bool* fault, char* why,
 	return 0;
 }
 
+ID3D11Texture2D* OverlayTap_Target() { return g_src; }
+bool OverlayTap_ExeWindow(float proj[16])
+{
+	bool fault = false;
+	return g_mode == M_RUN && g_aProj && SafeRead(g_aProj, proj, 64, &fault);
+}
+
 // ---- verify (overlay_verify=N) ------------------------------------------------------------------------------------------------
 static ID3D11Texture2D* g_stA; static ID3D11Texture2D* g_stB;
 static CRITICAL_SECTION g_bindCs; static bool g_bindCsInit;
@@ -868,6 +876,15 @@ static void Work(const OverlayTapEnv& env)
 	m->numViews = nv;
 	memset(m->overlayProj, 0, sizeof(m->overlayProj));
 	memcpy(m->overlayProj, proj, 64u * nv);
+	GlobeOverlayWindow gw;
+	bool grid;
+	if (nv <= 2 && GlobeOverlay_Current(gw, grid))
+	{
+		float* p = m->overlayProj[2];
+		p[0] = (float)gw.sx; p[5] = (float)gw.sy; p[10] = 1; p[12] = (float)gw.tx; p[13] = (float)gw.ty; p[15] = 1;
+		float* g = m->overlayProj[3];
+		g[0] = VPSHELL_OVERLAY_GLOBE; g[1] = (float)gw.n; g[2] = (float)gw.q; g[3] = (float)gw.r; g[4] = grid ? 1.0f : 0.0f;
+	}
 	m->presentCount = (uint64_t)pc;
 	LARGE_INTEGER q; QueryPerformanceCounter(&q); m->copiedQpc = q.QuadPart;
 	m->width = g_srcDesc.Width; m->height = g_srcDesc.Height; m->mips = g_srcDesc.MipLevels; m->dxgiFormat = g_srcDesc.Format;

@@ -13,164 +13,39 @@
 #include <unordered_map>
 #include <vector>
 
+#include "../../../shell/common/globe_hlsl.h"
 #include "c5r/globe/globe.h"
+#include "c5r/globe/lit.h"
 
 namespace c5r {
 namespace globe {
 namespace {
 
+using globehlsl::kConstants;
+using globehlsl::kMain;
+using globehlsl::kNet;
+
 #include "forward.inl"
-
-const char kConstants[] = R"(
-cbuffer Globe : register(b0) {
-    row_major float4x4 cUnproj;    // clip -> offset from the touching point (x, y), height, 1
-    row_major float4x4 cProj;      // the same space, bent -> clip
-    float4 cLatInt;                // whole part of the touching point's lattice place (q, r); N; radius
-    float4 cLat;                   // its fraction; lattice units per world unit in x and y
-    float4 cEast, cNorth, cUp;     // the sphere's axes at the touching point
-    float4 cEyeDir;                // the sphere point under the camera; w the horizon's cosine
-};
-)";
-
-// resolve() and toSphere() are CvGlobeNet.h's, in shader form; keep the two alike.
-const char kNet[] = R"(
-static const float PI = 3.14159265358979;
-static const float EDGE = 1.10714871779409;
-
-void turnCW(inout float2 v)  { v = float2(v.x + v.y, -v.x); }
-void turnCCW(inout float2 v) { v = float2(-v.y, v.x + v.y); }
-
-float3 corner(float l, float up) { float a = 2 * PI * l / 5; return float3(0.894427191 * cos(a), 0.894427191 * sin(a), up * 0.447213595); }
-
-// strip: the pole triangle the point belongs to when that is known (given), else the nearest one
-float3 toSphereOf(float2 at, float N, float strip, bool given) {
-    float3 w, v0, v1, v2;
-    if (at.y >= N && at.y <= 2 * N) {
-        float a = at.x / N;
-        float k = floor(a);
-        a -= k;
-        float b = (at.y - N) / N;
-        if (a + b <= 1) {
-            w = float3(1 - a - b, a, b);
-            v0 = corner(k + 0.5, -1); v1 = corner(k + 1.5, -1); v2 = corner(k + 1, 1);
-        } else {
-            w = float3(1 - a, a + b - 1, 1 - b);
-            v0 = corner(k + 1, 1); v1 = corner(k + 2, 1); v2 = corner(k + 1.5, -1);
-        }
-    } else {
-        const bool north = at.y > 2 * N;
-        float2 s = north ? at : float2(-at.x, 3 * N - at.y);
-        float x2 = 2 * s.x + s.y - 3 * N;
-        float k = given ? strip : floor((x2 + N) / (2 * N));
-        x2 -= 2 * N * k;
-        float2 v = float2(s.x - k * N, s.y - 3 * N);
-        float n = 0;
-        if (x2 < 0) { [loop] for (int i = 0; i < 4 && !(v.y < 0 && v.x >= -1e-4); i++) { turnCCW(v); n--; } }
-        else        { [loop] for (int j = 0; j < 4 && !(v.y < 0 && v.x + v.y < 1e-4); j++) { turnCW(v); n++; } }
-        k += n;
-        // corners of the triangle under apex k: weights from the apex offset
-        const float a = v.x / N, b = 1 + v.y / N;
-        w = float3(1 - a - b, a, b);
-        if (north) { v0 = corner(k + 1, 1); v1 = corner(k + 2, 1); v2 = float3(0, 0, 1); }
-        else       { v0 = corner(-k + 0.5, -1); v1 = corner(-k - 0.5, -1); v2 = float3(0, 0, -1); }
-    }
-    w = sin(w * EDGE);
-    return normalize(w.x * v0 + w.y * v1 + w.z * v2);
-}
-float3 toSphere(float2 at, float N) { return toSphereOf(at, N, 0, false); }
-)";
-
-const char kMain[] = R"(
-struct O { V v; float4 cut : SV_ClipDistance0; };
-
-struct P { float2 lat; float3 on; float4 pos; };
-
-float2 lattice(float3 p) {
-    float2 s = p.xy * cLat.zw;
-    return cLatInt.xy + (cLat.xy + float2(s.x - 0.5 * s.y, s.y));
-}
-
-P place(float4 clip, float strip, bool given) {
-    P p;
-    float4 w = mul(clip, cUnproj);
-    float3 at = w.xyz / w.w;
-    p.lat = lattice(at);
-    p.on = toSphereOf(p.lat, cLatInt.z, strip, given);
-    float k = cLatInt.w + at.z;
-    float3 b = float3(dot(p.on, cEast.xyz) * k, dot(p.on, cNorth.xyz) * k, dot(p.on, cUp.xyz) * k - cLatInt.w);
-    p.pos = mul(float4(b, 1), cProj);
-    return p;
-}
-
-void put(inout TriangleStream<O> s, V v, float4 pos, float4 cut) {
-    O o;
-    o.v = v;
-    o.v.POS = pos;
-    o.cut = cut;
-    s.Append(o);
-}
-
-// The three corners are three variables: Wine's shader compiler gives an array of structs one place for all of them.
-[maxvertexcount(MAXV)]
-void main(triangle V i[3], inout TriangleStream<O> s) {
-    P a = place(i[0].POS, 0, false);
-    P b = place(i[1].POS, 0, false);
-    P c = place(i[2].POS, 0, false);
-    // wholly behind the globe
-    if (max(max(dot(a.on, cEyeDir.xyz), dot(b.on, cEyeDir.xyz)), dot(c.on, cEyeDir.xyz)) < cEyeDir.w) return;
-#if GROUND
-    const float N = cLatInt.z;
-    const float top = max(max(a.lat.y, b.lat.y), c.lat.y), low = min(min(a.lat.y, b.lat.y), c.lat.y);
-    if (top > 2 * N || low < N) {
-        const bool north = top > 2 * N;
-        const float2 la = north ? a.lat : float2(-a.lat.x, 3 * N - a.lat.y);
-        const float2 lb = north ? b.lat : float2(-b.lat.x, 3 * N - b.lat.y);
-        const float2 lc = north ? c.lat : float2(-c.lat.x, 3 * N - c.lat.y);
-        const float3 q = float3(la.x, lb.x, lc.x), qr = q + float3(la.y, lb.y, lc.y), x2 = q + qr;
-        const float j = round(((x2.x + x2.y + x2.z) / 3 - 2 * N) / (2 * N));   // the gap nearest the triangle
-        const float axis = 2 * j * N + 2 * N;
-        const float room = 0.002;
-        const bool both = max(max(x2.x, x2.y), x2.z) > axis && min(min(x2.x, x2.y), x2.z) < axis;
-        if (max(max(x2.x, x2.y), x2.z) > axis) {
-            if (both) { a = place(i[0].POS, j, true); b = place(i[1].POS, j, true); c = place(i[2].POS, j, true); }
-            const float3 e = q - j * N + room, f = (j + 3) * N - qr + room, h = x2 - axis;
-            put(s, i[0], a.pos, float4(e.x, f.x, h.x, 1));
-            put(s, i[1], b.pos, float4(e.y, f.y, h.y, 1));
-            put(s, i[2], c.pos, float4(e.z, f.z, h.z, 1));
-            s.RestartStrip();
-        }
-        if (min(min(x2.x, x2.y), x2.z) < axis) {
-            if (both) { a = place(i[0].POS, j - 1, true); b = place(i[1].POS, j - 1, true); c = place(i[2].POS, j - 1, true); }
-            const float3 e = (j + 2) * N - qr + room, f = q - (j - 1) * N + room, h = axis - x2;
-            put(s, i[0], a.pos, float4(e.x, f.x, h.x, 1));
-            put(s, i[1], b.pos, float4(e.y, f.y, h.y, 1));
-            put(s, i[2], c.pos, float4(e.z, f.z, h.z, 1));
-            s.RestartStrip();
-        }
-        return;
-    }
-#endif
-    put(s, i[0], a.pos, 1);
-    put(s, i[1], b.pos, 1);
-    put(s, i[2], c.pos, 1);
-    s.RestartStrip();
-}
-)";
 
 struct Element {
     std::string name;
     UINT index, reg, mask, type;
     bool position;
 };
-struct Stage {   // one output signature with its two geometry shaders
+struct Stage {   // one output signature with its geometry shaders: whole or cut, plain or with the light
     std::vector<Element> out;
     std::string key, why;
-    ID3D11GeometryShader* gs[2] = {nullptr, nullptr};
-    bool tried[2] = {false, false};
+    ID3D11GeometryShader* gs[4] = {};
+    bool tried[4] = {};
+};
+
+struct Lit {     // a pixel shader that takes the light from the bending stage
+    ID3D11PixelShader* ps = nullptr;
+    UINT reg = 0;
 };
 
 struct Constants {
-    float unproj[16], proj[16], latInt[4], lat[4], east[4], north[4], up[4], eyeDir[4];
+    float unproj[16], proj[16], latInt[4], lat[4], east[4], north[4], up[4], eyeDir[4], eyeAt[4], touch[4];
 };
 
 Layer s_layer = Layer::Ground;
@@ -188,6 +63,11 @@ struct Bend::Impl {
         HRESULT STDMETHODCALLTYPE CreateDomainShader(const void* b, SIZE_T n, ID3D11ClassLinkage* l, ID3D11DomainShader** out) override {
             const HRESULT h = r->CreateDomainShader(b, n, l, out);
             if (SUCCEEDED(h) && out && *out) o->note(*out, b, n);
+            return h;
+        }
+        HRESULT STDMETHODCALLTYPE CreatePixelShader(const void* b, SIZE_T n, ID3D11ClassLinkage* l, ID3D11PixelShader** out) override {
+            const HRESULT h = r->CreatePixelShader(b, n, l, out);
+            if (SUCCEEDED(h) && out && *out) o->notePixel(*out, b, n);
             return h;
         }
         void STDMETHODCALLTYPE GetImmediateContext(ID3D11DeviceContext** out) override {
@@ -226,6 +106,10 @@ struct Bend::Impl {
             o->ds = s;
             r->DSSetShader(s, c, n);
         }
+        void STDMETHODCALLTYPE PSSetShader(ID3D11PixelShader* s, ID3D11ClassInstance* const* c, UINT n) override {
+            o->ps = o->psBound = s;
+            r->PSSetShader(s, c, n);
+        }
         void STDMETHODCALLTYPE GSSetShader(ID3D11GeometryShader* s, ID3D11ClassInstance* const* c, UINT n) override {
             o->bound = s;
             r->GSSetShader(s, c, n);
@@ -238,6 +122,7 @@ struct Bend::Impl {
             o->vs = nullptr;
             o->ds = nullptr;
             o->bound = nullptr;
+            o->ps = o->psBound = nullptr;
             o->inScene = false;
             r->ClearState();
         }
@@ -258,6 +143,8 @@ struct Bend::Impl {
     ID3D11VertexShader* vs = nullptr;
     ID3D11DomainShader* ds = nullptr;
     ID3D11GeometryShader* bound = nullptr;
+    ID3D11PixelShader *ps = nullptr, *psBound = nullptr;   // as the renderer set it, as it is
+    std::unordered_map<ID3D11PixelShader*, Lit> lit;
     ID3D11RenderTargetView* rtv = nullptr;   // the scene's targets, not referenced
     ID3D11DepthStencilView* dsv = nullptr;
     bool active = false, inScene = false;
@@ -304,12 +191,35 @@ struct Bend::Impl {
         stages[shader] = st.get();   // an address reused by a later shader is noted again at its creation
     }
 
+    void notePixel(ID3D11PixelShader* s, const void* code, size_t size) {
+        std::lock_guard<std::mutex> g(lock);
+        auto old = lit.find(s);   // an address used again
+        if (old != lit.end()) {
+            if (old->second.ps) old->second.ps->Release();
+            lit.erase(old);
+        }
+        if (lightConstants().empty()) return;
+        std::vector<uint8_t> b;
+        Lit l;
+        const Status st = relight(static_cast<const uint8_t*>(code), size, lightConstants(), b, l.reg);
+        if (!st.ok()) {
+            if (st.code != Err::NotFound) say("LOUD: globe: a pixel shader keeps its flat light: %s%s", st.str().c_str());
+            return;
+        }
+        if (FAILED(dev.r->CreatePixelShader(b.data(), b.size(), nullptr, &l.ps))) {
+            say("LOUD: globe: CreatePixelShader refused a shader with the globe's light%s%s", "");
+            return;
+        }
+        lit[s] = l;
+    }
+
     void target(ID3D11RenderTargetView* v, ID3D11DepthStencilView* d) {
         inScene = active && ((v && v == rtv) || (!v && d && d == dsv));
     }
 
-    ID3D11GeometryShader* shader(Stage& st, bool ground) {
-        const int w = ground ? 1 : 0;
+    // light: 0, or the register the pixel shader takes it from
+    ID3D11GeometryShader* shader(Stage& st, bool ground, UINT light) {
+        const int w = (ground ? 1 : 0) + (light ? 2 : 0);
         if (st.tried[w]) return st.gs[w];
         st.tried[w] = true;
         std::string src = std::string(kConstants) + kNet, pos;
@@ -335,7 +245,7 @@ struct Bend::Impl {
             return nullptr;
         }
         src += kMain;
-        const D3D_SHADER_MACRO mac[] = {{"POS", pos.c_str()}, {"GROUND", ground ? "1" : "0"}, {"MAXV", ground ? "6" : "3"}, {nullptr, nullptr}};
+        const D3D_SHADER_MACRO mac[] = {{"POS", pos.c_str()}, {"GROUND", ground ? "1" : "0"}, {"MAXV", ground ? "6" : "3"}, {"OVERLAY", "0"}, {"LIT", light ? "1" : "0"}, {nullptr, nullptr}};
         ID3DBlob *b = nullptr, *err = nullptr;
         HRESULT h = D3DCompile(src.data(), src.size(), "globe_bend.hlsl", mac, nullptr, "main", "gs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &b, &err);
         if (FAILED(h) || !b) {
@@ -352,6 +262,11 @@ struct Bend::Impl {
             same = SUCCEEDED(rf->GetInputParameterDesc(static_cast<UINT>(i), &a)) && SUCCEEDED(rf->GetOutputParameterDesc(static_cast<UINT>(i), &c)) &&
                    a.Register == e[i].reg && c.Register == e[i].reg && a.Mask == e[i].mask && c.Mask == e[i].mask;
         }
+        if (same && light) {
+            D3D11_SIGNATURE_PARAMETER_DESC a = {}, c = {};
+            same = SUCCEEDED(rf->GetOutputParameterDesc(static_cast<UINT>(e.size()), &a)) && SUCCEEDED(rf->GetOutputParameterDesc(static_cast<UINT>(e.size() + 1), &c)) &&
+                   a.Register == light && c.Register == light + 1;
+        }
         if (rf) rf->Release();
         if (!same) {
             st.why = "registers differ";
@@ -361,20 +276,30 @@ struct Bend::Impl {
             st.gs[w] = nullptr;
             say("LOUD: globe: CreateGeometryShader failed for outputs [%s]%s", st.key.c_str());
         } else
-            say("globe: bending stage (%s) for outputs [%s]", ground ? "ground" : "object", st.key.c_str());
+            say("globe: bending stage (%s) for outputs [%s]", light ? "lit" : ground ? "ground" : "object", st.key.c_str());
         b->Release();
         return st.gs[w];
     }
 
     void stage() {
         ID3D11GeometryShader* want = nullptr;
+        ID3D11PixelShader* wantPs = ps;
         if (inScene && s_layer != Layer::Off) {
             ID3D11DeviceChild* last = ds ? static_cast<ID3D11DeviceChild*>(ds) : static_cast<ID3D11DeviceChild*>(vs);
             std::lock_guard<std::mutex> g(lock);
             auto it = stages.find(last);
-            if (it != stages.end()) want = shader(*it->second, s_layer == Layer::Ground);
+            if (it != stages.end()) {
+                const auto l = lit.find(ps);
+                if (l != lit.end() && l->second.ps) want = shader(*it->second, s_layer == Layer::Ground, l->second.reg);
+                if (want) wantPs = l->second.ps;
+                else want = shader(*it->second, s_layer == Layer::Ground, 0);
+            }
             if (want) ++draws;
             else ++failures;
+        }
+        if (wantPs != psBound) {
+            ctx.r->PSSetShader(wantPs, nullptr, 0);
+            psBound = wantPs;
         }
         if (want != bound) {
             ctx.r->GSSetShader(want, nullptr, 0);
@@ -390,6 +315,10 @@ struct Bend::Impl {
                 g = nullptr;
             }
         bySignature.clear();
+        for (auto& l : lit)
+            if (l.second.ps) l.second.ps->Release();
+        lit.clear();
+        ps = psBound = nullptr;
         stages.clear();
         if (cb) cb->Release();
         cb = nullptr;
@@ -455,6 +384,9 @@ void Bend::begin(ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv) {
     put(c.north, f.north, 0);
     put(c.up, f.up, 0);
     put(c.eyeDir, f.eyeDir, f.cosHorizon);
+    for (int i = 0; i < 3; ++i) c.eyeAt[i] = static_cast<float>(f.eye[i]);
+    c.touch[0] = static_cast<float>(f.tx);
+    c.touch[1] = static_cast<float>(f.ty);
     if (!p.cb) {
         D3D11_BUFFER_DESC d = {};
         d.ByteWidth = sizeof(Constants);
@@ -473,6 +405,8 @@ void Bend::end() {
     Impl& p = *p_;
     p.active = p.inScene = false;
     if (p.bound && p.ctx.r) p.ctx.r->GSSetShader(nullptr, nullptr, 0);
+    if (p.psBound != p.ps && p.ctx.r) p.ctx.r->PSSetShader(p.ps, nullptr, 0);
+    p.psBound = p.ps;
     p.bound = nullptr;
 }
 

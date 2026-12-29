@@ -65,6 +65,7 @@
 #include "fow_models.h"      // ticket 0339: the server's fog mask behind the white handle for the EXE's model draws
 #include "unit_filter.h"     // epic 0040, issue 4752: the unit-draw filter (the EXE's pass-0 unit draws dropped while the server draws units)
 #include "globe_cam.h"
+#include "globe_overlay.h"
 #include "farm_guard.h"      // ticket 0527: the farm builder guard (the builder's listener word; the free-list check after each call)
 #include "landmark_box.h"    // ticket 0792: the EXE's landmark cull box under the patch (the views listener's node word)
 #include "minimap_copy.h"    // ticket 5200 (epic 0377, R2): the minimap texture probe (minimap_probe, TEST ONLY)
@@ -855,6 +856,7 @@ static void ReleaseAll(const char* why)
 	BakeTap_Shutdown(why);   // epic 3200, issue 3204
 	WaterTap_Shutdown(why);  // epic 3600, issue 3603
 	OverlayTap_Shutdown(why);   // epic 0167, issue 3703
+	GlobeOverlay_Shutdown();
 	DecalTap_Shutdown(why);     // epic 0166, issue 4102
 	ShadowTap_Shutdown(why);    // epic 0169, issue 4304
 	IceTap_Shutdown(why);       // epic 0169, issue 4307
@@ -1563,7 +1565,7 @@ static void SafeLkPublishAtUv();         // below (lockstep section)
 static void GlobeOnViews()
 {
 	static bool s_dead;
-	if (s_dead || !g_hdr || g_hdr->magic != VPSHELL_MAGIC) return;
+	if (s_dead || !g_hdr) return;
 	__try
 	{
 		const uint32_t app = CamRd<uint32_t>(CamA(VPCAM_VA_APP));
@@ -1577,6 +1579,10 @@ static void GlobeOnViews()
 		GlobeCamEnv e = { gvs, (float*)CamA(VPCAM_VA_VIEW), (const float*)CamA(VPCAM_VA_PROJ), (const float*)(grid + VPCAM_GRID_SX),
 			CamRd<uint32_t>(grid + VPCAM_GRID_SAMPLES_X), CamRd<uint32_t>(grid + VPCAM_GRID_SAMPLES_Y), n, Log };
 		GlobeCam_OnViews(e);
+		GlobeOverlayWindow w;
+		double px = 0, py = 0, fx = 0, fy = 0;
+		GlobeCam_OverlayWindow(w, px, py, fx, fy);
+		GlobeOverlay_SetFrame(g_dev, w, px, py, fx, fy, Log);
 	}
 	__except (EXCEPTION_EXECUTE_HANDLER) { AsanAfterSeh(); s_dead = true; Log("globe camera: EXCEPTION 0x%08X - off", GetExceptionCode()); }
 }
@@ -4541,7 +4547,7 @@ template <int V> static HRESULT STDMETHODCALLTYPE D_CreateVS(ID3D11Device* d, co
 template <int V> static HRESULT STDMETHODCALLTYPE D_CreatePS(ID3D11Device* d, const void* b, SIZE_T n, ID3D11ClassLinkage* l, ID3D11PixelShader** o) { return UnitFilter_CreatePS((PFN_UfCreatePS)g_tr[H_CREATE_PS][V], d, b, n, l, o); }
 template <int V> static void STDMETHODCALLTYPE D_VSSet(ID3D11DeviceContext* c, ID3D11VertexShader* s, ID3D11ClassInstance* const* i, UINT n) { UnitFilter_VSSet((PFN_UfVSSet)g_tr[H_VSSET][V], c, s, i, n); }
 template <int V> static void STDMETHODCALLTYPE D_PSSet(ID3D11DeviceContext* c, ID3D11PixelShader* s, ID3D11ClassInstance* const* i, UINT n) { UnitFilter_PSSet((PFN_UfPSSet)g_tr[H_PSSET][V], c, s, i, n); }
-template <int V> static void STDMETHODCALLTYPE D_DrawII(ID3D11DeviceContext* c, UINT a, UINT b, UINT s, INT v, UINT si) { UnitFilter_DrawII((PFN_UfDrawII)g_tr[H_DRAW_II][V], c, a, b, s, v, si); }
+template <int V> static void STDMETHODCALLTYPE D_DrawII(ID3D11DeviceContext* c, UINT a, UINT b, UINT s, INT v, UINT si) { if (!GlobeOverlay_Draw((PFN_GoDrawII)g_tr[H_DRAW_II][V], c, a, b, s, v, si)) UnitFilter_DrawII((PFN_UfDrawII)g_tr[H_DRAW_II][V], c, a, b, s, v, si); }
 template <int V> static void STDMETHODCALLTYPE D_DrawI(ID3D11DeviceContext* c, UINT a, UINT s, INT v) { UnitFilter_DrawI((PFN_UfDrawI)g_tr[H_DRAW_I][V], c, a, s, v); }
 template <int V> static void STDMETHODCALLTYPE D_Draw(ID3D11DeviceContext* c, UINT a, UINT s) { UnitFilter_Draw((PFN_UfDraw)g_tr[H_DRAW][V], c, a, s); }
 template <int V> static void STDMETHODCALLTYPE D_DrawInst(ID3D11DeviceContext* c, UINT a, UINT b, UINT s, UINT si) { UnitFilter_DrawInst((PFN_UfDrawInst)g_tr[H_DRAW_INST][V], c, a, b, s, si); }
@@ -6491,6 +6497,7 @@ static void Do_OMSet(PFN_OMSetRT tr, ID3D11DeviceContext* c, UINT n, ID3D11Rende
 	__try
 	{
 		if (c == g_ctx) OnOMSet(n, rtvs, dsv); else OnDefOMSet(c, n, rtvs, dsv);
+		GlobeOverlay_OnOMSet(c, n, rtvs);
 		if (g_cfg.bakeTap && c == g_ctx) BakeTap_OnOMSet(c, n, rtvs, dsv);   // epic 3200, issue 3204
 		if (g_cfg.overlayTap) OverlayTap_OnOMSet(c, n, rtvs);   // epic 0167, issue 3703 (verify mode only; one flag test otherwise)
 	}

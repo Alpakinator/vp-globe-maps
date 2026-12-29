@@ -9,6 +9,7 @@
 // (sRGB view), t7 River+0x24 (32 x 32, zero in stock [L]; read by neither river PS [C]), t8-t11 as the ocean, t12 the
 // Rivers ColorKey of style Generic. Stock states [L, 3601's capture]: blend SRC_ALPHA / INV_SRC_ALPHA (alpha ONE / ONE),
 // depth LESS_EQUAL with write, cull BACK with FrontCounterClockwise; samplers linear, clamp on t5, t6, t8, t11, t12.
+#include "c5r/globe/lit.h"
 #include "c5r/water/water.h"
 
 #include <windows.h>
@@ -234,6 +235,9 @@ Status RiverRenderer::init(ID3D11Device* dev, const std::wstring& exePath, const
     std::unique_ptr<Impl> p(new Impl());
     p->dev = dev;
     dev->AddRef();
+    // as the ocean's (water.cpp)
+    static const globe::LightConstant kLight[] = {{1, 14, false}, {1, 15, false}, {1, 18, false}, {1, 19, false}, {1, 21, true}};
+    globe::LightScope light(kLight, 5);
     for (const terrainsets::PassDesc& pd : set->passes) {
         if (pd.index != 1 && pd.index != 4) continue;
         const shaders::ShaderBlob* bv = sec.findByVa(pd.sm50[0]);

@@ -46,5 +46,10 @@ void OverlayTap_OnPresent(const OverlayTapEnv& env);
 // its own read (open question 3 of overlay-system.md 8). One flag test otherwise.
 void OverlayTap_OnOMSet(ID3D11DeviceContext* c, UINT n, ID3D11RenderTargetView* const* rtvs);
 
+// Globe maps (globe_overlay.h): the EXE's overlay target as last resolved, to compare with (not referenced; null: not yet),
+// and the EXE's own window of view 0 as it stands now.
+ID3D11Texture2D* OverlayTap_Target();
+bool OverlayTap_ExeWindow(float proj[16]);
+
 // The composite releases its device resources (resize, retarget, unload): drop the slots' textures and the section.
 void OverlayTap_Shutdown(const char* why);

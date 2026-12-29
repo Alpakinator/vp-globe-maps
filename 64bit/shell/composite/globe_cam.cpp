@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "globe_cam.h"
+#include "globe_overlay.h"
 #include "../common/exe_camera.h"
 #include "../../../CvGameCoreDLL_Expansion2/CvGlobeNet.h"
 
@@ -36,7 +37,8 @@ struct State
 	double ax, ay, gx, gy;         // their flat ground points as last left in the EXE
 	double tx, ty;                 // this frame's touching point, and the sphere's axes there
 	Vec east, north, up;
-	double eye[3], cosHorizon;
+	double eye[3], cosHorizon;     // the camera from the middle of the sphere, along east, north, up
+	float cam[12];                 // the camera's own axes, as the EXE has them
 	Vec eyeDir;
 	const float* view0;
 	const float* proj;
@@ -235,6 +237,54 @@ bool GlobeCam_Install(uintptr_t base, void (*log)(const char* fmt, ...))
 
 bool GlobeCam_On() { return s.on; }
 
+void GlobeCam_OverlayWindow(GlobeOverlayWindow& w, double& perX, double& perY, double& flatX, double& flatY)
+{
+	memset(&w, 0, sizeof(w));
+	if (!s.on) return;
+	// from above the cell nearest the middle of the view, so that the picture stands still while the camera glides
+	double q, r;
+	ToLattice(s.tx, s.ty, q, r);
+	w.q = (int)floor(q + 0.5);
+	w.r = (int)floor(r + 0.5);
+	ToWorld(w.q, w.r, flatX, flatY);
+	perX = 1 / (64.0 * s.sx);
+	perY = 1 / (64.0 * s.sy);
+	const Vec up = GlobeNet::toSphere(s.n, w.q, w.r);
+	Vec east, north;
+	Axes(up, east, north);
+	// the ground in view: rays through the screen, those into the sky at the sphere's edge
+	double lo[2] = { 1e9, 1e9 }, hi[2] = { -1e9, -1e9 };
+	const float* m = s.cam;
+	const double cc = s.eye[0] * s.eye[0] + s.eye[1] * s.eye[1] + s.eye[2] * s.eye[2] - s.radius * s.radius;
+	for (int i = 0; i < 9; ++i)
+		for (int j = 0; j < 9; ++j)
+		{
+			const double x = (i / 4.0 - 1) / s.proj[0], y = (j / 4.0 - 1) / s.proj[5];
+			double d[3], l = 0, b = 0, p[3];
+			for (int k = 0; k < 3; ++k) { d[k] = m[k] * x + m[4 + k] * y - m[8 + k]; l += d[k] * d[k]; }
+			l = sqrt(l);
+			for (int k = 0; k < 3; ++k) { d[k] /= l; b += d[k] * s.eye[k]; }
+			if (b >= 0) continue;                                // away from the globe
+			const double q2 = b * b - cc, t = q2 > 0 ? -b - sqrt(q2) : -b;
+			for (int k = 0; k < 3; ++k) p[k] = s.eye[k] + d[k] * t;
+			const Vec v = GlobeNet::unit(Mix(Mix(s.east, p[0], s.north, p[1]), 1, s.up, p[2]));
+			const double g[2] = { GlobeNet::dot(v, east) * s.radius, GlobeNet::dot(v, north) * s.radius };
+			for (int k = 0; k < 2; ++k) { if (g[k] < lo[k]) lo[k] = g[k]; if (g[k] > hi[k]) hi[k] = g[k]; }
+		}
+	if (lo[0] > hi[0]) { lo[0] = lo[1] = -s.radius; hi[0] = hi[1] = s.radius; }
+	for (int k = 0; k < 2; ++k)
+	{
+		const double room = 32 + 0.04 * (hi[k] - lo[k]);
+		lo[k] = 64 * floor((lo[k] - room) / 64);
+		hi[k] = 64 * ceil((hi[k] + room) / 64);
+	}
+	w.n = s.n;
+	w.sx = 2 / (hi[0] - lo[0]);
+	w.sy = 2 / (hi[1] - lo[1]);
+	w.tx = -(hi[0] + lo[0]) / (hi[0] - lo[0]);
+	w.ty = -(hi[1] + lo[1]) / (hi[1] - lo[1]);
+}
+
 void GlobeCam_Uninstall()
 {
 	__try
@@ -331,6 +381,8 @@ void GlobeCam_OnViews(const GlobeCamEnv& e)
 	s.up = Sphere(s.tx, s.ty);
 	Axes(s.up, s.east, s.north);
 	const double cx = pos[0] - s.tx, cy = pos[1] - s.ty, cz = pos[2] + s.radius, cl = sqrt(cx * cx + cy * cy + cz * cz);
+	s.eye[0] = cx; s.eye[1] = cy; s.eye[2] = cz;
+	memcpy(s.cam, m, sizeof(s.cam));
 	s.eyeDir = GlobeNet::unit(Mix(Mix(s.east, cx, s.north, cy), 1, s.up, cz));
 	const double rise = acos(s.radius / (s.radius + 25.0));   // a flag stands a little above the ground
 	s.cosHorizon = cl > s.radius ? cos(acos(s.radius / cl) + rise) : -1;

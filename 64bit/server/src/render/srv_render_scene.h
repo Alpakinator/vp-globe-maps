@@ -34,6 +34,7 @@
 #include "c5r/ice/ice.h"
 #include "c5r/terrain/terrain.h"
 #include "c5r/globe/bend.h"
+#include "c5r/globe/ground.h"
 #include "c5r/globe/sky.h"
 #include "c5r/globe/globe.h"
 #include "c5r/heightfield/heightfield.h"
@@ -1258,6 +1259,7 @@ private:
 	int64_t m_plotsChangedNoSource = 0;
 	c5r::globe::Bend* m_bend = nullptr;
 	c5r::globe::Sky m_globeSky;
+	c5r::globe::GroundOverlay m_globeGround;
 	c5r::heightfield::HeightGrid m_grid;   // kept: a tile-size change and a device rebuild rebuild the tiles from it
 	bool m_haveGrid = false, m_haveField = false;
 	uint32_t m_fieldTilePlots = 0, m_fieldLoadSeq = 0;

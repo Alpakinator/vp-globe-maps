@@ -27,5 +27,8 @@ void GlobeCam_OnViews(const GlobeCamEnv& env);
 // The two import slots; once. False: the reason is logged and nothing is changed.
 bool GlobeCam_Install(uintptr_t exeBase, void (*log)(const char* fmt, ...));
 void GlobeCam_Uninstall();
+// This frame's window for the ground overlay (globe_overlay.h), after GlobeCam_OnViews; n 0 when no globe is shown.
+struct GlobeOverlayWindow;
+void GlobeCam_OverlayWindow(GlobeOverlayWindow& w, double& perX, double& perY, double& flatX, double& flatY);
 // A globe is being shown.
 bool GlobeCam_On();

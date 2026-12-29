@@ -7,6 +7,7 @@
 // The arithmetic below follows the EXE's operation order in single precision where the EXE uses SSE (so that the
 // results are bit-equal), and double precision where the EXE uses the x87 unit (rounded to float where it stores).
 #include "c5r/globe/globe.h"
+#include "c5r/globe/lit.h"
 #include "c5r/water/water.h"
 
 #include <windows.h>
@@ -792,6 +793,9 @@ Status Renderer::init(ID3D11Device* device, const std::wstring& exePath, const s
         return Status::Ok();
     };
     // the ocean passes 0, 2, 3, 5 share VS 0x06815a48 (asset-pipeline.md 3.2)
+    // the water's sun, sky light and camera (WaterFrame rows 14, 15, 18, 19, 21) follow the ground on a globe
+    static const globe::LightConstant kLight[] = {{1, 14, false}, {1, 15, false}, {1, 18, false}, {1, 19, false}, {1, 21, true}};
+    globe::LightScope light(kLight, 5);
     for (const terrainsets::PassDesc& pd : set->passes) {
         if (pd.index != 0 && pd.index != 2 && pd.index != 3 && pd.index != 5) continue;
         const shaders::ShaderBlob *bv = nullptr, *bp = nullptr;

@@ -624,6 +624,12 @@ struct VPShellOverlayTap   // in the main section at VPSHELL_OVERLAYTAP_OFFSET (
 	uint32_t reserved[11];
 };
 
+// Globe maps: the overlay of a slot is not the flat window of overlayProj[0] but a picture of the sphere from above
+// lattice cell (q, r) of GP(n,0), its axes east and north there, in world units (globe_overlay.h). Then overlayProj[2] is
+// that window's matrix and overlayProj[3] holds VPSHELL_OVERLAY_GLOBE, n, q, r, and 1 when the hex grid is on (it is not
+// in the picture).
+#define VPSHELL_OVERLAY_GLOBE 71421.0f
+
 struct VPShellOverlaySection   // at offset 0 of the overlay section; VPShellOverlaySlot slots[slotCount] at offset 64
 {
 	uint32_t magic;              // VPSHELL_OVERLAY_MAGIC

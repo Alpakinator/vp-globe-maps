@@ -21,6 +21,7 @@
 #include "c5r/shaders/shadersection.h"
 #include "c5r/terrainsets/lean.h"
 #include "c5r/globe/globe.h"
+#include "c5r/globe/lit.h"
 #include "c5r/water/water.h"
 
 namespace c5r { namespace ice {
@@ -517,7 +518,12 @@ Status Renderer::init(ID3D11Device* device, const shaders::ShaderSection& sec, c
     p->dev = device;
     device->AddRef();
     C5R_TRY(hrOk(device->CreateVertexShader(bv->bytes, bv->size, nullptr, &p->vs), "CreateVertexShader (IceShader)"));
-    C5R_TRY(hrOk(device->CreatePixelShader(bp->bytes, bp->size, nullptr, &p->ps), "CreatePixelShader (IceShader)"));
+    {
+        // the two lights and the camera (IceFrame rows 14, 15, 12) follow the ground on a globe
+        static const globe::LightConstant kLight[] = {{0, 14, false}, {0, 15, false}, {0, 12, true}, {1, 14, false}, {1, 15, false}, {1, 12, true}};
+        globe::LightScope light(kLight, 6);
+        C5R_TRY(hrOk(device->CreatePixelShader(bp->bytes, bp->size, nullptr, &p->ps), "CreatePixelShader (IceShader)"));
+    }
     C5R_TRY(hrOk(device->CreateInputLayout(kLayout, 2, bv->bytes, bv->size, &p->layout), "CreateInputLayout (ice)"));
     {
         D3D11_BUFFER_DESC d = {};
