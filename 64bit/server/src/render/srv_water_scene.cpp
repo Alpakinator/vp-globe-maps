@@ -79,6 +79,9 @@ struct C5rWaterModule : WaterModule
 				st->chunksDrawn += one.chunksDrawn;
 				st->indices += one.indices;
 			}
+			// a globe's views are ways over its net with one and the same camera: the surf adds light, so it is drawn once
+			if(c5r::globe::on())
+				break;
 		}
 		return c5r::Status::Ok();
 	}
