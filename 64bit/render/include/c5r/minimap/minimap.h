@@ -137,7 +137,8 @@ struct Inputs {
 };
 
 // Checks an Inputs for drawing (BadLayout with the field named): sizes, counts, ranges, finite numbers.
-Status validate(const Inputs& in);
+// meshes false: the ice and river triangles are not looked at (they were, under the same Inputs::meshKey).
+Status validate(const Inputs& in, bool meshes = true);
 // The shoreline alone (count, plots, directions, points near their plot, finite). validate() does not call it: a bad
 // shoreline costs the shoreline, not the picture.
 Status checkShoreline(const Inputs& in);

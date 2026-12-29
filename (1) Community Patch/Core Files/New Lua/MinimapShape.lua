@@ -96,6 +96,7 @@ local function Start(minimap)
 	local turnButton = Named("ActionInfoPanel/EndTurnButton");
 	above[1] = Remember(turnButton);
 	above[2] = Remember(Named("ActionInfoPanel/NotificationPanel/OuterStack"));
+	local tileInfo = Remember(Named("PlotHelpText/TextBox"));  -- the game's; its left edge stands on the panel's
 
 	-- all that spans the turn button
 	local function Spanning(control)
@@ -125,6 +126,7 @@ local function Start(minimap)
 		minimap:ReprocessAnchoring();
 		for _, place in ipairs(beside) do place.control:SetOffsetVal(place.x + dx, place.y); end
 		for _, place in pairs(above) do place.control:SetOffsetVal(place.x, place.y + dy); end
+		if tileInfo then tileInfo.control:SetOffsetVal(tileInfo.x - dx, tileInfo.y + dy); end
 		local narrower = math.max(width, TURN_BUTTON_MIN) - STOCK_WIDTH;
 		for _, place in ipairs(onTurnButton) do
 			place.control:SetSizeVal(place.width + narrower, place.height);
