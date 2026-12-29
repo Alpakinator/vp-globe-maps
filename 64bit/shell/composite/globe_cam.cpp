@@ -698,6 +698,8 @@ void GlobeCam_OnViews(const GlobeCamEnv& e)
 	memcpy(s.cam, m, sizeof(s.cam));
 	s.fresh = true;
 	s.eyeDir = GlobeNet::unit(Mix(Mix(s.east, cx, s.north, cy), 1, s.up, cz));
-	const double rise = acos(s.radius / (s.radius + 25.0));   // a flag stands a little above the ground
+	// a mark shows while its tile does: up to the tile's middle being half a tile behind the horizon. How high the mark
+	// stands does not count, or marks of hidden tiles hang in the sky and over nearer ground
+	const double rise = 40.0 / s.radius;
 	s.cosHorizon = cl > s.radius ? cos(acos(s.radius / cl) + rise) : -1;
 }
