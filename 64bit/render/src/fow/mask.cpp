@@ -373,6 +373,9 @@ Status plotRangeFromWindow(const MapInput& map, const View& view, int32_t range[
     return Status::Ok();
 }
 
+// A globe shows ground from all over the map at once, so its mask holds the whole map: about a texel a world unit.
+constexpr uint32_t kGlobeSize = 4096;
+
 struct MaskRenderer::Impl {
     ID3D11Device* dev = nullptr;
     ID3D11VertexShader* vs = nullptr;
@@ -388,6 +391,31 @@ struct MaskRenderer::Impl {
     ID3D11RenderTargetView* rtv = nullptr;
     ID3D11ShaderResourceView* srv = nullptr;
     uint32_t size = 0;
+    Status target(uint32_t wanted)
+    {
+        rel(srv); rel(rtv); rel(tex);
+        size = wanted;
+        D3D11_TEXTURE2D_DESC d = {};
+        d.Width = d.Height = size;
+        d.MipLevels = fullChain(size);
+        d.ArraySize = 1;
+        d.Format = DXGI_FORMAT_R8G8B8A8_TYPELESS;
+        d.SampleDesc.Count = 1;
+        d.Usage = D3D11_USAGE_DEFAULT;
+        d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        d.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+        C5R_TRY(hrOk(dev->CreateTexture2D(&d, nullptr, &tex), "CreateTexture2D (FOW Mask)"));
+        D3D11_RENDER_TARGET_VIEW_DESC rv = {};
+        rv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        rv.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+        C5R_TRY(hrOk(dev->CreateRenderTargetView(tex, &rv, &rtv), "CreateRenderTargetView (FOW Mask)"));
+        D3D11_SHADER_RESOURCE_VIEW_DESC sv = {};
+        sv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        sv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        sv.Texture2D.MipLevels = d.MipLevels;
+        C5R_TRY(hrOk(dev->CreateShaderResourceView(tex, &sv, &srv), "CreateShaderResourceView (FOW Mask)"));
+        return Status::Ok();
+    }
     ~Impl()
     {
         rel(srv); rel(rtv); rel(tex); rel(raster); rel(depth); rel(blend); rel(cb); rel(ib); rel(vb); rel(layout);
@@ -518,27 +546,7 @@ Status MaskRenderer::init(ID3D11Device* dev, const std::wstring& exePath, uint32
         r.DepthClipEnable = TRUE;
         C5R_TRY(hrOk(dev->CreateRasterizerState(&r, &p->raster), "CreateRasterizerState"));
     }
-    {
-        D3D11_TEXTURE2D_DESC d = {};
-        d.Width = d.Height = size;
-        d.MipLevels = fullChain(size);
-        d.ArraySize = 1;
-        d.Format = DXGI_FORMAT_R8G8B8A8_TYPELESS;
-        d.SampleDesc.Count = 1;
-        d.Usage = D3D11_USAGE_DEFAULT;
-        d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
-        d.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
-        C5R_TRY(hrOk(dev->CreateTexture2D(&d, nullptr, &p->tex), "CreateTexture2D (FOW Mask)"));
-        D3D11_RENDER_TARGET_VIEW_DESC rv = {};
-        rv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-        rv.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
-        C5R_TRY(hrOk(dev->CreateRenderTargetView(p->tex, &rv, &p->rtv), "CreateRenderTargetView (FOW Mask)"));
-        D3D11_SHADER_RESOURCE_VIEW_DESC sv = {};
-        sv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-        sv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-        sv.Texture2D.MipLevels = d.MipLevels;
-        C5R_TRY(hrOk(dev->CreateShaderResourceView(p->tex, &sv, &p->srv), "CreateShaderResourceView (FOW Mask)"));
-    }
+    C5R_TRY(p->target(size));
     m_impl = p.release();
     return Status::Ok();
 }
@@ -582,6 +590,7 @@ Status MaskRenderer::build(ID3D11DeviceContext* ctx, const MaskInput& in, MaskSt
     }
 
     Impl& p = *m_impl;
+    if (globe::on() && p.size < kGlobeSize) C5R_TRY(p.target(kGlobeSize));   // one window over the whole globe
     const float zero[4] = {0, 0, 0, 0};
     ctx->ClearRenderTargetView(p.rtv, zero);
     ctx->OMSetRenderTargets(1, &p.rtv, nullptr);

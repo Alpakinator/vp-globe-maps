@@ -17,6 +17,7 @@
 // the held texels under the bilinear footprint. A CPU grid of 32-unit cells mirrors "held" for the counters (which edge
 // ground the history held). Removal only by a newer overlay over the same ground or a new map.
 #include <c5r/fow/fow.h>
+#include <c5r/globe/globe.h>
 
 #include <windows.h>
 #include <d3d11.h>
@@ -636,7 +637,10 @@ Status OverlayResampler::resample(ID3D11DeviceContext* ctx, ID3D11ShaderResource
     dev->Release();
     C5R_TRY(s);
     Impl& p = *m_impl;
-    C5R_TRY(p.target(w, h, viewMips));
+    if (globe::on())   // the whole map in one window (chooseWindow), at the source's own fineness
+        C5R_TRY(p.target(8192, 4096, 14));
+    else
+        C5R_TRY(p.target(w, h, viewMips));
     // the history's map: target uv -> world -> history uv (uvMapBetweenWindows checked `to`)
     const bool useHistory = p.hHave && p.anyHeld && !p.forgotten;
     float c[12] = {map.a[0], map.a[1], map.b[0], map.b[1], 0, 0, 0, 0, 0, 0, 0, 0};
@@ -683,7 +687,7 @@ Status OverlayResampler::resample(ID3D11DeviceContext* ctx, ID3D11ShaderResource
     ID3D11ShaderResourceView* const none[3] = {nullptr, nullptr, nullptr};
     ctx->PSSetShaderResources(0, 3, none);
     ctx->OMSetRenderTargets(1, &p.rtv, nullptr);
-    p.bindCommon(ctx, w, h);
+    p.bindCommon(ctx, p.width, p.height);
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ctx->VSSetShader(p.vs, nullptr, 0);
     ctx->PSSetShader(p.ps, nullptr, 0);

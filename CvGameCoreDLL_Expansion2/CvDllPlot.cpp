@@ -36,9 +36,8 @@ bool CvDllPlot::IsShownRiver(DirectionTypes eGridDirection, bool bOwn) const
 {
 	int iTurn = 0;
 	const CvPlot* pSource = GC.getMap().ghostSource(m_pPlot->GetPlotIndex(), iTurn);
-	// Only beside the net: the engine's builder of rivers and fields has no room for a river's bend outside the map's
-	// first and last rows, and farther into a gap the ghosts of its two sides meet and their rivers do not join.
-	if (pSource && (!GC.getMap().ghostNearNet(m_pPlot->GetPlotIndex()) || GC.getMap().gridSeamEdge(m_pPlot->getX(), m_pPlot->getY(), eGridDirection)))
+	// Only beside the net: farther into a gap the ghosts of its two sides meet, and their rivers do not join.
+	if (pSource && !GC.getMap().ghostNearNet(m_pPlot->GetPlotIndex()))
 		return false;
 	return pSource ? GC.getMap().isGlobeRiverEdge(pSource, (DirectionTypes)((eGridDirection + iTurn) % NUM_DIRECTION_TYPES)) : bOwn;
 }
@@ -254,7 +253,7 @@ bool CvDllPlot::IsMountain() const
 //------------------------------------------------------------------------------
 TerrainTypes CvDllPlot::GetTerrainType() const
 {
-	return Shown()->getTerrainType();
+	return GC.getMap().shownTerrain(m_pPlot);
 }
 //------------------------------------------------------------------------------
 FeatureTypes CvDllPlot::GetFeatureType() const

@@ -320,7 +320,7 @@ public:
 	// direction d in the grid there is direction (d + iTurn) % 6 of that plot. firstGhost and nextGhost list the plot
 	// indices that show a plot, -1 at the end. Only the engine's interface reads these, never a rule.
 	CvPlot* ghostSource(int iPlotIndex, int& iTurn) const;
-	bool ghostNearNet(int iPlotIndex) const;  // at most two steps from a real cell and off the margin rows
+	bool ghostNearNet(int iPlotIndex) const;  // at most two steps from a real cell
 	int firstGhost(int iPlotIndex) const { return m_viGhostFirst.empty() ? -1 : m_viGhostFirst[iPlotIndex]; }
 	int nextGhost(int iPlotIndex) const { return m_viGhostNext[iPlotIndex]; }
 	CvPlot* gridNeighbor(int iX, int iY, DirectionTypes eDirection) const;  // the grid's own neighbour, void plots included
@@ -329,12 +329,12 @@ public:
 	// Globe rivers. A flat plot keeps its E, SE and SW edges and reads the others from its neighbours, which a seam's
 	// turned frame breaks, so a globe keeps every river edge on both sides here. The flow is clockwise or not as seen
 	// from each side's own plot. CvPlot's river functions read this on a globe.
-	// An edge on the line where the grid's last column meets its first. No river runs there: the engine's river builder
-	// fails where one crosses that line and another joins it.
-	bool gridSeamEdge(int iX, int iY, DirectionTypes eDirection) const;
 	bool isGlobeRiverEdge(const CvPlot* pPlot, DirectionTypes eDirection) const;
 	bool isGlobeRiverFlowClockwise(const CvPlot* pPlot, DirectionTypes eDirection) const;
 	void setGlobeRiverEdge(CvPlot* pPlot, DirectionTypes eDirection, bool bRiver, bool bFlowClockwise);
+	// The terrain the engine sees on a plot of the storage grid. Sea between two land plots' ghosts is coast there: the
+	// engine traces its shores between land and coast and between coast and ocean, and one that does not close breaks it.
+	TerrainTypes shownTerrain(const CvPlot* pPlot) const;
 
 	WorldSizeTypes getWorldSize();
 	ClimateTypes getClimate();

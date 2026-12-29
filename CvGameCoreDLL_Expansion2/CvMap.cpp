@@ -1299,8 +1299,7 @@ bool CvMap::becomeGlobe(int iN)
 		return false;
 	PrecalcNeighbors();
 
-	// where the land would be in the way: no river can cross the line where the storage grid closes, and a pentagon has
-	// one neighbour less. The world is turned about its axis to put as much sea there as it has.
+	// where land would be in the way: a pentagon has one neighbour less. The world is turned about its axis to put as much sea there as it has.
 	const double fRows = iTop > iBottom ? (double)m_iGridHeight / (iTop - iBottom) : 0;
 	vector<int> viCostRow;
 	vector<double> vfCostX;
@@ -1314,13 +1313,13 @@ bool CvMap::becomeGlobe(int iN)
 		bool bPentagon = false;
 		for (int iDir = 0; iDir < NUM_DIRECTION_TYPES; iDir++)
 			bPentagon |= m_pGlobe->neighbor(iCell, iDir) < 0;
-		if (!bPentagon && pPlot->getX() != 0 && pPlot->getX() != m_iGridWidth - 1)
+		if (!bPentagon)
 			continue;
 		viCostRow.push_back(range((int)floor((m_pGlobe->latitude(iCell) - iBottom) * fRows), 0, m_iGridHeight - 1));
 		double x, y, z;
 		m_pGlobe->position(iCell, x, y, z);
 		vfCostX.push_back((atan2(y, x) / (2 * GlobeNet::PI) + 1) * m_iGridWidth);
-		viCost.push_back(bPentagon ? 4 : 1);
+		viCost.push_back(1);
 	}
 	int iTurned = 0;
 	int iLeast = INT_MAX;
@@ -1336,7 +1335,7 @@ bool CvMap::becomeGlobe(int iN)
 			iTurned = iTry;
 		}
 	}
-	CUSTOMLOG("Globe: the world turned by %d of %d columns, land in the way %d", iTurned, m_iGridWidth, iLeast);
+	CUSTOMLOG("Globe: the world turned by %d of %d columns, pentagons on land %d", iTurned, m_iGridWidth, iLeast);
 
 	// each cell takes the flat plot at its longitude and latitude
 	for (int iPlot = 0; iPlot < iPlots; iPlot++)
@@ -1362,13 +1361,48 @@ bool CvMap::becomeGlobe(int iN)
 		pPlot->setTerrainType(veTerrain[iFlat], false, false);
 		pPlot->setFeatureType(veFeature[iFlat]);
 	}
+
+	// land has coast around it, whatever the sampling left there: the engine draws no shore between land and ocean
+	for (int iPlot = 0; iPlot < iPlots; iPlot++)
+	{
+		CvPlot* pPlot = plotByIndexUnchecked(iPlot);
+		if (pPlot->getTerrainType() != TERRAIN_OCEAN || isVoidPlot(pPlot->getX(), pPlot->getY()))
+			continue;
+		CvPlot** apNeighbors = getNeighborsUnchecked(pPlot);
+		for (int iDir = 0; iDir < NUM_DIRECTION_TYPES; iDir++)
+		{
+			if (apNeighbors[iDir] && !apNeighbors[iDir]->isWater())
+			{
+				pPlot->setTerrainType(TERRAIN_COAST, false, false);
+				break;
+			}
+		}
+	}
 	return true;
+}
+
+TerrainTypes CvMap::shownTerrain(const CvPlot* pPlot) const
+{
+	int iTurn = 0;
+	const CvPlot* pSource = ghostSource(pPlot->GetPlotIndex(), iTurn);
+	const TerrainTypes eTerrain = (pSource ? pSource : pPlot)->getTerrainType();
+	if (eTerrain != TERRAIN_OCEAN || !isVoidPlot(pPlot->getX(), pPlot->getY()))
+		return eTerrain;
+	for (int iDir = 0; iDir < NUM_DIRECTION_TYPES; iDir++)
+	{
+		const CvPlot* pOther = gridNeighbor(pPlot->getX(), pPlot->getY(), (DirectionTypes)iDir);
+		if (!pOther)
+			continue;
+		const CvPlot* pOtherSource = ghostSource(pOther->GetPlotIndex(), iTurn);
+		if (!(pOtherSource ? pOtherSource : pOther)->isWater())
+			return TERRAIN_COAST;
+	}
+	return eTerrain;
 }
 
 bool CvMap::ghostNearNet(int iPlotIndex) const
 {
-	const int iY = iPlotIndex / m_iGridWidth;
-	return !m_viGhostRange.empty() && m_viGhostRange[iPlotIndex] <= 2 && iY >= GlobeNet::MARGIN && iY < m_iGridHeight - GlobeNet::MARGIN;
+	return !m_viGhostRange.empty() && m_viGhostRange[iPlotIndex] <= 2;
 }
 
 void CvMap::initGlobeGhosts()
@@ -1396,7 +1430,8 @@ void CvMap::initGlobeGhosts()
 		const int iPlot = viQueue[iNext];
 		const int iX = iPlot % m_iGridWidth;
 		const int iY = iPlot / m_iGridWidth;
-		if (viRange[iPlot] > 0)
+		// the grid's first and last rows stay sea: the engine closes no shore at the edge of the map
+		if (viRange[iPlot] > 0 && iY > 0 && iY < m_iGridHeight - 1)
 		{
 			int iTurn = 0;
 			const int iCell = m_pGlobe->shownCell(iX, iY, iTurn);
@@ -1450,14 +1485,6 @@ CvPlot* CvMap::cellPlot(int iCell) const
 	return m_pMapPlots + plotNum(m_pGlobe->storageX(iCell), m_pGlobe->storageY(iCell));
 }
 
-bool CvMap::gridSeamEdge(int iX, int iY, DirectionTypes eDirection) const
-{
-	if (iX > 0 && iX < m_iGridWidth - 1)
-		return false;
-	int iX2 = 0, iY2 = 0;
-	return gridStep(*this, iX, iY, eDirection, iX2, iY2) && abs(iX2 - iX) > m_iGridWidth / 2;
-}
-
 bool CvMap::isGlobeRiverEdge(const CvPlot* pPlot, DirectionTypes eDirection) const
 {
 	if (!pPlot || eDirection < 0 || eDirection >= NUM_DIRECTION_TYPES || pPlot->GetPlotIndex() >= (int)m_vGlobeRiver.size())
@@ -1479,8 +1506,6 @@ void CvMap::setGlobeRiverEdge(CvPlot* pPlot, DirectionTypes eDirection, bool bRi
 	CvPlot* pOther = plotDirection(pPlot->getX(), pPlot->getY(), eDirection);
 	const DirectionTypes eBack = backDirection(pPlot, eDirection);
 	if (!pOther || eBack == NO_DIRECTION)
-		return;
-	if (bRiver && (gridSeamEdge(pPlot->getX(), pPlot->getY(), eDirection) || gridSeamEdge(pOther->getX(), pOther->getY(), eBack)))
 		return;
 	if ((int)m_vGlobeRiver.size() != numPlots())
 		m_vGlobeRiver.resize(numPlots(), 0);
