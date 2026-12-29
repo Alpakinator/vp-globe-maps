@@ -349,6 +349,45 @@ Status boundsOf(const Mesh& m, const char* who, std::vector<ChunkBounds>& out) {
     return Status::Ok();
 }
 
+// The game cuts the ice into a few large chunks. On a globe those reach from pole to pole and are never out of sight: cut
+// small here, by squares of four plots, the triangles of a square in the order they had.
+void cutSmall(Mesh& m) {
+    const double size = 256;
+    const double x0 = m.fields.get(field::kBox), y0 = m.fields.get(field::kBox + 4);
+    const double w = m.fields.get(field::kBox + 8) - x0, h = m.fields.get(field::kBox + 12) - y0;
+    const uint32_t across = static_cast<uint32_t>(w / size) + 1;
+    std::vector<uint8_t> ib;
+    std::vector<Chunk> chunks;
+    ib.reserve(m.ib.size());
+    for (const Chunk& k : m.chunks) {
+        const uint8_t* tri = m.ib.data() + static_cast<size_t>(k.startIndex) * 2;
+        std::vector<std::pair<uint32_t, uint32_t>> at(k.triangles);   // square, triangle
+        for (uint32_t t = 0; t < k.triangles; ++t) {
+            uint16_t v;
+            std::memcpy(&v, tri + static_cast<size_t>(t) * 6, 2);
+            const uint8_t* p = m.vb.data() + (static_cast<size_t>(v) + static_cast<size_t>(k.baseVertex)) * kIceStride;
+            int16_t c[2];
+            std::memcpy(c, p, 4);
+            const double x = (c[0] / 32767.0 * 0.5 + 0.5) * w, y = (c[1] / 32767.0 * 0.5 + 0.5) * h;
+            at[t] = {static_cast<uint32_t>(std::max(y, 0.0) / size) * across + static_cast<uint32_t>(std::max(x, 0.0) / size), t};
+        }
+        std::sort(at.begin(), at.end());
+        for (size_t i = 0; i < at.size(); ++i) {
+            if (i == 0 || at[i].first != at[i - 1].first) {
+                Chunk c = k;
+                c.startIndex = static_cast<uint32_t>(ib.size() / 2);
+                c.triangles = 0;
+                chunks.push_back(c);
+            }
+            ++chunks.back().triangles;
+            const uint8_t* b = tri + static_cast<size_t>(at[i].second) * 6;
+            ib.insert(ib.end(), b, b + 6);
+        }
+    }
+    m.ib.swap(ib);
+    m.chunks.swap(chunks);
+}
+
 } // namespace
 
 Status chunkBounds(const Mesh& m, std::vector<ChunkBounds>& out) { return boundsOf(m, "chunkBounds", out); }
@@ -696,9 +735,16 @@ Status Renderer::init(ID3D11Device* device, const shaders::ShaderSection& sec, c
     return Status::Ok();
 }
 
-Status Renderer::setMesh(const Mesh& m) {
+Status Renderer::setMesh(const Mesh& given) {
     if (!p_) return Status::fail(Err::NotFound, "setMesh: init not done");
     std::vector<ChunkBounds> bounds;
+    Mesh pieces;
+    if (globe::announced() > 0) {
+        C5R_TRY(checkMesh(given, "setMesh"));
+        pieces = given;
+        cutSmall(pieces);
+    }
+    const Mesh& m = globe::announced() > 0 ? pieces : given;
     C5R_TRY(boundsOf(m, "setMesh", bounds));   // setMesh's checks (checkMesh), then each chunk's bounds for the camera test
     ID3D11Buffer* vb = nullptr;
     ID3D11Buffer* ib = nullptr;
