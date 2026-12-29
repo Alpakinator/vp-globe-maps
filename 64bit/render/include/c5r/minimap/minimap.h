@@ -103,7 +103,13 @@ struct Frame {
 // at F(d) first. An edge without one keeps the quarter points.
 struct ShoreEdge { int plot = -1; int d = 0; Vec2 p[2]; };
 
+// How the picture is cut from the map. Stock: the EXE's own view step (viewStep). Explored: the same nearness to the
+// explored plots, but never past the map's edges, for a panel that has the map's own shape (contentRect). World: the
+// whole of the map.
+enum class Fit { Stock = 0, Explored = 1, World = 2 };
+
 struct Inputs {
+    Fit fit = Fit::Stock;               // not in the file form
     Panel panel;
     MapInfo map;
     Box box;
@@ -143,6 +149,9 @@ struct ViewRects {
     int curvePoints = 2;                // N of step 4
 };
 ViewRects viewStep(const Inputs& in);
+// The map without the teeth of its outermost hexes and without the grid's margin rows: what a picture can fill.
+struct ContentRect { float xmin, ymin, xmax, ymax; };
+ContentRect contentRect(const MapInfo& m);
 Vec2 plotCentre(const MapInfo& m, int col, int row);   // unwrapped column
 
 // The ground corners of a camera (2.6): the rays through the four clip corners met with the plane z = groundZ. invView:
@@ -195,6 +204,7 @@ struct Options {
     int filterWeightBits = 8;     // the texture filter's weight precision (0: exact float; section 3 says which fits)
     float riverWidth = 10.0f;     // world units of the river quads (the River mesh is not an input: [I] stand-in)
     bool drawRivers = true;
+    bool fogAsAlpha = false;      // unexplored cells are not painted: they are left with alpha 0
 };
 
 struct Counters {
@@ -226,6 +236,7 @@ private:
     Options opt_;
     bool inited_ = false;
     bool haveBase_ = false;
+    Fit fit_ = Fit::Stock;
     std::vector<uint8_t> underKey_, baseKey_, frameKey_;
     std::vector<Vec2> ice_;                   // the ice the cached lower layers were drawn with
     std::vector<Vec2> river_;                 // ticket 5207: the river mesh they were drawn with

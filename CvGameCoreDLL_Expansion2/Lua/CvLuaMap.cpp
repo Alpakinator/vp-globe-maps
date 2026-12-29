@@ -49,6 +49,9 @@ void CvLuaMap::CreateFunctable(lua_State* L)
 	Method(GetGlobeLatLon);
 	Method(GetGlobeStandIns);
 	Method(GetGlobeUnitRange);
+	Method(SetMinimapPanel);
+	Method(GetMinimapPlot);
+	Method(SpinMinimap);
 	Method(GetNumPlots);
 	Method(GetNumResources);
 	Method(GetNumResourcesOnLand);
@@ -361,6 +364,41 @@ int CvLuaMap::lBecomeGlobe(lua_State* L)
 	const int iN = luaL_checkint(L, 1);
 	lua_pushboolean(L, iN >= CvGlobeTopology::MIN_N && iN <= CvGlobeTopology::MAX_N && GC.getMap().becomeGlobe(iN));
 	return 1;
+}
+//------------------------------------------------------------------------------
+// The minimap's picture is drawn in the 64-bit server, which offers one function for it. NULL in every other host.
+static int MinimapCall(int iWhat, int iA, int iB, int iC)
+{
+	typedef int (__cdecl* Fn)(int, int, int, int);
+	static const Fn s_pfn = reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(NULL), "VP64MinimapCall")));
+	return s_pfn ? s_pfn(iWhat, iA, iB, iC) : (iWhat == 1 ? -1 : 0);
+}
+//------------------------------------------------------------------------------
+// Map.SetMinimapPanel(look, width, height): how the minimap is drawn: 0 a flat map, 1 a globe, 2 the whole globe as one
+// map; -1 the game's own panel. False when nothing here can draw it: the panel then stays as the game has it.
+int CvLuaMap::lSetMinimapPanel(lua_State* L)
+{
+	lua_pushboolean(L, MinimapCall(0, luaL_checkint(L, 1), luaL_optint(L, 2, 0), luaL_optint(L, 3, 0)) == 1);
+	return 1;
+}
+//------------------------------------------------------------------------------
+// Map.GetMinimapPlot(x, y) -> the X and Y of the plot under a pixel of the minimap; nothing beside the map
+int CvLuaMap::lGetMinimapPlot(lua_State* L)
+{
+	const int iPlot = MinimapCall(1, luaL_checkint(L, 1), luaL_checkint(L, 2), 0);
+	const CvPlot* pPlot = iPlot >= 0 && iPlot < GC.getMap().numPlots() ? GC.getMap().plotByIndexUnchecked(iPlot) : NULL;
+	if (!pPlot)
+		return 0;
+	lua_pushinteger(L, pPlot->getX());
+	lua_pushinteger(L, pPlot->getY());
+	return 2;
+}
+//------------------------------------------------------------------------------
+// Map.SpinMinimap(dx, dy, held): the globe on the minimap is dragged by so many pixels
+int CvLuaMap::lSpinMinimap(lua_State* L)
+{
+	MinimapCall(2, luaL_checkint(L, 1), luaL_checkint(L, 2), lua_toboolean(L, 3));
+	return 0;
 }
 //------------------------------------------------------------------------------
 // N of the globe, 0 on a flat map

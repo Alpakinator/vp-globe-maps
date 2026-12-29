@@ -112,8 +112,69 @@ Status checkShoreline(const Inputs& in)
     return Status::Ok();
 }
 
+ContentRect contentRect(const MapInfo& m)
+{
+    const Vec2 a = plotCentre(m, 0, 0), b = plotCentre(m, m.width - 1, m.height - 1);
+    ContentRect c;
+    c.xmin = m.wrapX ? a.x - kHexHalfW : a.x;   // a map that does not wrap: to the middle of the outermost hexes
+    c.xmax = m.wrapX ? c.xmin + 64.0f * m.width : a.x + 64.0f * (m.width - 1) + (m.height > 1 ? kHexHalfW : 0.0f);
+    c.ymin = a.y - kHexHalfH * 0.5f;
+    c.ymax = b.y + kHexHalfH * 0.5f;
+    if (c.xmax <= c.xmin) c.xmax = c.xmin + kHexHalfW;
+    return c;
+}
+
+namespace {
+// Fit::Explored and Fit::World: the box with 20 panel pixels around it, grown to the panel's shape, held inside the map.
+ViewRects fitStep(const Inputs& in)
+{
+    const MapInfo& m = in.map;
+    const ContentRect c = contentRect(m);
+    const float cw = c.xmax - c.xmin, ch = c.ymax - c.ymin;
+    const float aspect = (float)in.panel.drawnWidth / (float)in.panel.height;
+    float x0 = c.xmin, x1 = c.xmax, y0 = c.ymin, y1 = c.ymax;
+    if (in.fit == Fit::Explored) {
+        const Vec2 a = plotCentre(m, in.box.lowCol, in.box.lowRow), b = plotCentre(m, in.box.highCol, in.box.highRow);
+        const float bw = b.x - a.x + 2 * kHexHalfW, bh = b.y - a.y + 2 * kHexHalfH;
+        const float s = std::max(bw / std::max(1.0f, in.panel.drawnWidth - 2 * kPadPx),
+                                 bh / std::max(1.0f, in.panel.height - 2 * kPadPx));   // world units a pixel
+        if (bw > 0 && bh > 0) {
+            float w = s * in.panel.drawnWidth, h = s * in.panel.height;
+            const float shrink = std::min(1.0f, std::min(cw / w, ch / h));
+            w *= shrink;
+            h *= shrink;
+            const float cx = (a.x + b.x) * 0.5f, cy = (a.y + b.y) * 0.5f;
+            x0 = cx - w * 0.5f;
+            if (!m.wrapX) x0 = std::max(c.xmin, std::min(x0, c.xmax - w));
+            y0 = std::max(c.ymin, std::min(cy - h * 0.5f, c.ymax - h));
+            x1 = x0 + w;
+            y1 = y0 + h;
+        }
+    }
+    // a panel of another shape than the map's (its limits, or a map longer than they allow) keeps the scales equal
+    if ((x1 - x0) / (y1 - y0) < aspect * 0.995f) {
+        const float g = ((y1 - y0) * aspect - (x1 - x0)) * 0.5f;
+        x0 -= g; x1 += g;
+    } else if ((x1 - x0) / (y1 - y0) > aspect * 1.005f) {
+        const float g = ((x1 - x0) / aspect - (y1 - y0)) * 0.5f;
+        y0 -= g; y1 += g;
+    }
+    ViewRects r;
+    r.count = 1;
+    r.xmin[0] = x0; r.xmax[0] = x1; r.ymin[0] = y0; r.ymax[0] = y1;
+    r.curvePoints = std::max(2, (int)std::ceil(kHexHalfH * in.panel.drawnWidth / (x1 - x0) * 0.25f));
+    if (m.wrapX && (x0 < c.xmin - 0.5f || x1 > c.xmax + 0.5f)) {
+        const float shift = x0 < c.xmin - 0.5f ? cw : -cw;
+        r.count = 2;
+        r.xmin[1] = x0 + shift; r.xmax[1] = x1 + shift; r.ymin[1] = y0; r.ymax[1] = y1;
+    }
+    return r;
+}
+}
+
 ViewRects viewStep(const Inputs& in)
 {
+    if (in.fit != Fit::Stock) return fitStep(in);
     const MapInfo& m = in.map;
     const Panel& p = in.panel;
     Vec2 p0 = plotCentre(m, in.box.lowCol, in.box.lowRow);
