@@ -491,6 +491,11 @@ public:
     // kMaxTilePlots, or the plot counts not a multiple of tilePlots), Device.
     Status setHeightField(const heightfield::HeightGrid& g, uint32_t tilePlots = kDefaultTilePlots);
 
+    // The grid the caller hands to setHeightField lives as long as the field and is the same object at every call: a tile's
+    // material texture is then made from it only when a tile without a painted picture is drawn in its material's colour,
+    // and given back when the picture comes. Without this (null, as after init) every tile's is made with the field.
+    void keepMaterialOf(const heightfield::HeightGrid* g);
+
     // Epic 0465, ticket 4909 (live-terrain.md 8.14): the same field with its samples changed inside rects only (a live
     // terrain window). Leaves the renderer in the state setHeightField(g, the current tile plots) would leave it in,
     // except that the tile caches are kept (setHeightField drops them; the residency sets them again) and the tile

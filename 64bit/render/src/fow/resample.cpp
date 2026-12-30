@@ -637,8 +637,8 @@ Status OverlayResampler::resample(ID3D11DeviceContext* ctx, ID3D11ShaderResource
     dev->Release();
     C5R_TRY(s);
     Impl& p = *m_impl;
-    if (globe::on())   // the whole map in one window (chooseWindow), at the source's own fineness
-        C5R_TRY(p.target(8192, 4096, 14));
+    if (globe::on())   // the whole map in one window (chooseWindow); only a load's first frames come here
+        C5R_TRY(p.target(4096, 2048, 13));
     else
         C5R_TRY(p.target(w, h, viewMips));
     // the history's map: target uv -> world -> history uv (uvMapBetweenWindows checked `to`)

@@ -5,7 +5,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 #include <string>
+#include <vector>
 #include "c5r/heightfield/heightfield.h"
 
 namespace c5r { namespace bake {
@@ -127,6 +129,45 @@ Status buildHeightPage(const heightfield::HeightGrid& g, HeightPageIndex p, uint
     return Status::Ok();
 }
 
+// The ground, the water and the tile painter each make every page of the map for themselves, and the three are the same
+// bytes. A page's texture never changes once made (immutable), so equal pages of one device share one texture here: a
+// Huge map keeps about 100 pages of 1.33 MB once instead of three times. The list holds one reference of its own to a
+// view; a view nobody else holds is let go at the next page made.
+namespace {
+struct SharedPage {
+    ID3D11Device* dev;   // compared only
+    uint64_t key[2];
+    ID3D11ShaderResourceView* srv;
+};
+std::mutex g_sharedLock;
+std::vector<SharedPage>& sharedPages() {
+    static std::vector<SharedPage>* v = new std::vector<SharedPage>;   // never destroyed: the device may be gone at exit
+    return *v;
+}
+void pageKey(const HeightPage& page, uint64_t key[2]) {
+    uint64_t a = 0x9E3779B97F4A7C15ull, b = 0xC2B2AE3D27D4EB4Full;
+    for (const std::vector<uint8_t>& l : page.levels) {
+        size_t i = 0;
+        for (; i + 8 <= l.size(); i += 8) {
+            uint64_t w;
+            std::memcpy(&w, l.data() + i, 8);
+            a = (a ^ w) * 0xFF51AFD7ED558CCDull;
+            a ^= a >> 32;
+            b = (b + w) * 0xC4CEB9FE1A85EC53ull;
+            b ^= b >> 29;
+        }
+        for (; i < l.size(); ++i) {
+            a = (a ^ l[i]) * 0xFF51AFD7ED558CCDull;
+            b = (b + l[i]) * 0xC4CEB9FE1A85EC53ull;
+        }
+        a ^= l.size();
+        b += l.size();
+    }
+    key[0] = a ^ (a >> 31);
+    key[1] = b ^ (b >> 33);
+}
+} // namespace
+
 Status createHeightPageTexture(ID3D11Device* dev, const HeightPage& page, ID3D11Texture2D** tex,
                                ID3D11ShaderResourceView** srv) {
     if (tex) *tex = nullptr;
@@ -142,6 +183,29 @@ Status createHeightPageTexture(ID3D11Device* dev, const HeightPage& page, ID3D11
         init[m].pSysMem = page.levels[m].data();
         init[m].SysMemPitch = n;
         init[m].SysMemSlicePitch = n * n;
+    }
+    uint64_t key[2];
+    pageKey(page, key);
+    std::lock_guard<std::mutex> hold(g_sharedLock);
+    std::vector<SharedPage>& shared = sharedPages();
+    for (size_t i = 0; i < shared.size();) {
+        SharedPage& e = shared[i];
+        if (e.dev == dev && e.key[0] == key[0] && e.key[1] == key[1]) {
+            ID3D11Resource* r = nullptr;
+            e.srv->GetResource(&r);
+            *tex = static_cast<ID3D11Texture2D*>(r);   // made below as a Texture2D
+            *srv = e.srv;
+            e.srv->AddRef();
+            return Status::Ok();
+        }
+        e.srv->AddRef();
+        if (e.srv->Release() == 1) {   // nobody else holds it
+            e.srv->Release();
+            e = shared.back();
+            shared.pop_back();
+        } else {
+            ++i;
+        }
     }
     D3D11_TEXTURE2D_DESC d = {};
     d.Width = d.Height = kHeightPageSize;
@@ -162,6 +226,8 @@ Status createHeightPageTexture(ID3D11Device* dev, const HeightPage& page, ID3D11
     }
     *tex = t;
     *srv = v;
+    v->AddRef();
+    shared.push_back(SharedPage{dev, {key[0], key[1]}, v});
     return Status::Ok();
 }
 
