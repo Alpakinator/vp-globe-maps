@@ -54,6 +54,7 @@ private:
 const char* netShader();
 
 void setLayer(Layer l);
+Layer layer();
 void setSea(float height);   // the sea's height in the world, for Layer::Ice; from the next begin() on
 // The sampler of the game's shadow map on a globe: the map covers the flat view only and ends in no shadow. Null: the own.
 ID3D11SamplerState* shadowSampler();

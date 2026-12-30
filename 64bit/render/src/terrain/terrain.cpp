@@ -2136,6 +2136,7 @@ Status Renderer::drawPass(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv,
     // the ground across the seam, its overlay and its shadow one world unit east of stock (terrain-surface.md 13.6, 13.8)
     const float wrapW = wrapPeriod(p.samplesX, p.sx);
     const bool onGlobe = globe::on();   // the globe has no copies: its places repeat by themselves
+    const bool seams = onGlobe && globe::layer() == globe::Layer::Seam;
     const int copies = p.wrapX && !onGlobe ? 1 : 0;
     // ticket 0707: the coarse cull's blocks (their z ranges from the tiles' as the tile test forms them, every draw)
     const uint32_t bW = (p.grid.tilesX + kCullBlock - 1) / kCullBlock, bH = (p.grid.tilesY + kCullBlock - 1) / kCullBlock;
@@ -2222,7 +2223,7 @@ Status Renderer::drawPass(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv,
                 const float y1 = (static_cast<float>((ty + 1) * p.P) + 1) * p.sy - p.oy;
                 const float z0 = t.zmin - 1.0f, z1 = t.zmax + 1.0f;
                 int out[6] = {0};
-                if (onGlobe) out[0] = globe::boxHidden(x0, x1, y0, y1, z0, z1) ? 8 : 0;
+                if (onGlobe) out[0] = (seams && globe::offSeams(x0, x1, y0, y1)) || globe::boxHidden(x0, x1, y0, y1, z0, z1) ? 8 : 0;
                 else for (int c = 0; c < 8; ++c) {
                     const float w[4] = {(c & 1) ? x1 : x0, (c & 2) ? y1 : y0, (c & 4) ? z1 : z0, 1};
                     float cl[4];

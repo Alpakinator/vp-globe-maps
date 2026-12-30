@@ -548,6 +548,7 @@ ID3D11SamplerState* shadowSampler() { return on() ? s_shadow : nullptr; }
 
 void setLayer(Layer l) { s_layer = l; }
 void setSea(float height) { s_sea = height; }
+Layer layer() { return s_layer; }
 LayerScope::LayerScope(Layer l) : before(s_layer) { s_layer = l; }
 LayerScope::~LayerScope() { s_layer = before; }
 

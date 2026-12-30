@@ -243,6 +243,30 @@ bool boxHidden(float x0, float x1, float y0, float y1, float z0, float z1) {
     return false;
 }
 
+bool offSeams(float x0, float x1, float y0, float y1) {
+    // globe_hlsl.h's strip beyond the eastern edge of a polar triangle, for the four corners
+    const Frame& f = s_f;
+    const double n = f.n, wide = 0.8;
+    double q[4], r[4], high = -1e9, low = 1e9;
+    for (int i = 0; i < 4; ++i) {
+        f.place.toLattice((i & 1) ? x1 : x0, (i & 2) ? y1 : y0, q[i], r[i]);
+        high = std::max(high, r[i]);
+        low = std::min(low, r[i]);
+    }
+    for (int north = 0; north < 2; ++north) {
+        if (north ? high <= 2 * n : low >= n) continue;
+        double west = 1e9, east = -1e9;      // columns along that edge
+        for (int i = 0; i < 4; ++i) {
+            const double e = north ? q[i] + r[i] : 3 * n - q[i] - r[i];
+            west = std::min(west, e);
+            east = std::max(east, e);
+        }
+        // the edges are where that is a whole number of n
+        if (std::floor(east / n) * n >= west - wide) return false;
+    }
+    return true;
+}
+
 bool wayTo(int x0, int y0, int x1, int y1, float& dx, float& dy) {
     const Frame& f = s_f;
     int q, r, best = 17;
