@@ -30,6 +30,7 @@ cbuffer Sky : register(b0) {
     float4 cAir;                    // x the height in which the air thins to a third; y, z one pixel in clip space
     float4 cSun;                    // where the sun stands
     float4 cLook;                   // the low air: how much of it one look straight down meets, how white it is; the light in all air
+    row_major float4x4 cProj;       // and back
     float4 cSky;                    // the high air: its scale, how much of it; the blue behind it that hides the stars; its share before the ground
 };
 #if MULTI
@@ -47,6 +48,14 @@ V vs(uint i : SV_VertexID) {
 float3 ray(float2 at) {
     const float4 p = mul(float4(at, 1, 1), cUnproj);
     return normalize(p.xyz / p.w - cEye.xyz);
+}
+// A line that goes into the sea (cAir.x: its height) is over the horizon from the middle of its way through the globe on.
+float horizon(V v) : SV_Depth {
+    const float3 d = ray(v.at), o = cEye.xyz + float3(0, 0, cEye.w);
+    const float along = -dot(o, d), R = cEye.w + cAir.x;
+    if (along <= 0 || dot(o, o) - along * along >= R * R) discard;
+    const float4 p = mul(float4(cEye.xyz + d * along, 1), cProj);
+    return p.w > 0 ? saturate(p.z / p.w) : 1;
 }
 float3 noise(float3 p) {
     p = frac(p * float3(0.1031, 0.1030, 0.0973));
@@ -155,12 +164,15 @@ Air air(V v) {
     // round edge the look goes down to its lowest place first.
     float lift = 0;
     if (thing) lift = clamp(to < along ? length(o + d * to) - R : sqrt(h2) - R, 0, 60);
-    return through(o, d, along, h2, to, false, lift);
+    Air a = through(o, d, along, h2, to, false, lift);
+    // What stands above the horizon has the sky behind it: with ever more air before it, it takes the colour of that sky.
+    [branch] if (!ground) a.light.rgb = through(o, d, along, h2, 1e6, true, 0).light.rgb * a.kept.rgb;
+    return a;
 }
 )";
 
 struct Constants {
-    float unproj[16], eye[4], east[4], north[4], up[4], air[4], sun[4], look[4], sky[4];
+    float unproj[16], eye[4], east[4], north[4], up[4], air[4], sun[4], look[4], proj[16], sky[4];
 };
 
 template <class T> void rel(T*& p) {
@@ -190,10 +202,10 @@ void skyAhead() {   // what make() asks for
 
 struct Sky::Impl {
     ID3D11VertexShader* vs = nullptr;
-    ID3D11PixelShader *space = nullptr, *air = nullptr, *airMulti[2] = {};
+    ID3D11PixelShader *horizon = nullptr, *space = nullptr, *air = nullptr, *airMulti[2] = {};
     ID3D11Buffer* cb = nullptr;
     ID3D11BlendState *solid = nullptr, *over = nullptr;
-    ID3D11DepthStencilState* flat = nullptr;
+    ID3D11DepthStencilState *flat = nullptr, *write = nullptr;
     ID3D11RasterizerState* raster = nullptr;
     bool tried = false, ready = false;
     ID3D11Texture2D* copy = nullptr;
@@ -243,8 +255,9 @@ struct Sky::Impl {
         ID3D11Device* dev = nullptr;
         ctx->GetDevice(&dev);
         if (!dev) return false;
-        ID3DBlob *v = compile("vs", "vs_5_0"), *s = compile("space", "ps_5_0"), *a = compile("air", "ps_5_0"), *m = compile("air", "ps_5_0", 1), *m2 = compile("air", "ps_5_0", 2);
-        if (v && s && a && m && m2) {
+        ID3DBlob *v = compile("vs", "vs_5_0"), *s = compile("space", "ps_5_0"), *a = compile("air", "ps_5_0"), *m = compile("air", "ps_5_0", 1), *m2 = compile("air", "ps_5_0", 2), *z = compile("horizon", "ps_5_0");
+        if (v && s && a && m && m2 && z) {
+            dev->CreatePixelShader(z->GetBufferPointer(), z->GetBufferSize(), nullptr, &horizon);
             dev->CreateVertexShader(v->GetBufferPointer(), v->GetBufferSize(), nullptr, &vs);
             dev->CreatePixelShader(s->GetBufferPointer(), s->GetBufferSize(), nullptr, &space);
             dev->CreatePixelShader(a->GetBufferPointer(), a->GetBufferSize(), nullptr, &air);
@@ -256,6 +269,7 @@ struct Sky::Impl {
         rel(a);
         rel(m);
         rel(m2);
+        rel(z);
         D3D11_BUFFER_DESC bd = {};
         bd.ByteWidth = sizeof(Constants);
         bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
@@ -274,13 +288,50 @@ struct Sky::Impl {
         d.DepthFunc = D3D11_COMPARISON_ALWAYS;
         d.FrontFace = d.BackFace = {D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP, D3D11_COMPARISON_ALWAYS};
         dev->CreateDepthStencilState(&d, &flat);
+        d.DepthEnable = TRUE;
+        d.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+        dev->CreateDepthStencilState(&d, &write);
         D3D11_RASTERIZER_DESC r = {};
         r.FillMode = D3D11_FILL_SOLID;
         r.CullMode = D3D11_CULL_NONE;
         r.DepthClipEnable = TRUE;
         dev->CreateRasterizerState(&r, &raster);
         dev->Release();
-        return ready = vs && space && air && airMulti[0] && airMulti[1] && cb && solid && over && flat && raster;
+        return ready = vs && horizon && write && space && air && airMulti[0] && airMulti[1] && cb && solid && over && flat && raster;
+    }
+
+    void beyond(ID3D11DeviceContext* ctx, ID3D11DepthStencilView* dsv, unsigned w, unsigned h, float sea) {
+        if (!on() || !ctx || !dsv) return;
+        ctx->ClearDepthStencilView(dsv, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
+        if (!w || !h || !make(ctx)) return;
+        const Frame& f = frame();
+        Constants c = {};
+        for (int i = 0; i < 16; ++i) {
+            c.unproj[i] = static_cast<float>(f.unproj[i]);
+            c.proj[i] = static_cast<float>(f.proj[i]);
+        }
+        for (int i = 0; i < 3; ++i) c.eye[i] = static_cast<float>(f.eye[i]);
+        c.eye[3] = static_cast<float>(f.radius);
+        c.air[0] = sea;
+        LayerScope layer(Layer::Off);
+        ctx->UpdateSubresource(cb, 0, nullptr, &c, 0, 0);
+        const float factor[4] = {1, 1, 1, 1};
+        ctx->OMSetRenderTargets(0, nullptr, dsv);
+        ctx->OMSetBlendState(solid, factor, 0xFFFFFFFFu);
+        ctx->OMSetDepthStencilState(write, 0);
+        const D3D11_VIEWPORT vp = {0, 0, static_cast<float>(w), static_cast<float>(h), 0, 1};
+        ctx->RSSetViewports(1, &vp);
+        ctx->RSSetState(raster);
+        ctx->IASetInputLayout(nullptr);
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ctx->HSSetShader(nullptr, nullptr, 0);
+        ctx->DSSetShader(nullptr, nullptr, 0);
+        ctx->GSSetShader(nullptr, nullptr, 0);
+        ctx->VSSetShader(vs, nullptr, 0);
+        ctx->PSSetShader(horizon, nullptr, 0);
+        ctx->PSSetConstantBuffers(0, 1, &cb);
+        ctx->Draw(3, 0);
+        ctx->OMSetRenderTargets(0, nullptr, nullptr);
     }
 
     void draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv, unsigned w, unsigned h, bool back) {
@@ -343,7 +394,7 @@ struct Sky::Impl {
     }
 
     ~Impl() {
-        rel(depth); rel(copy); rel(vs); rel(space); rel(air); rel(airMulti[0]); rel(airMulti[1]); rel(cb); rel(solid); rel(over); rel(flat); rel(raster);
+        rel(depth); rel(copy); rel(vs); rel(horizon); rel(write); rel(space); rel(air); rel(airMulti[0]); rel(airMulti[1]); rel(cb); rel(solid); rel(over); rel(flat); rel(raster);
     }
 };
 
@@ -351,6 +402,7 @@ Sky::Sky() : p_(new Impl) {}
 Sky::~Sky() {}
 void Sky::reset() { p_.reset(new Impl); }
 void Sky::space(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, unsigned w, unsigned h) { p_->draw(ctx, rtv, nullptr, w, h, true); }
+void Sky::horizon(ID3D11DeviceContext* ctx, ID3D11DepthStencilView* dsv, unsigned w, unsigned h, float sea) { p_->beyond(ctx, dsv, w, h, sea); }
 void Sky::air(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv, unsigned w, unsigned h) { p_->draw(ctx, rtv, dsv, w, h, false); }
 
 }  // namespace globe

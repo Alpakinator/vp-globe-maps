@@ -2,6 +2,8 @@
 // srv_decal_tap.h. Written 2026-11-15 for this repository (GPL-3.0-or-later), by the pattern of srv_water_tap.cpp
 // (epic 3600). Layout: shell/common/shell_decal_tap.h; research/05-graphics-composition/terrain-decals.md section 10.
 #include "srv_decal_tap.h"
+#include "c5r/globe/decals.h"
+#include "c5r/globe/globe.h"
 
 #include <algorithm>
 #include <cmath>
@@ -789,6 +791,8 @@ void DecalTapReader::refuse(uint32_t reason, const std::string& why, bool fromFi
 void DecalTapReader::apply(DecalSet&& set, std::vector<DecalRect>&& changed, std::vector<uint8_t>&& raw, double ms,
                            const DecalDeltaInfo& delta, int64_t q0)
 {
+	if(const size_t copied = c5r::globe::copyDecals(set))   // on a globe: what lies on a cell is seen from both sides of a cut
+		RNote("decals: generation %u: %zu more on the copies beside the globe's cuts", set.generation, copied);
 	if(delta.changedOutside)
 	{
 		{
@@ -1083,7 +1087,7 @@ bool DecalTapReader::poll()
 	DecalSet set;
 	std::vector<DecalRect> changed;
 	DecalDeltaInfo delta;
-	const std::shared_ptr<const DecalSet> prev = m_delta ? current() : nullptr;   // 0365: the base of a delta
+	const std::shared_ptr<const DecalSet> prev = m_delta && !c5r::globe::announced() ? current() : nullptr;   // 0365: the base of a delta; a globe's set holds copies the image does not number
 	if(!reason)
 		reason = CheckDecalImage(raw.data(), raw.size(), &tb, set, changed, why, prev.get(), &delta);
 	if(!m_delta)
@@ -1123,7 +1127,7 @@ c5r::Status DecalTapReader::loadImage(const uint8_t* image, size_t n)
 	DecalSet set;
 	std::vector<DecalRect> changed;
 	DecalDeltaInfo delta;
-	const std::shared_ptr<const DecalSet> prev = m_delta ? current() : nullptr;   // 0365: the base of a delta
+	const std::shared_ptr<const DecalSet> prev = m_delta && !c5r::globe::announced() ? current() : nullptr;   // 0365: the base of a delta; a globe's set holds copies the image does not number
 	if(!reason)
 		reason = CheckDecalImage(raw.data(), raw.size(), nullptr, set, changed, why, prev.get(), &delta);
 	if(!m_delta)

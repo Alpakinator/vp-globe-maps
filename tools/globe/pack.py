@@ -11,6 +11,7 @@ START = '12ce879'  # where the source of COMMIT, unchanged, came into this repos
 VERSION = 1
 NAME = 'Globe Maps'
 MOD_ID = '6a3c1f52-9d0e-4b7a-8c41-2f5be07d93a6'
+SOURCE_AT = 'https://github.com/Alpakinator/vp-globe-maps'
 PARTS = ('VP64Server.exe', 'CvGameCore_Expansion2.dll', 'shell_composite.dll')
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -57,11 +58,20 @@ def main():
         files.append((name, vfs))
     changes = CP / 'Database Changes'
     rows = re.findall(r'<Row>\s*<Type>GAMEOPTION_GLOBE(?:_VIEW)?</Type>.*?</Row>', (changes / 'CoreNewGameOptions.xml').read_text('utf-8'), re.S)
-    text = re.findall(r'<Row Tag="TXT_KEY_(?:GAME_OPTION_GLOBE|WORLD_SHAPE).*?</Row>', (changes / 'Text/en_US/CoreNewGameOptionText.xml').read_text('utf-8'), re.S)
+    text = re.findall(r'<Row Tag="TXT_KEY_(?:GAME_OPTION_GLOBE|WORLD_SHAPE|GLOBE_NO_DLL).*?</Row>', (changes / 'Text/en_US/CoreNewGameOptionText.xml').read_text('utf-8'), re.S)
     text += re.findall(r'<Row Tag="TXT_KEY_(?:MINIMAP_(?:SHOW|WHOLE)|GLOBE_CAMERA)_.*?</Row>', (changes / 'Text/en_US/UI/CoreNewUIText.xml').read_text('utf-8'), re.S)
-    assert len(rows) == 2 and len(text) == 29
+    assert len(rows) == 2 and len(text) == 30
     (out / 'GlobeOption.xml').write_text('<?xml version="1.0" encoding="utf-8"?>\n<GameData>\n\t<GameOptions>\n\t\t' + '\n\t\t'.join(rows) + '\n\t</GameOptions>\n\t<Language_en_US>\n\t\t' + '\n\t\t'.join(text) + '\n\t</Language_en_US>\n</GameData>\n', 'utf-8')
     files.append(('GlobeOption.xml', 0))
+    # the texts a player sees beside the mod; DllSource takes none
+    notice = (ROOT / 'tools/globe/notice/NOTICE.txt').read_text('utf-8')
+    for key, value in (('VERSION', VERSION), ('HEAD', git('rev-parse', 'HEAD').strip()), ('DATE', git('log', '-1', '--format=%cs').strip()),
+                       ('MADE_FOR', MADE_FOR), ('SOURCE', SOURCE_AT)):
+        assert '{' + key + '}' in notice, key
+        notice = notice.replace('{' + key + '}', str(value))
+    (out / 'NOTICE.txt').write_text(notice, 'utf-8')
+    shutil.copyfile(ROOT / '64bit/LICENSE', out / 'VP64-LICENSE.txt')
+    shutil.copyfile(ROOT / 'License.rtf', out / 'VoxPopuli-License.rtf')
     listed = ''.join(f'    <File md5="{hashlib.md5((out / p).read_bytes()).hexdigest().upper()}" import="{v}">{p}</File>\n' for p, v in files)
     (out / f'{NAME} (v {VERSION}).modinfo').write_text(f'''<?xml version="1.0" encoding="utf-8"?>
 <Mod id="{MOD_ID}" version="{VERSION}">

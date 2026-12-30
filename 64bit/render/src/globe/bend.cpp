@@ -44,7 +44,7 @@ struct Stage {   // one output signature with its geometry shaders: whole or cut
 };
 
 // The bending stage's program for the outputs e; pos: the member with the clip position, empty when there is none.
-std::string source(const std::vector<Element>& e, bool shadow, std::string& pos) {
+std::string source(const std::vector<Element>& e, bool shadow, bool veil, std::string& pos) {
     std::string src = std::string(kConstants) + kNet;
     src += "struct V {\n";
     // members in register order; the packing rule then gives back the same registers (checked below)
@@ -62,6 +62,12 @@ std::string source(const std::vector<Element>& e, bool shadow, std::string& pos)
         if (e[i].position) pos = "m" + std::to_string(i);
     }
     src += "};\n";
+    if (veil) {
+        src += "V part(V a, V b, float t) {\n    V v = a;\n";
+        for (size_t i = 0; i < e.size(); ++i)
+            if (e[i].type == D3D_REGISTER_COMPONENT_FLOAT32) src += "    v.m" + std::to_string(i) + " = lerp(a.m" + std::to_string(i) + ", b.m" + std::to_string(i) + ", t);\n";
+        src += "    return v;\n}\n";
+    }
     src += shadow ? kShadow : kMain;
     return src;
 }
@@ -72,7 +78,7 @@ struct Kind {
 
 // ahead: only have it compiled on another thread, for later
 HRESULT compile(const std::string& src, const std::string& pos, const Kind& k, bool ahead, ID3DBlob** b, ID3DBlob** err, double* ms) {
-    const D3D_SHADER_MACRO mac[] = {{"POS", pos.c_str()}, {"GROUND", k.ground ? "1" : "0"}, {"MAXV", k.veil ? "9" : k.ground ? "6" : "3"}, {"OVERLAY", "0"}, {"LIT", k.light ? "1" : "0"}, {"SEAM", k.seam ? "1" : "0"}, {"SINK", k.ice ? "1" : "0"}, {"VEIL", k.veil ? "1" : "0"}, {nullptr, nullptr}};
+    const D3D_SHADER_MACRO mac[] = {{"POS", pos.c_str()}, {"GROUND", k.ground ? "1" : "0"}, {"MAXV", k.veil ? "11" : k.ground ? "6" : "3"}, {"OVERLAY", "0"}, {"LIT", k.light ? "1" : "0"}, {"SEAM", k.seam ? "1" : "0"}, {"SINK", k.ice ? "1" : "0"}, {"VEIL", k.veil ? "1" : "0"}, {nullptr, nullptr}};
     if (!ahead) return hlslahead::Compile(&D3DCompile, src.data(), src.size(), "globe_bend.hlsl", mac, "main", "gs_5_0", b, err, ms);
     hlslahead::Ahead(&D3DCompile, src.data(), src.size(), "globe_bend.hlsl", mac, "main", "gs_5_0");
     return S_OK;
@@ -492,7 +498,7 @@ struct Bend::Impl {
         if (st.tried[w]) return st.gs[w];
         st.tried[w] = true;
         std::string pos;
-        const std::string src = source(st.out, shadow, pos);
+        const std::string src = source(st.out, shadow, veil, pos);
         if (pos.empty()) {
             st.why = "no SV_Position";
             return nullptr;
@@ -650,7 +656,7 @@ void bendAhead() {
     const Wanted* const list = wanted(n);
     for (size_t i = 0; i < n; ++i) {
         std::string pos;
-        const std::string src = source(elements(list[i].outputs), list[i].kind.shadow, pos);
+        const std::string src = source(elements(list[i].outputs), list[i].kind.shadow, list[i].kind.veil, pos);
         compile(src, pos, list[i].kind, true, nullptr, nullptr, nullptr);
     }
 }

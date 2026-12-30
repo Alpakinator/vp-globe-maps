@@ -1511,7 +1511,6 @@ static void CamOnPresent()
 	uint32_t st;
 	if (!CamReadForPublish(b, now, st)) return;
 	b.flags = (b.flags & ~VPCAM_FLAG_NO_WORLD) | (LsNoWorld(st) ? VPCAM_FLAG_NO_WORLD : 0u);   // ticket 5819
-	if (b.flags & VPCAM_FLAG_NO_WORLD) InterlockedExchange(&g_globeScene, 0);   // globe maps: a leader's room is not on the globe; the next world update turns it on
 	b.frameStamp = stamp;
 	CamWriteBlock(cb, b);
 	LkPresentPublished(stamp, st);                          // issue 3304: the publish block (source VPPUB_PRESENT), no wait
@@ -6122,6 +6121,7 @@ static void OnPresent(IDXGISwapChain* sc)
 	if (!g_target && !AdoptTarget(sc, g_frameIndex ? "after the old target fell silent" : "first presenting swap chain")) return;
 	g_lastTargetPresent = now;
 	g_presentTid = GetCurrentThreadId();   // issue 3304: the UpdateViews publish must run on this thread
+	InterlockedExchange(&g_globeWorld, 0);   // globe maps: until the next world update nothing is on the globe, a leader's room from its first picture on
 	MaybeFault(2);
 	SafeCamOnPresent();
 	{   // ticket 0527: the farm builder guard (farm_guard.cpp checks the EXE by patterns and guards its own reads and writes)

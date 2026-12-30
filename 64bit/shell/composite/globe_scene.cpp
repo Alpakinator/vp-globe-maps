@@ -15,7 +15,7 @@
 #include "../common/globe_hlsl.h"
 #include "../common/hlsl_ahead.h"
 
-volatile LONG g_globeScene;
+volatile LONG g_globeScene, g_globeWorld;
 
 namespace {
 
@@ -221,12 +221,13 @@ void GlobeScene_Ahead(ID3D11Device* dev, uintptr_t exeBase, void (*log)(const ch
 void GlobeScene_SetFrame(ID3D11Device* dev, uintptr_t exeBase, const GlobeSceneConstants* c, void (*log)(const char* fmt, ...))
 {
 	s_log = log;
-	if (!c || !dev || !Ready(dev, exeBase)) { InterlockedExchange(&g_globeScene, 0); return; }
+	if (!c || !dev || !Ready(dev, exeBase)) { InterlockedExchange(&g_globeScene, 0); InterlockedExchange(&g_globeWorld, 0); return; }
 	AcquireSRWLockExclusive(&s_lock);
 	s_constants = *c;
 	++s_frame;
 	ReleaseSRWLockExclusive(&s_lock);
 	InterlockedExchange(&g_globeScene, 1);
+	InterlockedExchange(&g_globeWorld, 1);
 }
 
 void GlobeScene_OnOMSet(ID3D11DeviceContext* c, bool scene, bool shadow)
@@ -303,6 +304,7 @@ void GlobeScene_End(ID3D11DeviceContext* c) { c->GSSetShader(nullptr, nullptr, 0
 void GlobeScene_Shutdown()
 {
 	InterlockedExchange(&g_globeScene, 0);
+	InterlockedExchange(&g_globeWorld, 0);
 	for (int i = 0; i < s_nStages; ++i) { if (s_stages[i].gs) s_stages[i].gs->Release(); s_stages[i].vs->Release(); }
 	s_nStages = 0;
 	if (s_cb) s_cb->Release();

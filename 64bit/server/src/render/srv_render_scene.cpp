@@ -2021,7 +2021,13 @@ c5r::Status Scene::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, I
 		ctx->ClearRenderTargetView(rtv, clear);
 		m_globeSky.space(ctx, rtv, w, h);   // globe maps
 		raMay(m_ownTerrain, "Renderer::draw (the terrain's place)");   // ticket 5554 (W5)
-		ds = m_r->draw(ctx, rtv, dsv, cam, op, &fs);
+		c5t::Options opG = op;
+		if(onGlobe)
+		{
+			m_globeSky.horizon(ctx, dsv, w, h, m_haveGrid ? m_grid.waterZ : 0);
+			opG.clearDepth = false;
+		}
+		ds = m_r->draw(ctx, rtv, dsv, cam, opG, &fs);
 		if(onGlobe && ds.ok())
 		{   // the ground of one side of each cut fades out over the other's
 			c5r::globe::LayerScope seam(c5r::globe::Layer::Seam);

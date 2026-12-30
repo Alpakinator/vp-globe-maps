@@ -68,7 +68,7 @@ float3 toSphere(float2 at, float N) { return toSphereOf(at, N, 0, false); }
 
 // Macros: V the program's outputs, POS its position; GROUND, MAXV; OVERLAY 1 for the overlay's target;
 // SCREEN 1 for draws that may be no part of the world; SINK 1 with GROUND for the ice; VEIL 1 with GROUND for large
-// triangles that are seen through.
+// triangles that are seen through (it needs V part(V a, V b, float t), the way from a to b).
 static const char kMain[] = R"(
 struct O {
     V v;
@@ -157,9 +157,36 @@ P place(float4 clip, float strip, bool given, float down) {
 
 P place(float4 clip, float strip, bool given) { return place(clip, strip, given, 0); }
 
+#if GRID
+// The grid's picture is one hexagon, and its six sides are not alike: two are a third thicker. On the flat map each side
+// runs one way everywhere and it hardly shows; across a cut a line would go on as another side and change its width halfway.
+// So all sides of a tile take the same one, the upright, which is alike left and right. One corner of the mesh belongs to
+// two sides, so the picture is turned triangle by triangle: each lies within one side's sixth.
+static float2x2 sGrid = float2x2(1, 0, 0, 1);
+void side(float2 a, float2 b, float2 c, float2 pa, float2 pb, float2 pc) {
+    // the tile's middle, in lattice steps
+    const float2 m = (a + b + c) / 3;
+    float3 h = float3(m, -m.x - m.y), n = round(h), d = abs(n - h);
+    if (d.x > d.y && d.x > d.z) n.x = -n.y - n.z; else if (d.y > d.z) n.y = -n.x - n.z;
+    a -= n.xy; b -= n.xy; c -= n.xy;
+    // a step along r goes half a column aside; upright sides, columns one unit apart
+    a = float2(a.x + 0.5 * a.y, 0.8660254 * a.y); b = float2(b.x + 0.5 * b.y, 0.8660254 * b.y); c = float2(c.x + 0.5 * c.y, 0.8660254 * c.y);
+    const float2 o = a + b + c;
+    float sn, cs;
+    sincos(-round(atan2(o.y, o.x) / 1.0471976) * 1.0471976, sn, cs);
+    // how much wider than high the picture lies on the tile
+    const float2 lies = (abs(pa - 0.5) + abs(pb - 0.5) + abs(pc - 0.5)) / max(abs(a) + abs(b) + abs(c), 1e-6);
+    const float2 flip = float2(1, dot(float3(a.y, b.y, c.y), float3(pa.y, pb.y, pc.y) - 0.5) < 0 ? -1 : 1) * lies;
+    sGrid = float2x2(cs, -sn * flip.x / flip.y, sn * flip.y / flip.x, cs);
+}
+#endif
+
 void put(inout TriangleStream<O> s, V v, P p, float4 cut, float3 fade) {
     O o;
     o.v = v;
+#if GRID
+    o.v.m2.xy = 0.5 + mul(sGrid, v.m2.xy - 0.5);
+#endif
     o.v.POS = p.pos;
 #if LIT
     o.lx = p.lx;
@@ -174,6 +201,40 @@ void put(inout TriangleStream<O> s, V v, P p, float4 cut, float3 fade) {
 #endif
     s.Append(o);
 }
+
+#if VEIL
+// One side's part of a triangle the cut goes through; h: how far on that side each corner is. The new corners lie on the
+// sphere right on the cut, where the other side has its own. Cut out of the bent triangle instead, the two sides would end
+// on two chords, a hair apart, and what is seen through shows that as a line.
+void half_(inout TriangleStream<O> s, V a, V b, V c, float strip, float3 h, float3 e, float3 f) {
+    const bool3 on = h > 0;
+    const bool one = (on.x ? 1 : 0) + (on.y ? 1 : 0) + (on.z ? 1 : 0) == 1;
+    // turned until the corner that is alone comes first, or, if two are on this side, last
+    const int turn = one ? (on.x ? 0 : on.y ? 1 : 2) : (!on.z ? 0 : !on.x ? 1 : 2);
+    V p = a, q = b, r = c;
+    if (turn == 1) { p = b; q = c; r = a; h = h.yzx; e = e.yzx; f = f.yzx; }
+    if (turn == 2) { p = c; q = a; r = b; h = h.zxy; e = e.zxy; f = f.zxy; }
+    const float pr = h.x / (h.x - h.z);
+    const V vpr = part(p, r, pr);
+    const P ppr = place(vpr.POS, strip, true), pp = place(p.POS, strip, true);
+    put(s, p, pp, float4(e.x, f.x, 1, pp.front), 0);
+    if (one) {
+        const float pq = h.x / (h.x - h.y);
+        const V vpq = part(p, q, pq);
+        const P ppq = place(vpq.POS, strip, true);
+        put(s, vpq, ppq, float4(lerp(e.x, e.y, pq), lerp(f.x, f.y, pq), 1, ppq.front), 0);
+        put(s, vpr, ppr, float4(lerp(e.x, e.z, pr), lerp(f.x, f.z, pr), 1, ppr.front), 0);
+    } else {
+        const float qr = h.y / (h.y - h.z);
+        const V vqr = part(q, r, qr);
+        const P pq = place(q.POS, strip, true), pqr = place(vqr.POS, strip, true);
+        put(s, q, pq, float4(e.y, f.y, 1, pq.front), 0);
+        put(s, vpr, ppr, float4(lerp(e.x, e.z, pr), lerp(f.x, f.z, pr), 1, ppr.front), 0);
+        put(s, vqr, pqr, float4(lerp(e.y, e.z, qr), lerp(f.y, f.z, qr), 1, pqr.front), 0);
+    }
+    s.RestartStrip();
+}
+#endif
 
 // The three corners are three variables: Wine's shader compiler gives an array of structs one place for all of them.
 [maxvertexcount(MAXV)]
@@ -197,6 +258,9 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
     if (cEyeAt.z > cEyeAt.x) {                            // the grid: one block of its mesh (globe_overlay.cpp)
         const float2 m = (mul(i[0].POS, cUnproj).xy + mul(i[1].POS, cUnproj).xy + mul(i[2].POS, cUnproj).xy) / 3;
         if (any(m < cEyeAt.xy) || any(m >= cEyeAt.zw)) return;
+#if GRID
+        side(a.lat, b.lat, c.lat, i[0].m2.xy, i[1].m2.xy, i[2].m2.xy);
+#endif
     }
 #endif
     // wholly behind the globe
@@ -235,7 +299,7 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
         const float3 q = float3(la.x, lb.x, lc.x), qr = q + float3(la.y, lb.y, lc.y), x2 = q + qr;
         const float j = round(((x2.x + x2.y + x2.z) / 3 - 2 * N) / (2 * N));   // the gap nearest the triangle
         const float axis = 2 * j * N + 2 * N;
-        const float room = OVERLAY || LIT || VEIL ? 0.0005 : 0.02;    // a hair over the cut: the two sides' triangles do not meet at the same points; what is seen through (the overlay, water) would show twice
+        const float room = OVERLAY ? 0.00004 : LIT || VEIL ? 0.0005 : 0.02;    // a hair over the cut: the two sides' triangles do not meet at the same points; what is seen through (the overlay, water) would show twice
         const bool both = max(max(x2.x, x2.y), x2.z) > axis && min(min(x2.x, x2.y), x2.z) < axis;
 #if VEIL
         // The gap ends at a tile with five sides; its edges do not go on below that. What is below comes by itself.
@@ -257,14 +321,17 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
 #else
 #if VEIL
             const float3 e = q - j * N + room, f = across ? up : (j + 3) * N - qr + room, h = x2 - axis;
+            if (both) half_(s, i[0], i[1], i[2], j, h, e, f); else
 #else
             const float3 e = q - j * N + room, f = (j + 3) * N - qr + room, h = x2 - axis;
 #endif
 #endif
-            put(s, i[0], a, float4(e.x, f.x, h.x, a.front), 0);
-            put(s, i[1], b, float4(e.y, f.y, h.y, b.front), 0);
-            put(s, i[2], c, float4(e.z, f.z, h.z, c.front), 0);
-            s.RestartStrip();
+            {
+                put(s, i[0], a, float4(e.x, f.x, h.x, a.front), 0);
+                put(s, i[1], b, float4(e.y, f.y, h.y, b.front), 0);
+                put(s, i[2], c, float4(e.z, f.z, h.z, c.front), 0);
+                s.RestartStrip();
+            }
         }
         if (min(min(x2.x, x2.y), x2.z) < axis) {
             if (both || VEIL) { a = place(i[0].POS, j - 1, true); b = place(i[1].POS, j - 1, true); c = place(i[2].POS, j - 1, true); }
@@ -275,14 +342,17 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
 #else
 #if VEIL
             const float3 e = (j + 2) * N - qr + room, f = across ? up : q - (j - 1) * N + room, h = axis - x2;
+            if (both) half_(s, i[0], i[1], i[2], j - 1, h, e, f); else
 #else
             const float3 e = (j + 2) * N - qr + room, f = q - (j - 1) * N + room, h = axis - x2;
 #endif
 #endif
-            put(s, i[0], a, float4(e.x, f.x, h.x, a.front), 0);
-            put(s, i[1], b, float4(e.y, f.y, h.y, b.front), 0);
-            put(s, i[2], c, float4(e.z, f.z, h.z, c.front), 0);
-            s.RestartStrip();
+            {
+                put(s, i[0], a, float4(e.x, f.x, h.x, a.front), 0);
+                put(s, i[1], b, float4(e.y, f.y, h.y, b.front), 0);
+                put(s, i[2], c, float4(e.z, f.z, h.z, c.front), 0);
+                s.RestartStrip();
+            }
         }
         return;
     }
