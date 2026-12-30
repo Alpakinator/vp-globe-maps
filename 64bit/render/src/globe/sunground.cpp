@@ -23,6 +23,7 @@ namespace {
 
 const float kSun[3] = {0.433013f, -0.25f, 0.866025f};   // the direction of the game's painted shadows
 const int kCoarse = 2;                                   // samples of the height field to a texel
+const int kSky = 4; const char kSkyText[] = "4";                                // and to one of what the ground hides of the sky
 const int kBlock = 8;                                    // and to a block of the picture of the highest ground around
 
 const char kHead[] = R"(
@@ -48,6 +49,7 @@ TextureCube Lit[5] : register(t4);
 TextureCube Shade[5] : register(t9);
 Texture2D<float> Highest : register(t14); // in a block of 8 samples and the eight blocks around it
 Texture2D<float2> Slope : register(t15);  // the painter's own normals, every other sample
+Texture2D<float> Sky : register(t16);     // hidden(), made once for the map
 SamplerState Wrap : register(s0);       // around in x
 SamplerState Smooth : register(s1);
 
@@ -126,6 +128,15 @@ float hidden(float2 p, float3 on, float3 x, float3 y) {
     return sum / 6;
 }
 
+float4 sky(float4 pos : SV_Position) : SV_Target {
+    const float2 s = pos.xy * SKY - 0.5;
+    const float Y = (s.y - 128) / 64;
+    const float2 cell = float2((s.x - 32) / 64 - Y * 0.5, Y - cNet.y);
+    const float3 on = toSphere(cell, cNet.x), ahead = toSphere(cell + float2(0.02, 0), cNet.x);
+    const float3 x = normalize(ahead - on * dot(ahead, on));
+    return hidden(float2(s.x, s.y * ROW), on, x, cross(on, x));
+}
+
 float4 ps(float4 pos : SV_Position) : SV_Target {
     const float depth =
 #if MULTI
@@ -179,7 +190,7 @@ float4 ps(float4 pos : SV_Position) : SV_Target {
         // in the shade the ground keeps its own colour; the styles' shade is violet or blue
         part = lerp(part, bright, 0.6 * cScreen.w * saturate(1.15 - bright));
         part *= pow(max(bright, 0.05), 0.18 * cScreen.w);                       // lit and shaded sides further apart
-        part *= 1 - cScreen.w * min(0.95 * hidden(p, on, x, y), 0.45);          // never so dark that a tile can't be read
+        part *= 1 - cScreen.w * min(0.95 * Sky.SampleLevel(Wrap, (float2(p.x, p.y / ROW) + 0.5) * cField.xy, 0), 0.45);          // never so dark that a tile can't be read
     }
     part = lerp(part, 1, unseen);
     return float4(part * 0.5, 1);
@@ -288,7 +299,7 @@ void groundNormals(int sampleX, int sampleY, const float* normals, uint32_t grid
 
 struct GroundSun::Impl {
     ID3D11VertexShader* vs = nullptr;
-    ID3D11PixelShader* ps[2] = {};
+    ID3D11PixelShader *ps[2] = {}, *skyPs = nullptr;
     ID3D11Buffer* cb = nullptr;
     ID3D11BlendState* times = nullptr;
     ID3D11DepthStencilState* flat = nullptr;
@@ -297,6 +308,9 @@ struct GroundSun::Impl {
     ID3D11Texture2D* copy = nullptr;
     ID3D11ShaderResourceView *depth = nullptr, *height = nullptr, *style = nullptr, *highest = nullptr, *slope = nullptr;
     ID3D11Texture2D* slopes = nullptr;
+    ID3D11ShaderResourceView* sky = nullptr;
+    ID3D11RenderTargetView* skyRt = nullptr;    // while it is to be drawn
+    unsigned skyW = 0, skyH = 0;
     int slopeW = 0, slopeH = 0;
     bool tried = false, ready = false, multi = false, stale = true;
     unsigned told = 0;
@@ -305,6 +319,7 @@ struct GroundSun::Impl {
     ~Impl() {
         rel(vs); rel(ps[0]); rel(ps[1]); rel(cb); rel(times); rel(flat); rel(raster); rel(wrap); rel(smooth);
         rel(depth); rel(copy); rel(height); rel(style); rel(highest); rel(slope); rel(slopes);
+        rel(skyPs); rel(sky); rel(skyRt);
     }
 
     bool make(ID3D11Device* dev) {
@@ -313,7 +328,7 @@ struct GroundSun::Impl {
         const std::string src = std::string(kHead) + globehlsl::kNet + kInverse + kSunward + kRest;
         ID3DBlob *b = nullptr, *e = nullptr;
         auto compile = [&](const char* entry, const char* profile, const char* multi_) {
-            const D3D_SHADER_MACRO mac[] = {{"MULTI", multi_}, {nullptr, nullptr}};
+            const D3D_SHADER_MACRO mac[] = {{"MULTI", multi_}, {"SKY", kSkyText}, {nullptr, nullptr}};
             rel(b);
             D3DCompile(src.data(), src.size(), "globe_sunground.hlsl", mac, nullptr, entry, profile, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &b, &e);
             if (e && !b) why = static_cast<const char*>(e->GetBufferPointer());
@@ -323,6 +338,7 @@ struct GroundSun::Impl {
         if (compile("vs", "vs_5_0", "0")) dev->CreateVertexShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &vs);
         for (int i = 0; i < 2; ++i)
             if (compile("ps", "ps_5_0", i ? "1" : "0")) dev->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &ps[i]);
+        if (compile("sky", "ps_5_0", "0")) dev->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &skyPs);
         rel(b);
         D3D11_BUFFER_DESC bd = {};
         bd.ByteWidth = sizeof(Constants);
@@ -356,7 +372,7 @@ struct GroundSun::Impl {
         dev->CreateSamplerState(&s, &wrap);
         s.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
         dev->CreateSamplerState(&s, &smooth);
-        ready = vs && ps[0] && ps[1] && cb && times && flat && raster && wrap && smooth;
+        ready = vs && ps[0] && ps[1] && skyPs && cb && times && flat && raster && wrap && smooth;
         if (!ready && why.empty()) why = "a shader or state was refused";
         return ready;
     }
@@ -409,6 +425,25 @@ struct GroundSun::Impl {
         return *out != nullptr;
     }
 
+    bool skyPicture(ID3D11Device* dev, unsigned w, unsigned h) {
+        rel(sky);
+        rel(skyRt);
+        D3D11_TEXTURE2D_DESC d = {};
+        d.Width = skyW = w;
+        d.Height = skyH = h;
+        d.MipLevels = d.ArraySize = 1;
+        d.Format = DXGI_FORMAT_R8_UNORM;
+        d.SampleDesc.Count = 1;
+        d.Usage = D3D11_USAGE_DEFAULT;
+        d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        ID3D11Texture2D* t = nullptr;
+        if (SUCCEEDED(dev->CreateTexture2D(&d, nullptr, &t)) && SUCCEEDED(dev->CreateShaderResourceView(t, nullptr, &sky)))
+            dev->CreateRenderTargetView(t, nullptr, &skyRt);
+        rel(t);
+        if (!skyRt) why = "the picture of the sky was refused";
+        return skyRt != nullptr;
+    }
+
     bool field(ID3D11Device* dev, ID3D11DeviceContext* ctx, const heightfield::HeightGrid& g) {
         if (stale || !height || !highest) {
             const unsigned w = g.samplesX / kCoarse, h = g.samplesY / kCoarse;
@@ -436,6 +471,7 @@ struct GroundSun::Impl {
                     top[static_cast<size_t>(y) * bw + x] = o;
                 }
             if (!texture(dev, bw, bh, DXGI_FORMAT_R8_UNORM, top.data(), bw, &highest)) return false;
+            if (!skyPicture(dev, g.samplesX / kSky, g.samplesY / kSky)) return false;
             stale = false;
         }
         std::lock_guard<std::mutex> l(s_lock);
@@ -522,12 +558,8 @@ struct GroundSun::Impl {
             }
             ctx->UpdateSubresource(cb, 0, nullptr, &c, 0, 0);
             LayerScope layer(Layer::Off);
-            ctx->OMSetRenderTargets(1, &rtv, nullptr);
             const float factor[4] = {1, 1, 1, 1};
-            ctx->OMSetBlendState(times, factor, 0xFFFFFFFFu);
             ctx->OMSetDepthStencilState(flat, 0);
-            const D3D11_VIEWPORT vp = {0, 0, static_cast<float>(w), static_cast<float>(h), 0, 1};
-            ctx->RSSetViewports(1, &vp);
             ctx->RSSetState(raster);
             ctx->IASetInputLayout(nullptr);
             ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -535,21 +567,36 @@ struct GroundSun::Impl {
             ctx->DSSetShader(nullptr, nullptr, 0);
             ctx->GSSetShader(nullptr, nullptr, 0);
             ctx->VSSetShader(vs, nullptr, 0);
-            ctx->PSSetShader(ps[multi], nullptr, 0);
             ctx->PSSetConstantBuffers(0, 1, &cb);
-            ID3D11ShaderResourceView* v[16] = {depth, height, fog, style};
+            ID3D11SamplerState* const samplers[2] = {wrap, smooth};
+            ctx->PSSetSamplers(0, 2, samplers);
+            if (skyRt) {
+                const D3D11_VIEWPORT all = {0, 0, static_cast<float>(skyW), static_cast<float>(skyH), 0, 1};
+                ctx->OMSetRenderTargets(1, &skyRt, nullptr);
+                ctx->OMSetBlendState(nullptr, factor, 0xFFFFFFFFu);
+                ctx->RSSetViewports(1, &all);
+                ctx->PSSetShaderResources(1, 1, &height);
+                ctx->PSSetShader(skyPs, nullptr, 0);
+                ctx->Draw(3, 0);
+                rel(skyRt);
+            }
+            ctx->OMSetRenderTargets(1, &rtv, nullptr);
+            ctx->OMSetBlendState(times, factor, 0xFFFFFFFFu);
+            const D3D11_VIEWPORT vp = {0, 0, static_cast<float>(w), static_cast<float>(h), 0, 1};
+            ctx->RSSetViewports(1, &vp);
+            ctx->PSSetShader(ps[multi], nullptr, 0);
+            ID3D11ShaderResourceView* v[17] = {depth, height, fog, style};
             {
                 std::lock_guard<std::mutex> l(s_lock);
                 std::copy(s_light, s_light + 10, v + 4);
                 v[14] = highest;
                 v[15] = slope;
-                ctx->PSSetShaderResources(0, 16, v);
+                v[16] = sky;
+                ctx->PSSetShaderResources(0, 17, v);
             }
-            ID3D11SamplerState* const s[2] = {wrap, smooth};
-            ctx->PSSetSamplers(0, 2, s);
             ctx->Draw(3, 0);
-            std::fill(v, v + 16, nullptr);
-            ctx->PSSetShaderResources(0, 16, v);
+            std::fill(v, v + 17, nullptr);
+            ctx->PSSetShaderResources(0, 17, v);
             ID3D11RenderTargetView* none = nullptr;
             ctx->OMSetRenderTargets(1, &none, nullptr);
             ctx->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
