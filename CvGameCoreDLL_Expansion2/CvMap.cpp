@@ -1342,8 +1342,8 @@ bool CvMap::PlanGlobe(CvMapInitData& kData)
 	int iOption = 0;
 	if (GetPendingGlobe() > 0 || !kData.m_bWrapX || !CvPreGame::GetGameOption("GAMEOPTION_GLOBE", iOption) || iOption == 0)
 		return false;
-	// the globe whose number of cells is nearest the flat map's number of plots
-	int iN = (int)(sqrt(max(0, kData.m_iGridW * kData.m_iGridH - 2) / 10.0) + 0.5);
+	// 1: the globe whose number of cells is nearest the flat map's number of plots; more: that size (WorldShape.lua)
+	int iN = iOption > 1 ? iOption : (int)(sqrt(max(0, kData.m_iGridW * kData.m_iGridH - 2) / 10.0) + 0.5);
 	iN = min(max(iN, 8), (int)CvGlobeTopology::MAX_N);
 	kData.m_iGridW = GlobeNet::width(iN);
 	kData.m_iGridH = GlobeNet::height(iN);

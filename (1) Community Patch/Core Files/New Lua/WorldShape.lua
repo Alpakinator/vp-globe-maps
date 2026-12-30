@@ -4,6 +4,8 @@
 include("GlobeMaps");
 
 local OPTION = "GAMEOPTION_GLOBE";
+-- The option's values: 0 flat, 1 a globe of the map's size, more a globe of that size whatever the map's: 10 n^2 + 2 tiles.
+local BIG = { { 40, "TXT_KEY_WORLD_SHAPE_GIANT" }, { 45, "TXT_KEY_WORLD_SHAPE_LARGEST" } };
 local g_pullDown, g_fixed, g_label;	-- the choice this screen shows, the words in its place for a map that has none, its name
 local g_scripts = {};	-- file name -> what a map script says of its map, see ReadScript
 local g_shown;
@@ -96,8 +98,8 @@ local function Text(key, tiles)
 	return Locale.ConvertTextKey(key);
 end
 
-local function Choose(on)
-	PreGame.SetGameOption(OPTION, on);
+local function Choose(value)
+	PreGame.SetGameOption(OPTION, value);
 	g_shown = nil;
 end
 
@@ -110,19 +112,27 @@ end
 
 local function Draw()
 	local look = Look();
-	local on = PreGame.GetGameOption(OPTION) == 1;
-	local flat, globe = Text("TXT_KEY_WORLD_SHAPE_FLAT", look.tiles), Text("TXT_KEY_WORLD_SHAPE_GLOBE", look.globe);
+	local value = PreGame.GetGameOption(OPTION) or 0;
+	local flat = Text("TXT_KEY_WORLD_SHAPE_FLAT", look.tiles);
+	local choices = { { 0, flat }, { 1, Text("TXT_KEY_WORLD_SHAPE_GLOBE", look.globe) } };
+	for _, big in ipairs(BIG) do
+		local tiles = 10 * big[1] * big[1] + 2;
+		if tiles > (look.globe or 0) then choices[#choices + 1] = { big[1], Text(big[2], tiles) }; end
+	end
+	local chosen = value > 0 and choices[2][2] or flat;	-- a size the list leaves out: the map's own is as large
 	local tip = Locale.ConvertTextKey(look.why or (look.maybe and "TXT_KEY_WORLD_SHAPE_MAYBE") or "TXT_KEY_WORLD_SHAPE_HELP");
+	if look.can then tip = tip .. "[NEWLINE][NEWLINE]" .. Locale.ConvertTextKey("TXT_KEY_WORLD_SHAPE_BIG_HELP"); end
 	g_pullDown:ClearEntries();
-	for i, text in ipairs({ flat, globe }) do
+	for _, choice in ipairs(choices) do
+		if choice[1] == value then chosen = choice[2]; end
 		local entry = {};
 		g_pullDown:BuildEntry("InstanceOne", entry);
-		entry.Button:SetText(text);
-		entry.Button:RegisterCallback(Mouse.eLClick, function() Choose(i == 2); end);
+		entry.Button:SetText(choice[2]);
+		entry.Button:RegisterCallback(Mouse.eLClick, function() Choose(choice[1]); end);
 	end
 	g_pullDown:CalculateInternals();
 	local button = g_pullDown:GetButton();
-	button:SetText((on and look.can) and globe or flat);
+	button:SetText(look.can and chosen or flat);
 	g_pullDown:SetHide(not look.can);
 	g_fixed:SetHide(look.can);
 	g_fixed:SetText(flat);

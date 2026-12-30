@@ -64,7 +64,7 @@ def main():
     rows = re.findall(r'<Row>\s*<Type>GAMEOPTION_GLOBE(?:_VIEW)?</Type>.*?</Row>', (changes / 'CoreNewGameOptions.xml').read_text('utf-8'), re.S)
     text = re.findall(r'<Row Tag="TXT_KEY_(?:GAME_OPTION_GLOBE|WORLD_SHAPE|GLOBE_NO_DLL).*?</Row>', (changes / 'Text/en_US/CoreNewGameOptionText.xml').read_text('utf-8'), re.S)
     text += re.findall(r'<Row Tag="TXT_KEY_(?:MINIMAP_(?:SHOW|WHOLE)|GLOBE_CAMERA)_.*?</Row>', (changes / 'Text/en_US/UI/CoreNewUIText.xml').read_text('utf-8'), re.S)
-    assert len(rows) == 2 and len(text) == 34
+    assert len(rows) == 2 and len(text) == 37
     (out / 'GlobeOption.xml').write_text('<?xml version="1.0" encoding="utf-8"?>\n<GameData>\n\t<GameOptions>\n\t\t' + '\n\t\t'.join(rows) + '\n\t</GameOptions>\n\t<Language_en_US>\n\t\t' + '\n\t\t'.join(text) + '\n\t</Language_en_US>\n</GameData>\n', 'utf-8')
     files.append(('GlobeOption.xml', 0))
     # the texts a player sees beside the mod; DllSource takes none
