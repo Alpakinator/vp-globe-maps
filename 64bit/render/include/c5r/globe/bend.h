@@ -16,6 +16,7 @@ namespace globe {
 
 enum class Layer {
     Ground,   // cut along the net's edges
+    Veil,     // cut too; for large triangles that are seen through
     Seam,     // only the strip beyond the cuts, laid over the other side; programs made for it only (lit.h)
     Ice,      // cut too, but each side goes on a little beyond the cut and sinks into the sea there
     Object,   // whole, wherever its corners are

@@ -67,7 +67,8 @@ float3 toSphere(float2 at, float N) { return toSphereOf(at, N, 0, false); }
 )";
 
 // Macros: V the program's outputs, POS its position; GROUND, MAXV; OVERLAY 1 for the overlay's target;
-// SCREEN 1 for draws that may be no part of the world; SINK 1 with GROUND for the ice.
+// SCREEN 1 for draws that may be no part of the world; SINK 1 with GROUND for the ice; VEIL 1 with GROUND for large
+// triangles that are seen through.
 static const char kMain[] = R"(
 struct O {
     V v;
@@ -234,8 +235,19 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
         const float3 q = float3(la.x, lb.x, lc.x), qr = q + float3(la.y, lb.y, lc.y), x2 = q + qr;
         const float j = round(((x2.x + x2.y + x2.z) / 3 - 2 * N) / (2 * N));   // the gap nearest the triangle
         const float axis = 2 * j * N + 2 * N;
-        const float room = OVERLAY || LIT ? 0.0005 : 0.02;    // a hair over the cut: the two sides' triangles do not meet at the same points; what is seen through (the overlay, water) would show twice
+        const float room = OVERLAY || LIT || VEIL ? 0.0005 : 0.02;    // a hair over the cut: the two sides' triangles do not meet at the same points; what is seen through (the overlay, water) would show twice
         const bool both = max(max(x2.x, x2.y), x2.z) > axis && min(min(x2.x, x2.y), x2.z) < axis;
+#if VEIL
+        // The gap ends at a tile with five sides; its edges do not go on below that. What is below comes by itself.
+        const float3 up = float3(la.y, lb.y, lc.y) - 2 * N;
+        const bool across = min(min(up.x, up.y), up.z) < 0;
+        if (across) {
+            put(s, i[0], a, float4(-up.x, 1, 1, a.front), 0);
+            put(s, i[1], b, float4(-up.y, 1, 1, b.front), 0);
+            put(s, i[2], c, float4(-up.z, 1, 1, c.front), 0);
+            s.RestartStrip();
+        }
+#endif
         if (max(max(x2.x, x2.y), x2.z) > axis) {
             if (both) { a = place(i[0].POS, j, true); b = place(i[1].POS, j, true); c = place(i[2].POS, j, true); }
 #if SINK
@@ -243,7 +255,11 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
             a = place(i[0].POS, j, true, sunk(e0.x, f0.x)); b = place(i[1].POS, j, true, sunk(e0.y, f0.y)); c = place(i[2].POS, j, true, sunk(e0.z, f0.z));
             a.front = afloat(i[0].POS, e0.x, f0.x); b.front = afloat(i[1].POS, e0.y, f0.y); c.front = afloat(i[2].POS, e0.z, f0.z);
 #else
+#if VEIL
+            const float3 e = q - j * N + room, f = across ? up : (j + 3) * N - qr + room, h = x2 - axis;
+#else
             const float3 e = q - j * N + room, f = (j + 3) * N - qr + room, h = x2 - axis;
+#endif
 #endif
             put(s, i[0], a, float4(e.x, f.x, h.x, a.front), 0);
             put(s, i[1], b, float4(e.y, f.y, h.y, b.front), 0);
@@ -257,7 +273,11 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
             a = place(i[0].POS, j - 1, true, sunk(e0.x, f0.x)); b = place(i[1].POS, j - 1, true, sunk(e0.y, f0.y)); c = place(i[2].POS, j - 1, true, sunk(e0.z, f0.z));
             a.front = afloat(i[0].POS, e0.x, f0.x); b.front = afloat(i[1].POS, e0.y, f0.y); c.front = afloat(i[2].POS, e0.z, f0.z);
 #else
+#if VEIL
+            const float3 e = (j + 2) * N - qr + room, f = across ? up : q - (j - 1) * N + room, h = axis - x2;
+#else
             const float3 e = (j + 2) * N - qr + room, f = q - (j - 1) * N + room, h = axis - x2;
+#endif
 #endif
             put(s, i[0], a, float4(e.x, f.x, h.x, a.front), 0);
             put(s, i[1], b, float4(e.y, f.y, h.y, b.front), 0);
