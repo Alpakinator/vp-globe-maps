@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <intrin.h>
 #include <math.h>
+#include <stddef.h>
 #include <string.h>
 
 #include "exe_import.h"
@@ -42,6 +43,9 @@ LookAtFn s_lookAt;
 OrthoFn s_ortho;
 DWORD* s_lookAtSlot;
 DWORD* s_orthoSlot;
+typedef float* (WINAPI* TranslationFn)(float* out, float x, float y, float z);
+TranslationFn s_move;
+DWORD* s_moveSlot;
 
 struct State
 {
@@ -326,6 +330,67 @@ float* WINAPI Ortho(float* out, float l, float r, float b, float t, float zn, fl
 	return s_ortho(out, l, r, b, t, zn, zf);
 }
 
+// The outlines of single tiles (highlight styles of type HexContour) are the only marks the EXE leaves out where they lie
+// outside its window of the flat map; on the globe such tiles can be in the middle of the picture. For each style and each
+// of its views it goes through a block of tiles, which it looks up by the view's number, an argument of its own. Right
+// before that it makes a matrix with this function. So here the argument is set to one that leads to a block of ours: the
+// tiles that are marked, in view 0; none in the view for the map's other side, whose tiles view 0 has now. Nothing the EXE's
+// other threads read is changed.
+struct Block { int32_t x0, y0, pad[6], x1, y1; };
+static_assert(offsetof(Block, x1) == 0x20, "the EXE keeps the ends of its four views' blocks behind their starts");
+struct Marks { BYTE a[0xB0]; int32_t wide, high; BYTE wraps, b[3]; const BYTE (*tile)[5]; };   // of one style; tile: on, colour; column by column
+static_assert(offsetof(Marks, tile) == 0xBC, "marks of a style");
+
+bool MarksCode(const BYTE* at, DWORD& block)
+{
+	static const BYTE view[] = { 0x8B, 0x8C, 0x24, 0x10, 0x02, 0x00, 0x00, 0x8B, 0x34, 0xCD };
+	if (memcmp(at + 0x11, view, sizeof(view))) return false;
+	static const BYTE y1[] = { 0x8B, 0x14, 0xCD }, x0[] = { 0x8B, 0x04, 0xCD }, y0[] = { 0x8D, 0x0C, 0xCD };
+	if (memcmp(at + 0x1F, y1, 3) || memcmp(at + 0xCE, x0, 3) || memcmp(at + 0xE2, y0, 3)) return false;
+	block = Mem<DWORD>((uintptr_t)at + 0xD1);
+	return Mem<DWORD>((uintptr_t)at + 0xE5) == block + 4 && Mem<DWORD>((uintptr_t)at + 0x1B) == block + 0x20 &&
+		Mem<DWORD>((uintptr_t)at + 0x22) == block + 0x24 && block % 8 == 0;
+}
+float* WINAPI Translation(float* out, float x, float y, float z)
+{
+	static const BYTE* s_at;                             // where the call for the marks returns to
+	static DWORD s_block;
+	const BYTE* const at = (const BYTE*)_ReturnAddress();
+	const uintptr_t stack = (uintptr_t)_AddressOfReturnAddress() + 0x14;   // as the EXE has it once this returns
+	if (s.on && (!s_at || at == s_at)) __try
+	{
+		DWORD block;
+		if (!s_at && MarksCode(at, block)) { s_block = block; s_at = at; s.log("globe camera: outlines of tiles are drawn wherever they are"); }
+		DWORD& view = Mem<DWORD>(stack + 0x210);
+		const Marks& m = *Mem<const Marks*>(stack + 0x214);
+		const int w = GlobeNet::width(s.n), h = GlobeNet::height(s.n);
+		if (at == s_at && view < 4 && m.wide == w && m.high == h && m.tile)
+		{
+			alignas(8) static Block s_blocks[64];
+			static volatile LONG s_next;
+			Block& b = s_blocks[InterlockedIncrement(&s_next) & 63];
+			b.x0 = b.y0 = b.x1 = b.y1 = 0;
+			if (view == 0)
+			{
+				b.x0 = w; b.y0 = h;
+				const BYTE (*t)[5] = m.tile;
+				for (int i = 0; i < w; ++i)
+					for (int j = 0; j < h; ++j, ++t)
+						if ((*t)[0])
+						{
+							if (i < b.x0) b.x0 = i;
+							b.x1 = i + 1;
+							if (j < b.y0) b.y0 = j;
+							if (j >= b.y1) b.y1 = j + 1;
+						}
+			}
+			view = (DWORD)((intptr_t)((DWORD)&b - s_block) >> 3);
+		}
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) {}
+	return s_move(out, x, y, z);
+}
+
 }  // namespace
 
 using exe_import::FindSlot;
@@ -352,6 +417,13 @@ bool GlobeCam_Install(uintptr_t base, void (*log)(const char* fmt, ...))
 			if (Put(c, (DWORD)&LookAt)) s_lookAtSlot = c;
 			if (Put(o, (DWORD)&Ortho)) s_orthoSlot = o;
 		}
+		DWORD* const m = FindSlot(base, "d3dx9_", "D3DXMatrixTranslation");
+		if (m && *m)
+		{
+			s_move = (TranslationFn)*m;
+			if (Put(m, (DWORD)&Translation)) s_moveSlot = m;
+		}
+		if (!s_moveSlot) log("globe camera: LOUD: outlines of tiles end at the EXE's window of the flat map");
 		if (!s_lookAtSlot || !s_orthoSlot) log("globe camera: LOUD: the shadows of units and buildings stay without their place");
 		s_projectSlot = a;
 		s_lineSlot = b;
@@ -521,9 +593,10 @@ void GlobeCam_Uninstall()
 		if (s_lineSlot && *s_lineSlot == (DWORD)&Line) Put(s_lineSlot, (DWORD)s_line);
 		if (s_lookAtSlot && *s_lookAtSlot == (DWORD)&LookAt) Put(s_lookAtSlot, (DWORD)s_lookAt);
 		if (s_orthoSlot && *s_orthoSlot == (DWORD)&Ortho) Put(s_orthoSlot, (DWORD)s_ortho);
+		if (s_moveSlot && *s_moveSlot == (DWORD)&Translation) Put(s_moveSlot, (DWORD)s_move);
 	}
 	__except (EXCEPTION_EXECUTE_HANDLER) {}
-	s_projectSlot = s_lineSlot = s_lookAtSlot = s_orthoSlot = nullptr;
+	s_projectSlot = s_lineSlot = s_lookAtSlot = s_orthoSlot = s_moveSlot = nullptr;
 	s.on = false;
 }
 
