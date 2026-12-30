@@ -3545,9 +3545,9 @@ bool ParseHostConfig(const std::function<std::string(const char*)>& get, const s
 		return bad(g_models.cities ? "render_cities" : "render_landmarks", "1",
 		           "this program does not link the model module (server/src/render/landmarks/)");
 	// epic 0528, ticket 4852: render_farmfields and its keys (the block comment at g_farmfields)
-	// globe maps: 1 = the ground takes its light from the one sun every frame (c5r/globe/sunground.h), 2 = with deeper valleys, 0 = as painted
-	c5r::globe::sunOnGround(get("render_globe_sun") == "1" || get("render_globe_sun") == "2");
-	c5r::globe::sunDepth(get("render_globe_sun") == "2" ? 1.0f : 0.0f);
+	// globe maps: the ground takes its light from the one sun every frame (c5r/globe/sunground.h); 1 = as deep as the painted light, 0 = as painted
+	c5r::globe::sunOnGround(get("render_globe_sun") != "0");
+	c5r::globe::sunDepth(get("render_globe_sun") == "1" ? 0.0f : 1.0f);
 	g_farmfields = 0;
 	g_farmKeepTap = 0;
 	g_farmIdsWaitMs = 20000;
