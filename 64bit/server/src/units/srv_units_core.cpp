@@ -2853,7 +2853,10 @@ void UnitsCore::buildList(const CullCamera* cam, const c5r::heightfield::HeightG
 		}
 		const float grow = ov.scale > 1 ? ov.scale : 1.0f;   // issue 4981: a scaled unit's cull box grows with it
 		bool inCopy[3] = {false, !cull, false};
-		if(cull)
+		// a fight on a globe may take a unit far from its root: drawn wherever that is
+		if(cull && c5r::globe::on() && m_fightHeld.count(key))
+			inCopy[1] = true;
+		else if(cull)
 		{
 			float cx = rx, cy = ry;
 			const c5r::Status pc = hasRoot ? c5r::Status::Ok() : cu::plotCentre(*grid, px, py, cx, cy);

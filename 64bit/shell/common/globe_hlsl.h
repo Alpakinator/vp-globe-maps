@@ -67,8 +67,9 @@ float3 toSphere(float2 at, float N) { return toSphereOf(at, N, 0, false); }
 )";
 
 // Macros: V the program's outputs, POS its position; GROUND, MAXV; OVERLAY 1 for the overlay's target;
-// SCREEN 1 for draws that may be no part of the world; SINK 1 with GROUND for the ice; VEIL 1 with GROUND for large
-// triangles that are seen through (it needs V part(V a, V b, float t), the way from a to b).
+// SCREEN 1 for draws that may be no part of the world (MAXV 24, and V mixed(V, V, V, float3 weights));
+// SINK 1 with GROUND for the ice; VEIL 1 with GROUND for large triangles that are seen through (it needs
+// V part(V a, V b, float t), the way from a to b).
 static const char kMain[] = R"(
 struct O {
     V v;
@@ -154,6 +155,20 @@ P place(float4 clip, float strip, bool given, float down) {
 #endif
     return p;
 }
+
+#if SCREEN
+float3 flatly(float4 clip) { const float4 w = mul(clip, cUnproj); return w.xyz / w.w; }
+// a place at the way (to) from the sphere point on, whose east and north are x and y
+P beside(float3 on, float3 x, float3 y, float2 to, float height) {
+    P p;
+    const float l = length(to), t = l / cLatInt.w, k = cLatInt.w + height;
+    p.lat = 0;
+    p.front = 1;
+    p.on = l > 0 ? on * cos(t) + (x * to.x + y * to.y) / l * sin(t) : on;
+    p.pos = mul(float4(dot(p.on, cEast.xyz) * k, dot(p.on, cNorth.xyz) * k, dot(p.on, cUp.xyz) * k - cLatInt.w, 1), cProj);
+    return p;
+}
+#endif
 
 P place(float4 clip, float strip, bool given) { return place(clip, strip, given, 0); }
 
@@ -355,6 +370,45 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
             }
         }
         return;
+    }
+#endif
+#if SCREEN
+    // The EXE's particles are squares of two triangles, about the middle of either one's longest edge. One that reaches
+    // over a cut is laid whole about that middle, along the globe itself. So is a large one, in pieces: flat, the middle
+    // of a blast wave would be under the ground and only its corners would show. Large is what is wide along the ground.
+    // Narrow things keep their corners, which their neighbours share (the panels of the light over a selected unit).
+    {
+        const float N = cLatInt.z;
+        const float3 pa = flatly(i[0].POS), pb = flatly(i[1].POS), pc = flatly(i[2].POS);
+        const float ab = distance(pa, pb), bc = distance(pb, pc), ca = distance(pc, pa), l = max(ab, max(bc, ca));
+        const float2 mid = (ab == l ? pa.xy + pb.xy : bc == l ? pb.xy + pc.xy : pc.xy + pa.xy) / 2;
+        const float2 m = lattice(float3(mid, 0)), h = m.y > 1.5 * N ? m : float2(-m.x, 3 * N - m.y);
+        const float wide = ab == l ? distance(pa.xy, pb.xy) : bc == l ? distance(pb.xy, pc.xy) : distance(pc.xy, pa.xy);
+        const float tiles = wide * cLat.z, reach = 0.5 * tiles / 0.866;
+        const float up = h.y - 2 * N, k = floor((2 * h.x + h.y - 2 * N) / (2 * N));
+        const float room = min(h.x - k * N, (k + 3) * N - h.x - h.y);
+        const bool cut = up > -reach && (up < reach || room < reach), large = tiles > 1;
+        // A ship's wake is foam lying flat, which the EXE sows along the way since its last frame. Where the ship goes over a
+        // cut its place on the net jumps, and that row of foam lies in the empty wedge between two pieces of the net, where
+        // no tile reaches (an edge tile's corner does by 0.58): at no place of the globe. (Heights come back from the screen: 0.4.)
+        const float high = max(pa.z, max(pb.z, pc.z)) - min(pa.z, min(pb.z, pc.z));
+        if (up > 0 && room < -0.6 && high < 0.1 * wide + 0.4) return;
+        if (large || cut && tiles > 0.5) {
+            const float3 on = toSphereOf(m, N, 0, false), e = toSphereOf(m + float2(0.02, 0), N, 0, false);
+            const float3 x = normalize(e - on * dot(e, on)), y = cross(on, x);
+            const int n = large ? 4 : 1;
+            [loop] for (int r = 0; r < n; r++) {
+                [loop] for (int j = 0; j < 2 * r + 3; j++) {
+                    // down and up between the rows r and r + 1 below the first corner
+                    const int row = r + 1 - (j & 1), at = j / 2;
+                    const float3 w = float3(n - row, at, row - at) / n;
+                    const float3 p = pa * w.x + pb * w.y + pc * w.z;
+                    put(s, mixed(i[0], i[1], i[2], w), beside(on, x, y, p.xy - mid, p.z), 1, 0);
+                }
+                s.RestartStrip();
+            }
+            return;
+        }
     }
 #endif
     // A thing beside a cut may reach over the middle of the gap: it stays whole, on the side its middle is on.

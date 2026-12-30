@@ -52,6 +52,7 @@
 #include <string>
 #include <vector>
 
+#include "srv_fight_seam.h"    // 5978, globe maps
 #include "srv_units_core.h"
 #include "srv_units_fights.h"   // issue 4774
 #include "srv_units_queue.h"    // issue 4774
@@ -1250,8 +1251,10 @@ private:
 		uint64_t placedSeq = 0;    // the frame seq of its last placement (0: never)
 		bool walked = false;       // ticket 4742: a placement after the fight's end still moved a figure (residualWalks)
 		float seamX = NAN;         // ticket 5978: the attacker's centre, whose copy of the map the motion is in (NAN: no rule)
+		FightRoute way;            // globe maps: the ground the motion is on (null: the map's own)
 	};
-	void setMotion(int32_t player, int32_t id, std::shared_ptr<const c5r::unitanim::FightMotion> m, double t, bool ended, float seamX);
+	void setMotion(int32_t player, int32_t id, std::shared_ptr<const c5r::unitanim::FightMotion> m, double t, bool ended, float seamX,
+	               const FightRoute& way);
 	void dropMotion(int32_t player, int32_t id);
 	bool returningKey(int64_t key) const;
 	std::map<int64_t, Motion> m_motions;                         // issue 4724: per unit
