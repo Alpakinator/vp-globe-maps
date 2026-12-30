@@ -3967,7 +3967,7 @@
 			<Text>{1_Num}%</Text>
 		</Row>
 		<Row Tag="TXT_KEY_GLOBE_CAMERA_ROUND">
-			<Text>as round as the globe</Text>
+			<Text>off</Text>
 		</Row>
 		<Row Tag="TXT_KEY_GLOBE_CAMERA_FLATTER_TT">
 			<Text>How much flatter the ground around the camera lies when you are zoomed in. Zoomed out, the world is always the true globe.</Text>
