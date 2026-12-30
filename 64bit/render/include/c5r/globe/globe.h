@@ -20,6 +20,7 @@ namespace globe {
 // The globe's size as the game announced it: N of GP(N,0), 0 on a flat map. Any thread.
 void announce(int n, bool far = false);
 int announced();
+void flatter(double share);   // how much flatter the ground lies close up, 0 the true globe .. 1; from the next frame on
 bool announcedFar();   // the camera may go out until the whole globe is in view
 
 // The flat world's grid: plot rows of 64 samples with two rows of margin below the map.
@@ -40,17 +41,18 @@ struct Place {
 // One frame's globe under one flat camera.
 struct Frame {
     int n = 0;                       // 0: flat
-    double radius = 0;
+    double radius = 0;               // of the ball the ground lies on: the globe's, or a larger one close up (globe_flat.h)
+    double flat = 1;                 // an angle on the ball per one on the globe, from the middle of the view
     Place place;
     double tx = 0, ty = 0;           // the flat ground point at the middle of the view
     double q = 0, r = 0;             // the same as a lattice point
-    GlobeNet::Vec east, north, up;   // the sphere's axes there: x, y, z of the bent space
+    GlobeNet::Vec east, north, up;   // the globe's axes there: x, y, z of the bent space
     float viewProj[16] = {0};        // the scene's flat ViewProj, D3DX row vectors
     double proj[16] = {0};           // (x, y, z) from the touching point -> clip
     double unproj[16] = {0};         // its inverse
     double planes[6][4] = {{0}};     // the frustum in the same space, unit normals pointing in
     double eye[3] = {0, 0, 0};       // the camera in the same space
-    GlobeNet::Vec eyeDir;            // the sphere point under the camera
+    GlobeNet::Vec eyeDir;            // the direction of the camera from the middle of the ball
     double cosHorizon = -1;          // ground whose dot with eyeDir is below this is behind the globe
     double horizon = 0;              // the same as an angle
     double across = 0, along = 0;    // from flat units to boxHidden's squares
@@ -67,6 +69,8 @@ inline float hazeScale() { return on() ? 0.0f : 1.0f; }
 
 // The bent place of a flat world position, in world coordinates.
 void bend(double x, double y, double z, double out[3]);
+// The globe's own point of one of the ball the ground lies on.
+GlobeNet::Vec ofBall(const GlobeNet::Vec& p);
 // True when nothing in the box of flat ground can be seen.
 bool boxHidden(float x0, float x1, float y0, float y1, float z0, float z1);
 // True when none of the ground there runs on over a cut (Layer::Seam draws nothing of it).

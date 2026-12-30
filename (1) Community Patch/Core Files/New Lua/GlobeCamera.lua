@@ -1,5 +1,6 @@
 -- GlobeCamera.lua
--- A small panel for the camera on a globe: how steeply it looks down at the closest, the middle and the farthest zoom. It
+-- A small panel for the camera on a globe: how steeply it looks down at the closest, the middle and the farthest zoom, and
+-- how much flatter than the globe the ground lies close up. It
 -- opens from the list of overviews at the top right, changes the camera at once and keeps the angles for the next games.
 
 if not Map.IsGlobe or not Map.IsGlobe() or not Map.SetGlobeCamera then return; end
@@ -8,25 +9,25 @@ local LEAST, MOST = 40, 80;  -- the limits of the 64-bit patch (globe_angle.h)
 local SAVE_AFTER = 0.5;      -- seconds without a change
 
 local settings = Modding.OpenUserData("GlobeMaps", 1);
-local angles;                -- close, middle (0: halfway between the others), far: as the patch took them
+local angles;                -- close, middle (0: halfway between the others), far, flatter (0 to 100): as the patch took them
 local unsaved = nil;         -- seconds since the last change
 
 local function Round(x) return math.floor(x + 0.5); end
 
-local function Set(close, middle, far)
+local function Set(close, middle, far, flatter)
 	local now;
 	if close then
-		now = { Map.SetGlobeCamera(close, middle, far) };
+		now = { Map.SetGlobeCamera(close, middle, far, flatter) };
 	else
 		now = { Map.SetGlobeCamera() };
 	end
-	if #now == 3 then angles = now; end
+	if #now == 4 then angles = now; end
 end
 
 local function Load()
 	local close, middle, far = settings.GetValue("CameraClose"), settings.GetValue("CameraMiddle"), settings.GetValue("CameraFar");
 	if close and middle and far then
-		Set(close, middle, far);
+		Set(close, middle, far, settings.GetValue("GroundFlatter") or 0);
 	else
 		Set();
 	end
@@ -38,6 +39,7 @@ local function Save()
 	settings.SetValue("CameraClose", angles[1]);
 	settings.SetValue("CameraMiddle", angles[2]);
 	settings.SetValue("CameraFar", angles[3]);
+	settings.SetValue("GroundFlatter", angles[4]);
 end
 
 Load();
@@ -63,6 +65,10 @@ local function Show(held)
 		row.more:SetDisabled(angle >= MOST);
 	end
 	Controls.HalfwayButton:SetDisabled(angles[2] == 0);
+	Controls.FlatterValue:LocalizeAndSetText(angles[4] == 0 and "TXT_KEY_GLOBE_CAMERA_ROUND" or "TXT_KEY_GLOBE_CAMERA_FLATTER_BY", angles[4]);
+	if held ~= 4 then Controls.FlatterSlider:SetValue(angles[4] / 100); end
+	Controls.FlatterLess:SetDisabled(angles[4] <= 0);
+	Controls.FlatterMore:SetDisabled(angles[4] >= 100);
 end
 
 local function Change(i, angle, held)
@@ -70,7 +76,7 @@ local function Change(i, angle, held)
 	if angle == angles[i] then return; end
 	local new = { angles[1], angles[2], angles[3] };
 	new[i] = angle;
-	Set(new[1], new[2], new[3]);
+	Set(new[1], new[2], new[3], angles[4]);
 	unsaved = 0;
 	Show(held);
 end
@@ -82,8 +88,19 @@ for i, row in ipairs(rows) do
 	row.more:RegisterCallback(Mouse.eLClick, function() Change(i, math.floor(AngleOf(i)) + 1); end);
 end
 
+local function Flatten(flatter, held)
+	flatter = math.max(0, math.min(100, flatter));
+	if flatter == angles[4] then return; end
+	Set(angles[1], angles[2], angles[3], flatter);
+	unsaved = 0;
+	Show(held);
+end
+Controls.FlatterSlider:RegisterSliderCallback(function(value) Flatten(Round(value * 20) * 5, 4); end);
+Controls.FlatterLess:RegisterCallback(Mouse.eLClick, function() Flatten(angles[4] - 5); end);
+Controls.FlatterMore:RegisterCallback(Mouse.eLClick, function() Flatten(angles[4] + 5); end);
+
 Controls.HalfwayButton:RegisterCallback(Mouse.eLClick, function()
-	Set(angles[1], 0, angles[3]);
+	Set(angles[1], 0, angles[3], angles[4]);
 	unsaved = 0;
 	Show();
 end);

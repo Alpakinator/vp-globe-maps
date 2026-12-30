@@ -7,21 +7,23 @@
 #include <stdint.h>
 
 // Whole degrees from the ground: 45 is the game's own camera, 90 straight down. middle 0: halfway between the two others.
-struct GlobeAngles { int close, middle, far_; };
+// flatter: how much flatter the ground lies close up, in hundredths (globe_flat.h); 0 the true globe.
+struct GlobeAngles { int close, middle, far_, flatter; };
 
 static const int GLOBE_ANGLE_LEAST = 40, GLOBE_ANGLE_MOST = 80;
-static const GlobeAngles GLOBE_ANGLES_SUGGESTED = { 55, 0, 58 };
+static const GlobeAngles GLOBE_ANGLES_SUGGESTED = { 55, 0, 58, 0 };
 
 inline int GlobeAngle_Clamp(int a) { return a < GLOBE_ANGLE_LEAST ? GLOBE_ANGLE_LEAST : a > GLOBE_ANGLE_MOST ? GLOBE_ANGLE_MOST : a; }
 inline uint32_t GlobeAngles_Pack(const GlobeAngles& a)
 {
-	return (uint32_t)GlobeAngle_Clamp(a.close) | (a.middle ? (uint32_t)GlobeAngle_Clamp(a.middle) << 8 : 0u) | (uint32_t)GlobeAngle_Clamp(a.far_) << 16;
+	return (uint32_t)GlobeAngle_Clamp(a.close) | (a.middle ? (uint32_t)GlobeAngle_Clamp(a.middle) << 8 : 0u) | (uint32_t)GlobeAngle_Clamp(a.far_) << 16 |
+	       (uint32_t)(a.flatter < 0 ? 0 : a.flatter > 100 ? 100 : a.flatter) << 24;
 }
 // 0, nothing said yet: the suggestion
 inline GlobeAngles GlobeAngles_Unpack(uint32_t w)
 {
 	if (!w) return GLOBE_ANGLES_SUGGESTED;
-	const GlobeAngles a = { (int)(w & 255), (int)(w >> 8 & 255), (int)(w >> 16 & 255) };
+	const GlobeAngles a = { (int)(w & 255), (int)(w >> 8 & 255), (int)(w >> 16 & 255), (int)(w >> 24) };
 	return a;
 }
 

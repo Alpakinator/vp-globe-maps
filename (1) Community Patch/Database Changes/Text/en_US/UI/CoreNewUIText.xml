@@ -3960,6 +3960,18 @@
 		<Row Tag="TXT_KEY_GLOBE_CAMERA_ANGLE_HALFWAY">
 			<Text>{1_Num: number #.#}° (halfway)</Text>
 		</Row>
+		<Row Tag="TXT_KEY_GLOBE_CAMERA_FLATTER">
+			<Text>Flatter ground close up</Text>
+		</Row>
+		<Row Tag="TXT_KEY_GLOBE_CAMERA_FLATTER_BY">
+			<Text>{1_Num}%</Text>
+		</Row>
+		<Row Tag="TXT_KEY_GLOBE_CAMERA_ROUND">
+			<Text>as round as the globe</Text>
+		</Row>
+		<Row Tag="TXT_KEY_GLOBE_CAMERA_FLATTER_TT">
+			<Text>How much flatter the ground around the camera lies when you are zoomed in. Zoomed out, the world is always the true globe.</Text>
+		</Row>
 		<Row Tag="TXT_KEY_GLOBE_CAMERA_NOW">
 			<Text>Now: {1_Num: number #.0}° at {2_Num}% zoomed out</Text>
 		</Row>
@@ -3970,7 +3982,7 @@
 			<Text>Suggested</Text>
 		</Row>
 		<Row Tag="TXT_KEY_GLOBE_CAMERA_RESET_TT">
-			<Text>Back to the suggested angles.</Text>
+			<Text>Back to the suggested angles and the true globe.</Text>
 		</Row>
 		<Row Tag="TXT_KEY_GLOBE_CAMERA_HALFWAY">
 			<Text>Halfway</Text>

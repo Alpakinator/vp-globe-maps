@@ -642,7 +642,8 @@ struct VPShellOverlayTap   // in the main section at VPSHELL_OVERLAYTAP_OFFSET (
 
 // Globe maps: the overlay of a slot is not the flat window of overlayProj[0] but the ground as
 // the camera sees it (globe_overlay.h). Then overlayProj[2] takes a point of the unit sphere to that picture's clip space and
-// overlayProj[3] holds VPSHELL_OVERLAY_GLOBE, n, 0, 0, and the sphere point under the camera with the horizon's cosine.
+// overlayProj[3] holds VPSHELL_OVERLAY_GLOBE, n, 0, 0, and the sphere point under the camera with the horizon's cosine,
+// and the globe's point in the middle of the view with GlobeOverlayWindow::up's fourth number.
 #define VPSHELL_OVERLAY_GLOBE 71421.0f
 #define VPSHELL_GLOBE_FAR 0x10000u   // the camera may go out until the whole globe is in view
 

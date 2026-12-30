@@ -1019,9 +1019,9 @@ void CameraOutline(const c5r::globe::Frame& f, std::vector<GlobeNet::Vec>* out)
 				for(int j = 0; j < 3; ++j)
 					s[j] = c * E[j] / e + q * u[j] / m;
 			}
-			out->push_back(GlobeNet::vec(s[0] * f.east.x + s[1] * f.north.x + s[2] * f.up.x,
-			                             s[0] * f.east.y + s[1] * f.north.y + s[2] * f.up.y,
-			                             s[0] * f.east.z + s[1] * f.north.z + s[2] * f.up.z));
+			out->push_back(c5r::globe::ofBall(GlobeNet::vec(s[0] * f.east.x + s[1] * f.north.x + s[2] * f.up.x,
+			                                                s[0] * f.east.y + s[1] * f.north.y + s[2] * f.up.y,
+			                                                s[0] * f.east.z + s[1] * f.north.z + s[2] * f.up.z)));
 		}
 }
 }

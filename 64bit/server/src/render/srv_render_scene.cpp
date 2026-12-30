@@ -1729,6 +1729,7 @@ c5r::Status Scene::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, I
 				groundMarks.picture = m_ovlFrame.srv;
 				memcpy(groundMarks.sphere, m_ovlFrame.overlayProj[2], sizeof(groundMarks.sphere));
 				memcpy(groundMarks.eye, gm + 4, sizeof(groundMarks.eye));
+				memcpy(groundMarks.up, gm + 8, sizeof(groundMarks.up));
 				groundMarks.waterZ = m_haveGrid ? m_grid.waterZ : 0;
 				op.overlay.srv = nullptr;   // laid on the ground after the water, not through the terrain's own uv
 				if(m_ovlResample.srv())
@@ -4802,6 +4803,7 @@ void Scene::globeFrame(const SceneFrame& f)
 	if(m_hdr)
 	{
 		m_hdr->globeAngles = s_globeAngles.load();
+		c5r::globe::flatter(GlobeAngles_Unpack(m_hdr->globeAngles).flatter / 100.0);
 		s_globeLook.store(m_hdr->globeLook);
 		m_hdr->globe = static_cast<uint32_t>(c5r::globe::announced()) | (c5r::globe::announcedFar() ? VPSHELL_GLOBE_FAR : 0u);   // the compositor moves the camera on the globe
 	}

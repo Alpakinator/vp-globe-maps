@@ -30,7 +30,7 @@ const char kHead[] = R"(
 cbuffer Sun : register(b0) {
     row_major float4x4 cUnproj;     // clip -> offset from the touching point, height, 1
     float4 cEye;                    // the camera there; w the globe's radius
-    float4 cEast, cNorth, cUp;      // the globe's axes there
+    float4 cEast, cNorth, cUp;      // the globe's axes there; cEast.w the ball's radius, cUp.w an angle on the globe per one on it (globe_flat.h)
     float4 cScreen;                 // 2/w, 2/h; z 1 with the fog; w how much deeper than the game paints (0: as it paints)
     float4 cNet;                    // N, the margin's rows, world units of the height 1, the shadow's first step up
     float4 cSun;                    // to the sun in the middle of the view; w the rise per world unit
@@ -147,8 +147,8 @@ float4 ps(float4 pos : SV_Position) : SV_Target {
     if (depth >= 1) discard;
     const float N = cNet.x;
     const float4 h = mul(float4(pos.x * cScreen.x - 1, 1 - pos.y * cScreen.y, depth, 1), cUnproj);
-    const float3 l = normalize(h.xyz / h.w + float3(0, 0, cEye.w));
-    const float3 on = l.x * cEast.xyz + l.y * cNorth.xyz + l.z * cUp.xyz;
+    const float3 l = normalize(h.xyz / h.w + float3(0, 0, cEast.w));
+    const float3 on = turned(l.x * cEast.xyz + l.y * cNorth.xyz + l.z * cUp.xyz, cUp.xyz, cUp.w);
     const float2 cell = latticeOf(on, N);
 
     const float2 p = sampleAt(cell);
@@ -521,10 +521,12 @@ struct GroundSun::Impl {
             Constants c = {};
             for (int i = 0; i < 16; ++i) c.unproj[i] = static_cast<float>(f.unproj[i]);
             for (int i = 0; i < 3; ++i) c.eye[i] = static_cast<float>(f.eye[i]);
-            c.eye[3] = static_cast<float>(f.radius);
+            c.eye[3] = static_cast<float>(f.radius * f.flat);
             put(c.east, f.east);
             put(c.north, f.north);
             put(c.up, f.up);
+            c.east[3] = static_cast<float>(f.radius);
+            c.up[3] = static_cast<float>(1 / f.flat);
             c.screen[0] = 2.0f / static_cast<float>(w);
             c.screen[1] = 2.0f / static_cast<float>(h);
             c.screen[3] = s_deep;

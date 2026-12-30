@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "../common/globe_flat.h"
 #include "../common/globe_hlsl.h"
 #include "../../../CvGameCoreDLL_Expansion2/CvGlobeNet.h"
 #include "overlay_tap.h"
@@ -177,7 +178,7 @@ void GridParts(const GlobeOverlayWindow& w, Constants& k, const Rect& has, doubl
 				{
 					const double x = x0 + (i + u / (nx - 1.0)) * W, y = y0 + (j + v / (ny - 1.0)) * H, r = w.r + y / row;
 					if (r < -0.5 || r > 3 * w.n + 0.5) continue;
-					const Vec s = GlobeNet::toSphere(w.n, w.q + x / col - 0.5 * y / row, r);
+					const Vec s = GlobeFlat_Turned(GlobeNet::toSphere(w.n, w.q + x / col - 0.5 * y / row, r), GlobeNet::vec(w.up[0], w.up[1], w.up[2]), w.up[3]);
 					const double at[4] = { s.x, s.y, s.z, 1 };
 					if (at[0] * w.eye[0] + at[1] * w.eye[1] + at[2] * w.eye[2] < w.eye[3] - 0.1) continue;
 					double c[4] = {};
@@ -199,7 +200,7 @@ void GlobeOverlay_SetFrame(ID3D11Device* dev, const GlobeOverlayWindow& w, doubl
 	Constants c = {};
 	memcpy(c.east, w.east, 12);
 	memcpy(c.north, w.north, 12);
-	memcpy(c.up, w.up, 12);
+	memcpy(c.up, w.up, 16);
 	memcpy(c.eyeDir, w.eye, 16);
 	memcpy(c.proj, w.proj, 64);
 	int q = w.q % (5 * w.n);
@@ -208,7 +209,7 @@ void GlobeOverlay_SetFrame(ID3D11Device* dev, const GlobeOverlayWindow& w, doubl
 	c.touch[2] = (float)(w.q - q);
 	c.latInt[1] = (float)w.r;
 	c.latInt[2] = (float)w.n;
-	c.latInt[3] = (float)GlobeNet::radius(w.n);
+	c.latInt[3] = (float)(GlobeNet::radius(w.n) / w.up[3]);
 	c.lat[2] = (float)perX;
 	c.lat[3] = (float)perY;
 	AcquireSRWLockExclusive(&s_lock);

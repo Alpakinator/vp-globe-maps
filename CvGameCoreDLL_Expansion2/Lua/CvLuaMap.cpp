@@ -377,9 +377,10 @@ static unsigned int GlobeCameraCall(int iWhat, unsigned int uiValue)
 	return s_pfn ? s_pfn(iWhat, uiValue) : 0;
 }
 //------------------------------------------------------------------------------
-// Map.SetGlobeCamera(close, middle, far) -> close, middle, far: how steeply the camera looks down on a globe at the closest,
+// Map.SetGlobeCamera(close, middle, far, flatter) -> close, middle, far, flatter: how steeply the camera looks down on a globe at the closest,
 // the middle and the farthest zoom, in whole degrees; middle 0: halfway between the others. Without arguments: the suggested
-// angles. Returns the angles in force; nothing where the host has no such camera. For this player's view only.
+// angles. flatter: how much flatter than the globe the ground lies close up, 0 (as the globe) to 100. Returns what is in
+// force; nothing where the host has no such camera. For this player's view only.
 int CvLuaMap::lSetGlobeCamera(lua_State* L)
 {
 	unsigned int uiAngles = 0;
@@ -387,7 +388,7 @@ int CvLuaMap::lSetGlobeCamera(lua_State* L)
 	{
 		// a byte each; the server holds them to its limits
 		const int iClose = range(luaL_checkint(L, 1), 1, 90), iMiddle = range(luaL_checkint(L, 2), 0, 90), iFar = range(luaL_checkint(L, 3), 1, 90);
-		uiAngles = (unsigned int)(iClose | iMiddle << 8 | iFar << 16);
+		uiAngles = (unsigned int)(iClose | iMiddle << 8 | iFar << 16) | (unsigned int)range(luaL_optint(L, 4, 0), 0, 100) << 24;
 	}
 	uiAngles = GlobeCameraCall(0, uiAngles);
 	if (uiAngles == 0)
@@ -395,7 +396,8 @@ int CvLuaMap::lSetGlobeCamera(lua_State* L)
 	lua_pushinteger(L, uiAngles & 255);
 	lua_pushinteger(L, uiAngles >> 8 & 255);
 	lua_pushinteger(L, uiAngles >> 16 & 255);
-	return 3;
+	lua_pushinteger(L, uiAngles >> 24);
+	return 4;
 }
 //------------------------------------------------------------------------------
 // Map.GetGlobeCamera() -> the angle the camera has now, in degrees, and its zoom: 0 the closest, 1 the farthest, more on the
