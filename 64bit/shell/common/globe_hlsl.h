@@ -390,9 +390,9 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
         const bool cut = up > -reach && (up < reach || room < reach), large = tiles > 1;
         // A ship's wake is foam lying flat, which the EXE sows along the way since its last frame. Where the ship goes over a
         // cut its place on the net jumps, and that row of foam lies in the empty wedge between two pieces of the net, where
-        // no tile reaches (an edge tile's corner does by 0.58): at no place of the globe.
+        // no tile reaches (an edge tile's corner does by 0.58): at no place of the globe. (Heights come back from the screen: 0.4.)
         const float high = max(pa.z, max(pb.z, pc.z)) - min(pa.z, min(pb.z, pc.z));
-        if (up > 0 && room < -0.6 && high < 0.02 * wide) return;
+        if (up > 0 && room < -0.6 && high < 0.1 * wide + 0.4) return;
         if (large || cut && tiles > 0.5) {
             const float3 on = toSphereOf(m, N, 0, false), e = toSphereOf(m + float2(0.02, 0), N, 0, false);
             const float3 x = normalize(e - on * dot(e, on)), y = cross(on, x);
