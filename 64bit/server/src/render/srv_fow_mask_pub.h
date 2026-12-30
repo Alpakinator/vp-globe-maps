@@ -23,6 +23,7 @@ struct FowMaskPubInput
 	uint32_t numViews = 0;                                 // the pair the mask was built with
 	float overlayProj[VPSHELL_FOWMASK_MAX_VIEWS][16] = {};
 	uint32_t pairGeneration = 0;
+	bool steady = false;             // a globe's mask: one window for all frames, new only when a plot's state is
 	uint64_t pairPresentCount = 0;
 	uint32_t fogGeneration = 0;
 	float fowAnim[4] = {0, 0, 0, 0};

@@ -52,6 +52,8 @@ struct Frame {
     double eye[3] = {0, 0, 0};       // the camera in the same space
     GlobeNet::Vec eyeDir;            // the sphere point under the camera
     double cosHorizon = -1;          // ground whose dot with eyeDir is below this is behind the globe
+    double horizon = 0;              // the same as an angle
+    double across = 0, along = 0;    // from flat units to boxHidden's squares
 };
 
 // Takes the view for the calls below. Called by the scene before anything is culled for a frame; a flat map, or a grid

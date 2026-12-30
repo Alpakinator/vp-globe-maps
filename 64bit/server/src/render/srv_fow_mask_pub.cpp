@@ -328,8 +328,25 @@ void FowMaskPublisher::frame(ID3D11DeviceContext* ctx, uint32_t exePid, ID3D11Te
 		frame(ctx, exePid, mask, true, in);
 		return;
 	}
+	// a consumer that passed over the newest mask (built before its map load) asks for one more
+	if(m_sec->wanted == VPSHELL_FOWMASK_AGAIN)
+	{
+		InterlockedCompareExchange((volatile LONG*)&m_sec->wanted, 1, VPSHELL_FOWMASK_AGAIN);
+		newMask = newMask || in.steady;
+	}
 	if(!newMask && !m_pending && m_newest != VPSHELL_FOWMASK_NONE)
+	{
+		if(in.steady && m_inflight < 0)   // a globe's mask is seldom new: its clouds move on all the same
+		{
+			VPShellFowMaskSlot* m = VPSHELL_FOWMASK_SLOT(m_sec, m_newest);
+			InterlockedIncrement((volatile LONG*)&m->seq);
+			MemoryBarrier();
+			memcpy(m->fowAnim, in.fowAnim, sizeof(m->fowAnim));
+			MemoryBarrier();
+			InterlockedIncrement((volatile LONG*)&m->seq);
+		}
 		return;
+	}
 	if(m_inflight >= 0)
 	{
 		// the previous copy has not signalled yet: this mask goes at the next frame (the newer one then)

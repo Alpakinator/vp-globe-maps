@@ -1803,6 +1803,8 @@ private:
 				return;
 			if(m_frameTapIds.count(id) || m_frameKeptIds.count(id))
 				return;
+			if(c5r::globe::on() && c5r::globe::boxHidden(o.x - 110, o.x + 110, o.y - 110, o.y + 110, -20, 160))
+				return;   // left out on purpose
 			const float* m = m_frameVp;
 			const float cx = o.x * m[0] + o.y * m[4] + o.z * m[8] + m[12];
 			const float cy = o.x * m[1] + o.y * m[5] + o.z * m[9] + m[13];
@@ -2061,16 +2063,6 @@ private:
 		if(keptIds)
 			for(const Keep::Entry* e : sel)
 				keptIds->insert(e->id);
-		// globe maps: the box of the ground in view is the whole map there, so what cannot be seen is left out here (a wonder's
-		// model stands on up to seven plots)
-		if(c5r::globe::on())
-		{
-			sel.erase(std::remove_if(sel.begin(), sel.end(), [](const Keep::Entry* e) {
-				return c5r::globe::boxHidden(e->x - 110, e->x + 110, e->y - 110, e->y + 110, -20, 160);
-			}), sel.end());
-			if(sel.empty())
-				return 0;
-		}
 		ps.kept.frameSeq = m_scene.frameSeq;
 		ps.kept.targets = m_scene.targets;
 		std::unordered_map<const ConstBlock*, uint32_t> consts;

@@ -120,11 +120,11 @@ const uint32_t kCullCbBytes = 1536;                     // FOWDrawMask's own buf
 // FOWBaseLayer's own buffer (fog-of-war.md 3.5) [C, L]: WVP[24] at 0x000, World[24] at 0x600, OverlayProj at 0xC00, the
 // plane's FOWAnim at 0xC40. FOWDrawMask pass 3 reads WVP[24] at 0x000.
 // The planes on a globe: the same quads, but the cloud pictures are laid on the sphere from its three axes, so that they
-// run on across the net's edges and over the poles. Row 197 is ours: the lattice place of world (0, 0) and its scale.
+// run on across the net's edges and over the poles. cPlace: the lattice place of world (0, 0) and its scale. The squares
+// come as instances, one draw a plane: a globe shows thousands of them at once.
 const char kGlobeHlsl[] = R"(
 cbuffer Cloud : register(b0) {
-    row_major float4x4 cWvp[24];
-    row_major float4x4 cWorld[24];
+    float4 cHalf;    // half a square's sides
     row_major float4x4 cOverlay;
     float4 cAnim;
     float4 cPlace;   // x, y scale; x, y offset
@@ -133,10 +133,9 @@ cbuffer Cloud : register(b0) {
     row_major float4x4 cViewProj;
 };
 struct V { float4 pos : SV_Position; float2 lat : TEXCOORD0; float2 uv : TEXCOORD1; };
-V vs(float3 p : POSITION, float3 n : NORMAL) {
-    const uint slot = (uint)(n.z + 0.5);
+V vs(float3 p : POSITION, float2 middle : SQUARE) {
     V v;
-    float4 at = mul(float4(p, 1), cWorld[slot]);
+    float4 at = float4(p.xy * cHalf.xy + middle, cGlobe.w, 1);
     // neighbours get a corner they share from the same numbers: no pinholes between them
     at.xy = (round((at.xy * cPlace.xy + cPlace.zw) * 2) * 0.5 - cPlace.zw) / cPlace.xy;
     v.pos = mul(at, cViewProj);
@@ -170,7 +169,10 @@ float4 ps(V v) : SV_Target {
     return float4(c.rgb, m * a);
 }
 )";
-const uint32_t kOffPlace = 0xC50;
+struct GlobeCb {
+    float half[4], overlay[16], anim[4], place[4], globe[4], eye[4], viewProj[16];
+};
+static_assert(sizeof(GlobeCb) % 16 == 0, "constant buffer rows");
 
 const uint32_t kOffWorld = 0x600, kOffOverlay = 0xC00, kOffAnim = 0xC40;
 
@@ -255,6 +257,11 @@ struct CloudRenderer::Impl {
     ID3D11PixelShader* psBase = nullptr;
     ID3D11VertexShader* vsGlobe = nullptr;
     ID3D11PixelShader* psGlobe = nullptr;
+    ID3D11InputLayout* layoutGlobe = nullptr;
+    ID3D11Buffer* cbGlobe = nullptr;
+    ID3D11Buffer* vbSquares = nullptr;
+    uint32_t squaresRoom = 0;
+    std::vector<float> squares;                // the middles of the squares to draw, x and y each
     bool globeTried = false;
     void buildGlobe()
     {
@@ -266,6 +273,10 @@ struct CloudRenderer::Impl {
             SUCCEEDED(D3DCompile(src.data(), src.size(), "globe_cloud.hlsl", nullptr, nullptr, "ps", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &q, nullptr))) {
             dev->CreateVertexShader(v->GetBufferPointer(), v->GetBufferSize(), nullptr, &vsGlobe);
             dev->CreatePixelShader(q->GetBufferPointer(), q->GetBufferSize(), nullptr, &psGlobe);
+            const D3D11_INPUT_ELEMENT_DESC el[2] = {{"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
+                                                    {"SQUARE", 0, DXGI_FORMAT_R32G32_FLOAT, 1, 0, D3D11_INPUT_PER_INSTANCE_DATA, 1}};
+            dev->CreateInputLayout(el, 2, v->GetBufferPointer(), v->GetBufferSize(), &layoutGlobe);
+            makeDynamicCb(sizeof(GlobeCb), &cbGlobe);
         }
         rel(v);
         rel(q);
@@ -286,13 +297,15 @@ struct CloudRenderer::Impl {
     ID3D11SamplerState* sampler = nullptr;
     ID3D11ShaderResourceView* cloud[3] = {};   // plane order: _02, _03, _01
     std::vector<uint8_t> flags;                // cull flags of the last draw
+    std::vector<PlotState> flagsOf;            // the states and the map's width they were made from
+    uint32_t flagsW = 0;
     std::vector<float> cullWorld;              // per view: the culled quads' world matrices (16 floats each)
 
     ~Impl()
     {
         rel(vsBase); rel(psBase); rel(vsGlobe); rel(psGlobe); rel(vsCull); rel(psCull); rel(layoutBase); rel(layoutCull);
         rel(vb); rel(ib); rel(cbBase); rel(cbCull); rel(blendCull); rel(blendPlane); rel(depthCull); rel(depthPlane);
-        rel(raster); rel(sampler);
+        rel(raster); rel(sampler); rel(layoutGlobe); rel(cbGlobe); rel(vbSquares);
         for (auto*& c : cloud) rel(c);
         rel(dev);
     }
@@ -307,6 +320,8 @@ struct CloudRenderer::Impl {
         return hrOk(dev->CreateBuffer(&d, nullptr, out), "CreateBuffer (constant)");
     }
 
+    Status drawGlobe(ID3D11DeviceContext* ctx, const CloudInput& in, int W, int H, uint32_t& draws, CloudStats* stats);
+
     Status upload(ID3D11DeviceContext* ctx, ID3D11Buffer* b, const uint8_t* bytes, uint32_t n)
     {
         D3D11_MAPPED_SUBRESOURCE m = {};
@@ -316,6 +331,101 @@ struct CloudRenderer::Impl {
         return Status::Ok();
     }
 };
+
+// The three planes on a globe. No square is drawn where nothing near is unexplored: the mask is empty there, as it is for
+// stock, which cuts its planes by the same flags.
+Status CloudRenderer::Impl::drawGlobe(ID3D11DeviceContext* ctx, const CloudInput& in, int W, int H, uint32_t& draws, CloudStats* stats)
+{
+    const CloudWorld& w = in.world;
+    const float hx = w.sx * kHalf, hy = w.sy * kHalf;
+    const auto middleX = [&](int bx) { return (static_cast<float>(bx * 64) * w.sx + hx) + w.minX; };
+    const auto middleY = [&](int by) { return (static_cast<float>(by * 64) * w.sy + hy) + w.minY; };
+    // The ground's rows begin two plots below the map's, and an odd row stands half a plot to the east: a square lies on
+    // plots of two rows and two columns.
+    const auto clear = [&](int bx, int by) {
+        if (by < 2 || by - 1 >= H) return false;
+        const uint8_t* a = &flags[static_cast<size_t>(by - 2) * W];
+        const int before = bx > 0 ? bx - 1 : W - 1;
+        return a[before] && a[bx] && a[W + before] && a[W + bx];
+    };
+    squares.clear();
+    const int kGroup = 8;
+    for (int gx = 0; gx < W; gx += kGroup)
+        for (int gy = -1; gy < H + 1; gy += kGroup) {
+            const int ex = std::min(W, gx + kGroup), ey = std::min(H + 1, gy + kGroup);
+            if (globe::boxHidden(middleX(gx) - 32, middleX(ex - 1) + 32, middleY(gy) - 32, middleY(ey - 1) + 32, 0, kPlaneHeight[2])) continue;
+            for (int bx = gx; bx < ex; ++bx)
+                for (int by = gy; by < ey; ++by) {
+                    if (clear(bx, by)) continue;
+                    const float cx = middleX(bx), cy = middleY(by);
+                    if (globe::boxHidden(cx - 32, cx + 32, cy - 32, cy + 32, 0, kPlaneHeight[2])) continue;
+                    squares.push_back(cx);
+                    squares.push_back(cy);
+                }
+        }
+    const uint32_t n = static_cast<uint32_t>(squares.size() / 2);
+    if (!n) return Status::Ok();
+    if (n > squaresRoom) {
+        rel(vbSquares);
+        squaresRoom = 0;
+        D3D11_BUFFER_DESC d = {};
+        d.ByteWidth = (n + n / 4 + 256) * 8;
+        d.Usage = D3D11_USAGE_DYNAMIC;
+        d.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+        d.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        C5R_TRY(hrOk(dev->CreateBuffer(&d, nullptr, &vbSquares), "CreateBuffer (the globe's clouds)"));
+        squaresRoom = d.ByteWidth / 8;
+    }
+    C5R_TRY(upload(ctx, vbSquares, reinterpret_cast<const uint8_t*>(squares.data()), n * 8));
+
+    const globe::Frame& f = globe::frame();
+    const globe::Place& at = f.place;
+    const auto eye = [&f](double e, double o, double u) { return static_cast<float>(e * f.eye[0] + o * f.eye[1] + u * (f.eye[2] + f.radius)); };
+    ID3D11Buffer* vbs[2] = {vb, vbSquares};
+    const UINT strides[2] = {32, 8}, offsets[2] = {0, 0};
+    ctx->IASetInputLayout(layoutGlobe);
+    ctx->IASetVertexBuffers(0, 2, vbs, strides, offsets);
+    ctx->VSSetShader(vsGlobe, nullptr, 0);
+    ctx->PSSetShader(psGlobe, nullptr, 0);
+    ctx->VSSetConstantBuffers(0, 1, &cbGlobe);
+    ctx->PSSetConstantBuffers(0, 1, &cbGlobe);
+    const float blendFactor[4] = {0, 0, 0, 0};
+    for (int plane = 0; plane < 3; ++plane) {
+        ID3D11ShaderResourceView* srv[2] = {cloud[plane], in.mask};
+        ctx->PSSetShaderResources(0, 2, srv);
+        const float s = kPlaneAnimScale[plane];
+        for (uint32_t v = 0; v < in.geometry.numViews; ++v) {
+            GlobeCb cb = {{hx, hy, 0, 0},
+                          {0},
+                          {in.fowAnim[0], in.fowAnim[1], in.fowAnim[2] * s, in.fowAnim[3] * s},
+                          {static_cast<float>(1 / (64 * at.sx)), static_cast<float>(1 / (64 * at.sy)),
+                           static_cast<float>((at.ox / at.sx - 32) / 64 - GlobeNet::MARGIN * 0.5),
+                           static_cast<float>((at.oy / at.sy - 128) / 64) - GlobeNet::MARGIN},
+                          {static_cast<float>(f.n), static_cast<float>(f.radius),
+                           static_cast<float>(std::sqrt(2 * kPlaneHeight[plane] / f.radius)), kPlaneHeight[plane]},
+                          {eye(f.east.x, f.north.x, f.up.x), eye(f.east.y, f.north.y, f.up.y), eye(f.east.z, f.north.z, f.up.z), 0},
+                          {0}};
+            std::memcpy(cb.overlay, in.geometry.views[v].overlayProj, 64);
+            std::memcpy(cb.viewProj, in.geometry.views[v].viewProj, 64);
+            C5R_TRY(upload(ctx, cbGlobe, reinterpret_cast<const uint8_t*>(&cb), sizeof cb));
+            ctx->DrawIndexedInstanced(6, n, 0, 0, 0);
+            ++draws;
+            if (stats) stats->planeQuads[plane] += n;
+            if (plane) continue;
+            cb.eye[3] = 1;
+            C5R_TRY(upload(ctx, cbGlobe, reinterpret_cast<const uint8_t*>(&cb), sizeof cb));
+            ctx->OMSetBlendState(blendCull, blendFactor, 0xFFFFFFFFu);
+            ctx->OMSetDepthStencilState(depthCull, 0);
+            ctx->DrawIndexedInstanced(6, n, 0, 0, 0);
+            ++draws;
+            ctx->OMSetBlendState(blendPlane, blendFactor, 0xFFFFFFFFu);
+            ctx->OMSetDepthStencilState(depthPlane, 0);
+        }
+    }
+    ID3D11Buffer* none[2] = {nullptr, nullptr};
+    ctx->IASetVertexBuffers(0, 2, none, strides, offsets);
+    return Status::Ok();
+}
 
 CloudRenderer::~CloudRenderer() { delete m_impl; }
 
@@ -483,7 +593,15 @@ Status CloudRenderer::draw(ID3D11DeviceContext* ctx, const CloudInput& in, Cloud
         if (!finiteN(g.views[v].viewProj, 16) || !finiteN(g.views[v].overlayProj, 16))
             return Status::fail(Err::BadLayout, "CloudRenderer::draw: a matrix of view " + std::to_string(v) + " not finite");
 
-    C5R_TRY(cullFlags(g.map, p->flags));
+    {   // the flags only change with the states
+        const size_t plots = static_cast<size_t>(g.map.width) * g.map.height;
+        if (p->flagsW != g.map.width || p->flagsOf.size() != plots || std::memcmp(p->flagsOf.data(), g.map.states, plots * sizeof(PlotState)) != 0) {
+            p->flagsW = 0;
+            C5R_TRY(cullFlags(g.map, p->flags));
+            p->flagsOf.assign(g.map.states, g.map.states + plots);
+            p->flagsW = g.map.width;
+        }
+    }
     const CloudWorld& w = in.world;
     const int W = static_cast<int>(g.map.width), H = static_cast<int>(g.map.height);
 
@@ -513,10 +631,11 @@ Status CloudRenderer::draw(ID3D11DeviceContext* ctx, const CloudInput& in, Cloud
             x0 = vw.x0; x1 = vw.x1 + 1; y0 = vw.y0; y1 = vw.y1 + 2;   // stock's loop over the same globals
         }
         uint32_t n = 0;
+        if (globe::on()) x1 = x0;   // on a globe their depth would not bend
         for (int gx = x0; gx < x1; ++gx)
             for (int gy = y0; gy < y1; ++gy) {
                 if (gx < 0 || gx >= W || gy < 0 || gy >= H) continue;
-                if (globe::on() || !p->flags[static_cast<size_t>(gy) * W + gx]) continue;   // on a globe their depth would not bend
+                if (!p->flags[static_cast<size_t>(gy) * W + gx]) continue;
                 float hw[2];
                 hexToWorldXY(w, gx, gy, hw);
                 const float cx = w.sx * kHalf + hw[0];
@@ -586,10 +705,12 @@ Status CloudRenderer::draw(ID3D11DeviceContext* ctx, const CloudInput& in, Cloud
         ctx->IASetInputLayout(p->layoutBase);
         const bool round = globe::on();
         if (round) p->buildGlobe();
-        const bool own = round && p->vsGlobe && p->psGlobe;
+        const bool own = round && p->vsGlobe && p->psGlobe && p->layoutGlobe && p->cbGlobe;
         globe::LayerScope layer(own ? globe::Layer::Veil : globe::Layer::Ground);
-        ctx->VSSetShader(own ? p->vsGlobe : p->vsBase, nullptr, 0);
-        ctx->PSSetShader(own ? p->psGlobe : p->psBase, nullptr, 0);
+        if (!own) {
+            ctx->VSSetShader(p->vsBase, nullptr, 0);
+            ctx->PSSetShader(p->psBase, nullptr, 0);
+        }
         ctx->VSSetConstantBuffers(0, 1, &p->cbBase);
         ctx->PSSetConstantBuffers(0, 1, &p->cbBase);
         const float blendFactor[4] = {0, 0, 0, 0};
@@ -597,8 +718,9 @@ Status CloudRenderer::draw(ID3D11DeviceContext* ctx, const CloudInput& in, Cloud
         ctx->OMSetDepthStencilState(p->depthPlane, 0);
         ID3D11SamplerState* samp[2] = {p->sampler, p->sampler};
         ctx->PSSetSamplers(0, 2, samp);
+        if (own) C5R_TRY(p->drawGlobe(ctx, in, W, H, draws, stats));
         std::vector<uint8_t> cb(kBaseCbBytes, 0);
-        for (int plane = 0; plane < 3; ++plane) {
+        for (int plane = 0; plane < 3 && !own; ++plane) {
             ID3D11ShaderResourceView* srv[2] = {p->cloud[plane], in.mask};
             ctx->PSSetShaderResources(0, 2, srv);
             const float s = kPlaneAnimScale[plane];
@@ -632,33 +754,9 @@ Status CloudRenderer::draw(ID3D11DeviceContext* ctx, const CloudInput& in, Cloud
                     }
                     std::memcpy(cb.data() + kOffOverlay, g.views[v].overlayProj, 64);
                     std::memcpy(cb.data() + kOffAnim, anim, 16);
-                    if (own) {
-                        const globe::Frame& f = globe::frame();
-                        const globe::Place& at = f.place;
-                        const auto eye = [&f](double e, double n, double u) { return static_cast<float>(e * f.eye[0] + n * f.eye[1] + u * (f.eye[2] + f.radius)); };
-                        const float mine[12] = {static_cast<float>(1 / (64 * at.sx)), static_cast<float>(1 / (64 * at.sy)),
-                                               static_cast<float>((at.ox / at.sx - 32) / 64 - GlobeNet::MARGIN * 0.5),
-                                               static_cast<float>((at.oy / at.sy - 128) / 64) - GlobeNet::MARGIN,
-                                               static_cast<float>(f.n), static_cast<float>(f.radius),
-                                               static_cast<float>(std::sqrt(2 * kPlaneHeight[plane] / f.radius)), kPlaneHeight[plane],
-                                               eye(f.east.x, f.north.x, f.up.x), eye(f.east.y, f.north.y, f.up.y), eye(f.east.z, f.north.z, f.up.z), 0};
-                        std::memcpy(cb.data() + kOffPlace, mine, sizeof mine);
-                        std::memcpy(cb.data() + kOffPlace + sizeof mine, vpm, 64);
-                    }
                     C5R_TRY(p->upload(ctx, p->cbBase, cb.data(), kBaseCbBytes));
                     ctx->DrawIndexed(6 * n, 0, 0);
                     ++draws;
-                    if (own && plane == 0) {
-                        const float one = 1;
-                        std::memcpy(cb.data() + kOffPlace + 44, &one, 4);
-                        C5R_TRY(p->upload(ctx, p->cbBase, cb.data(), kBaseCbBytes));
-                        ctx->OMSetBlendState(p->blendCull, blendFactor, 0xFFFFFFFFu);
-                        ctx->OMSetDepthStencilState(p->depthCull, 0);
-                        ctx->DrawIndexed(6 * n, 0, 0);
-                        ++draws;
-                        ctx->OMSetBlendState(p->blendPlane, blendFactor, 0xFFFFFFFFu);
-                        ctx->OMSetDepthStencilState(p->depthPlane, 0);
-                    }
                 }
             }
         }

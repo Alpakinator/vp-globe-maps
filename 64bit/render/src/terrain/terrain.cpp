@@ -811,34 +811,43 @@ float exeTileLod(float projectedSize, uint32_t maxVerts, int triSize, int subdiv
     return tileLodD(projectedSize, maxVerts, triSize, subdiv);
 }
 
-bool exeTileSphereVisible(const float box[6], const float m[16]) {
-    float c[3], e[3];
-    for (int i = 0; i < 3; ++i) {
-        c[i] = (box[i] + box[3 + i]) * 0.5f;
-        e[i] = -box[i] + box[3 + i];
-    }
-    const float r = static_cast<float>(std::sqrt(static_cast<double>(e[2]) * e[2] + static_cast<double>(e[1]) * e[1] +
-                                                 static_cast<double>(e[0]) * e[0]) * 0.5);
-    // the planes of 0x8CEEE0 from the clip matrix's columns: far c3 - c2, near c2, c3 + c0, c3 - c0, c3 + c1, c3 - c1
-    auto col = [&](int j, int i) { return m[i * 4 + j]; };
+namespace {
+// the planes of 0x8CEEE0 from the clip matrix's columns: far c3 - c2, near c2, c3 + c0, c3 - c0, c3 + c1, c3 - c1
+struct SpherePlanes {
     float P[6][4];
-    for (int i = 0; i < 4; ++i) {
-        P[0][i] = col(3, i) - col(2, i);
-        P[1][i] = col(2, i);
-        P[2][i] = col(3, i) + col(0, i);
-        P[3][i] = col(3, i) - col(0, i);
-        P[4][i] = col(3, i) + col(1, i);
-        P[5][i] = col(3, i) - col(1, i);
+    explicit SpherePlanes(const float m[16]) {
+        auto col = [&](int j, int i) { return m[i * 4 + j]; };
+        for (int i = 0; i < 4; ++i) {
+            P[0][i] = col(3, i) - col(2, i);
+            P[1][i] = col(2, i);
+            P[2][i] = col(3, i) + col(0, i);
+            P[3][i] = col(3, i) - col(0, i);
+            P[4][i] = col(3, i) + col(1, i);
+            P[5][i] = col(3, i) - col(1, i);
+        }
+        for (auto& p : P) {
+            const float s = 1.0f / std::sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
+            for (float& x : p) x *= s;
+        }
     }
-    bool vis = true;
-    for (auto& p : P) {
-        const float s = 1.0f / std::sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
-        for (float& x : p) x *= s;
-        const float dist = p[2] * c[2] + p[1] * c[1] + p[0] * c[0] + p[3];
-        if (-r > dist) vis = false;
+    bool visible(const float box[6]) const {
+        float c[3], e[3];
+        for (int i = 0; i < 3; ++i) {
+            c[i] = (box[i] + box[3 + i]) * 0.5f;
+            e[i] = -box[i] + box[3 + i];
+        }
+        const float r = static_cast<float>(std::sqrt(static_cast<double>(e[2]) * e[2] + static_cast<double>(e[1]) * e[1] +
+                                                     static_cast<double>(e[0]) * e[0]) * 0.5);
+        for (const auto& p : P) {
+            const float dist = p[2] * c[2] + p[1] * c[1] + p[0] * c[0] + p[3];
+            if (-r > dist) return false;
+        }
+        return true;
     }
-    return vis;
-}
+};
+}  // namespace
+
+bool exeTileSphereVisible(const float box[6], const float m[16]) { return SpherePlanes(m).visible(box); }
 
 bool exeLodUpdate(LodState& s, float M, int subdiv) {
     const float S = s.value, H = s.hyst;
@@ -892,13 +901,14 @@ Status exeFrameLod(uint32_t samplesX, uint32_t samplesY, float sx, float sy, flo
     LodFrame f;
     if (visibleTiles) visibleTiles->clear();
     const uint32_t tx = samplesX / 64, ty = samplesY / 64;
+    const SpherePlanes planes(viewProj);
     for (uint32_t y = 0; y < ty; ++y)
         for (uint32_t x = 0; x < tx; ++x) {
             if (listed && !listed[y * tx + x]) continue;
             const uint32_t d4 = exeTileVerts(x * 64, 64, samplesX), d8 = exeTileVerts(y * 64, 64, samplesY);
             float box[6];
             exeTileBox(x * 64, y * 64, d4, d8, sx, sy, sz, ox, oy, box);
-            if (!exeTileSphereVisible(box, viewProj)) continue;
+            if (!planes.visible(box)) continue;
             ++f.visible;
             if (visibleTiles) visibleTiles->push_back(y * tx + x);
             const float l = tileLodD(projectedSizeD(box, viewProj, backBufferWidth), std::max(d4, d8), triSize, subdiv);

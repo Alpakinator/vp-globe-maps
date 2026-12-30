@@ -586,6 +586,10 @@ public:
 		int nr = 0;
 		const bool boxed = !globe && AddCellRects(bf, m_o.lead > 0.0f ? m_o.lead : 0.0f, wrapPeriod, rc, nr);
 		visit(rc, nr, !m_o.index || !boxed, m_visitSelect, m_totSelect, [&](const Entry& e) {
+			// there the box of the ground in view is the whole map, so what cannot be seen is left out here (a wonder's model
+			// stands on up to seven plots)
+			if(globe && c5r::globe::boxHidden(e.x - 110, e.x + 110, e.y - 110, e.y + 110, -20, 160))
+				return;
 			if(e.last >= t.present || (m_o.maxAgePresents > 0 && e.last < t.present - m_o.maxAgePresents) || held.count(e.id) ||
 			   !e.box.ok)
 				return;

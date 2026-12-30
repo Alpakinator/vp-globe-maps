@@ -477,6 +477,9 @@ public:
     // it (the field itself is the install's), the grid, the generator, every particle. loadState refuses (BadLayout /
     // BadMagic / Truncated) anything else, and a flow field whose hash differs from the one loaded with reset.
     std::vector<uint8_t> saveState() const;
+    // Globe maps: the cells that show something (bit 0) and those around them (bit 1), a byte a cell, y outer; empty: all.
+    // The others are neither moved nor drawn; their particles wait where they are.
+    void setAwake(std::vector<uint8_t>&& cells) { m_awake.swap(cells); }
     Status loadState(const uint8_t* data, size_t size);
 
     bool ready() const { return m_ready; }
@@ -506,6 +509,7 @@ private:
     float m_gx = 0, m_gy = 0;     // grid origin (the spawn box's min minus one cell)
     CrtRand m_rand;
     std::vector<std::vector<Particle>> m_cells;
+    std::vector<uint8_t> m_awake;
     ParticleStats m_stats;
 };
 
@@ -524,6 +528,7 @@ struct ParticleInput {
     const View* views = nullptr;                // viewProj and overlayProj per view
     uint32_t numViews = 0;
     CloudWorld world;                           // the world box and the sample grid (the footprint)
+    MapInput map;                               // the plots' states (globe maps: no particle where nothing is unexplored)
 };
 
 class ParticleRenderer {

@@ -27,7 +27,17 @@ struct Table {
     int n = 0, w = 0, h = 0;
     std::vector<float> p;
     std::vector<uint8_t> away, own;
+    // squares of kSide x kSide places of the height field: a ball on the sphere around the plots that are nearest to a
+    // point in one (middle, how far their centres reach, as an angle), and up to which half diagonal (squared) this frame
+    // shows nothing of a box whose middle lies there
+    int cols = 0, rows = 0;
+    std::vector<double> ball;
+    std::vector<float> dark;
+    std::vector<float> fine;             // the sphere points of the height field's quarter plots, from its first corner on
 } s_t;
+
+const int kSide = 4;
+const double kFlat[2] = {60, 160}, kLow = -60, kHigh = 200;   // boxes of a plot or of a wonder, between these heights
 
 void build(int n) {
     Table& t = s_t;
@@ -61,6 +71,40 @@ void build(int n) {
                 t.away[i] = static_cast<uint8_t>(std::min(255, std::max(side, b - 3 * n)));
             }
         }
+    t.fine.clear();
+    t.fine.reserve(static_cast<size_t>(4 * t.w + 1) * (4 * (t.h + 4) + 1) * 3);
+    for (int j = 0; j <= 4 * (t.h + 4); ++j)
+        for (int i = 0; i <= 4 * t.w; ++i) {
+            const double Y = j * 0.25 - 2;
+            const Vec v = GlobeNet::toSphere(n, i * 0.25 - 0.5 - Y * 0.5, Y - GlobeNet::MARGIN);
+            t.fine.insert(t.fine.end(), {static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z)});
+        }
+    t.cols = (t.w + kSide - 1) / kSide;
+    t.rows = (t.h + 4 + kSide - 1) / kSide;
+    t.ball.assign(static_cast<size_t>(t.cols) * t.rows * 4, 0);
+    t.dark.assign(static_cast<size_t>(t.cols) * t.rows, 0);
+    for (int k = 0; k < t.cols * t.rows; ++k) {
+        // the field's rows begin two below the storage's, and an odd row stands half a plot to the east
+        const int x0 = k % t.cols * kSide - 3, y0 = std::max(0, k / t.cols * kSide - 4), x1 = x0 + kSide + 5, y1 = std::min(t.h, k / t.cols * kSide + kSide + 2);
+        const auto at = [](int x, int y) { const float* v = &s_t.p[(static_cast<size_t>(y) * s_t.w + (x + s_t.w) % s_t.w) * 3]; return GlobeNet::vec(v[0], v[1], v[2]); };
+        Vec m = GlobeNet::vec(0, 0, 0);
+        for (int y = y0; y < y1; ++y)
+            for (int x = x0; x < x1; ++x) {
+                const Vec v = at(x, y);
+                m = GlobeNet::vec(m.x + v.x, m.y + v.y, m.z + v.z);
+            }
+        double* b = &t.ball[static_cast<size_t>(k) * 4];
+        b[3] = GlobeNet::PI;     // plots from all sides: never hidden as one
+        if (GlobeNet::dot(m, m) < 1) continue;
+        m = GlobeNet::unit(m);
+        double least = 1;
+        for (int y = y0; y < y1; ++y)
+            for (int x = x0; x < x1; ++x) least = std::min(least, GlobeNet::dot(m, at(x, y)));
+        b[0] = m.x;
+        b[1] = m.y;
+        b[2] = m.z;
+        b[3] = std::acos(std::max(-1.0, least)) + 1e-3;
+    }
 }
 
 bool invert(const double m[16], double out[16]) {
@@ -94,6 +138,33 @@ inline void fromSphereAxes(const Frame& f, const Vec& p, double h, double out[3]
     out[0] = GlobeNet::dot(p, f.east) * k;
     out[1] = GlobeNet::dot(p, f.north) * k;
     out[2] = GlobeNet::dot(p, f.up) * k - f.radius;
+}
+
+// What boxHidden finds for every box of the size above on a whole square of plots, found once a frame: most of a globe is
+// behind it or beside the picture, and everything on it is asked about.
+void darken(const Frame& f) {
+    Table& t = s_t;
+    for (size_t k = 0; k < t.dark.size(); ++k) {
+        const double* b = &t.ball[k * 4];
+        t.dark[k] = -1;
+        if (b[3] >= 1) continue;
+        const Vec p = GlobeNet::vec(b[0], b[1], b[2]);
+        const double c = GlobeNet::dot(p, f.eyeDir);
+        double low[3], high[3];
+        fromSphereAxes(f, p, kLow, low);
+        fromSphereAxes(f, p, kHigh, high);
+        for (const double flat : kFlat) {      // boxHidden's own test, for the farthest plot and the tallest box
+            const double reach = (flat + 40) * 1.25, lean = reach / f.radius, tall = (kHigh - kLow) * 0.5;
+            if (lean >= 1) break;
+            const double edge = f.horizon + lean * 1.05 + b[3];
+            bool no = edge < GlobeNet::PI && c < std::cos(edge);
+            const double ball = std::sqrt(reach * reach + tall * tall) + reach * lean * 0.5 + (f.radius + kHigh) * b[3];
+            for (const double* q : f.planes)
+                no = no || std::max(q[0] * low[0] + q[1] * low[1] + q[2] * low[2], q[0] * high[0] + q[1] * high[1] + q[2] * high[2]) + q[3] < -ball;
+            if (!no) break;
+            t.dark[k] = static_cast<float>(flat * flat);
+        }
+    }
 }
 
 }  // namespace
@@ -187,6 +258,10 @@ bool beginFrame(const heightfield::HeightGrid& g, const float view[16], const fl
                              (c[0] * f.east.y + c[1] * f.north.y + c[2] * f.up.y) / d,
                              (c[0] * f.east.z + c[1] * f.north.z + c[2] * f.up.z) / d);
     f.cosHorizon = d > f.radius ? std::cos(std::min(GlobeNet::PI, std::acos(f.radius / d) + std::acos(f.radius / (f.radius + kTallest)))) : -1;
+    f.horizon = std::acos(std::max(-1.0, std::min(1.0, f.cosHorizon)));
+    f.across = 1 / (64.0 * kSide * f.place.sx);
+    f.along = 1 / (64.0 * kSide * f.place.sy);
+    darken(f);
     s_f = f;
     s_waysOld = true;
     s_on.store(true);
@@ -223,7 +298,12 @@ size_t plotAt(const Frame& f, double x, double y) {
 bool boxHidden(float x0, float x1, float y0, float y1, float z0, float z1) {
     const Frame& f = s_f;
     const double hx = (x1 - x0) * 0.5, hy = (y1 - y0) * 0.5, hz = (z1 - z0) * 0.5;
-    const double flat = std::sqrt(hx * hx + hy * hy);
+    const double flat2 = hx * hx + hy * hy;
+    if (flat2 <= kFlat[1] * kFlat[1] && z0 >= kLow && z1 <= kHigh) {
+        const double x = ((x0 + x1) * 0.5 + f.place.ox) * f.across, y = ((y0 + y1) * 0.5 + f.place.oy) * f.along;
+        if (x >= 0 && x < s_t.cols && y >= 0 && y < s_t.rows && flat2 <= s_t.dark[static_cast<size_t>(y) * s_t.cols + static_cast<size_t>(x)]) return true;
+    }
+    const double flat = std::sqrt(flat2);
     const size_t i = plotAt(f, (x0 + x1) * 0.5, (y0 + y1) * 0.5);
     if (s_t.away[i] > 1 + flat / 55.0) return true;   // wholly in a gap of the net
     const Vec p = GlobeNet::vec(s_t.p[i * 3], s_t.p[i * 3 + 1], s_t.p[i * 3 + 2]);
@@ -232,8 +312,12 @@ bool boxHidden(float x0, float x1, float y0, float y1, float z0, float z1) {
     const double lean = reach / f.radius;
     if (lean < 1) {
         const double c = GlobeNet::dot(p, f.eyeDir);
-        const double horizon = std::acos(std::max(-1.0, std::min(1.0, f.cosHorizon))) + lean * 1.05;
-        if (horizon < GlobeNet::PI && c < std::cos(horizon)) return true;
+        const double horizon = f.horizon + lean * 1.05;
+        if (horizon < GlobeNet::PI) {
+            thread_local double last = -1, edge = 0;   // boxes of one size come in rows
+            if (last != horizon) edge = std::cos(last = horizon);
+            if (c < edge) return true;
+        }
     } else return false;
     double b[3];
     fromSphereAxes(f, p, (z0 + z1) * 0.5, b);
@@ -325,8 +409,19 @@ const Ways& ways() {
     w.any = false;
     const Frame& f = s_f;
     const double dx = 64.0 * f.place.sx, dy = 64.0 * f.place.sy;
+    std::vector<uint8_t> gone(static_cast<size_t>((s_t.w + 7) / 8) * ((rows + 7) / 8));   // eight by eight plots at once
+    for (int by = 0; by < rows; by += 8)
+        for (int bx = 0; bx < s_t.w; bx += 8) {
+            const double x = bx * dx - f.place.ox, y = by * dy - f.place.oy;
+            gone[static_cast<size_t>(by / 8) * ((s_t.w + 7) / 8) + bx / 8] =
+                boxHidden(static_cast<float>(x), static_cast<float>(x + 8 * dx), static_cast<float>(y), static_cast<float>(y + 8 * dy), 0, 20);
+        }
     for (int py = 0; py < rows; ++py)
         for (int px = 0; px < s_t.w; ++px) {
+            if (gone[static_cast<size_t>(py / 8) * ((s_t.w + 7) / 8) + px / 8]) {
+                px |= 7;
+                continue;
+            }
             const double x = px * dx - f.place.ox, y = py * dy - f.place.oy;
             if (boxHidden(static_cast<float>(x), static_cast<float>(x + dx), static_cast<float>(y), static_cast<float>(y + dy), 0, 20)) continue;
             const double cx = x + dx * 0.5, cy = y + dy * 0.5;
@@ -345,12 +440,21 @@ const Ways& ways() {
             }
             w.of[static_cast<size_t>(py) * s_t.w + px] = static_cast<uint8_t>(k);
             // the box holds what is really on the screen, a quarter of a plot more at most
+            if (w.any) {
+                bool within = true;    // a plot that lies in it already adds nothing
+                for (int c = 0; c < 4; ++c) {
+                    const double sx = x + dx * (c & 1), sy = y + dy * (c >> 1);
+                    const float ux = static_cast<float>(k ? sx * m[0] + sy * m[4] + m[12] : sx), uy = static_cast<float>(k ? sx * m[1] + sy * m[5] + m[13] : sy);
+                    within = within && ux >= w.box[0] && uy >= w.box[1] && ux <= w.box[2] && uy <= w.box[3];
+                }
+                if (within) continue;
+            }
             for (int j = 0; j <= 4; ++j)
                 for (int i = 0; i <= 4; ++i) {
                     const double sx = x + dx * i / 4, sy = y + dy * j / 4;
-                    double q, r, e[3], c[4];
-                    f.place.toLattice(sx, sy, q, r);
-                    const Vec v = GlobeNet::toSphere(f.n, q, r);
+                    double e[3], c[4];
+                    const float* at = &s_t.fine[(static_cast<size_t>(4 * py + j) * (4 * s_t.w + 1) + 4 * px + i) * 3];
+                    const Vec v = GlobeNet::vec(at[0], at[1], at[2]);
                     if (GlobeNet::dot(v, f.eyeDir) < f.cosHorizon) continue;
                     fromSphereAxes(f, v, 0, e);
                     for (int l = 0; l < 4; ++l) c[l] = e[0] * f.proj[l] + e[1] * f.proj[4 + l] + e[2] * f.proj[8 + l] + f.proj[12 + l];
