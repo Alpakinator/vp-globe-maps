@@ -67,6 +67,7 @@
 #include "globe_cam.h"
 #include "file_watch.h"
 #include "globe_stack.h"
+#include "ground_pools.h"
 #include "globe_overlay.h"
 #include "globe_scene.h"
 #include "icon_scale.h"
@@ -6130,6 +6131,7 @@ static void OnPresent(IDXGISwapChain* sc)
 	}
 	LsOnPresent(now);    // issue 9039: the lockstep probe's row of this frame (nothing unless lockstep_probe=1)
 	SafeTapOnPresent();   // epic 3200, issue 3203: the height-field tap (the copy runs on its own worker thread)
+	if (g_camValidated > 0 && !g_cfg.bakeTap) GroundPools_OnPresent(g_dev, g_exeBase, g_hdr && g_hdr->globe && GlobeCam_On(), Log);
 	if (g_cfg.bakeTap)  // epic 3200, issue 3204: the tile-cache tap (bake_tap.cpp guards its own EXE reads)
 	{
 		BakeTapEnv be = { g_dev, g_ctx, g_hdr, g_exeBase, g_camValidated > 0 ? 1u : 0u, &g_camBlk, g_cfg.bakeTap, Log };

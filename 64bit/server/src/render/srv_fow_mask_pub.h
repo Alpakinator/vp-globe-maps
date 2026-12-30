@@ -82,6 +82,7 @@ private:
 	int m_inflight = -1;
 	int m_polls = 0;                 // polls of the copy in flight so far
 	uint32_t m_gen = 0;
+	uint32_t m_slots = VPSHELL_FOWMASK_SLOTS;   // made at present: 1 for a globe's mask
 	uint32_t m_newest = VPSHELL_FOWMASK_NONE;
 	bool m_pending = false;          // a new mask that could not be copied yet (no free slot): copied at the next chance
 	bool m_slotsFailed = false;      // makeSlots failed for this description: not retried until the description changes

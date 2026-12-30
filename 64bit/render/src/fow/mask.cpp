@@ -373,8 +373,16 @@ Status plotRangeFromWindow(const MapInput& map, const View& view, int32_t range[
     return Status::Ok();
 }
 
-// A globe shows ground from all over the map at once, so its mask holds the whole map: about a texel a world unit.
-constexpr uint32_t kGlobeSize = 4096;
+// A globe shows ground from all over the map at once, so its mask holds the whole map (FowScene::chooseWindow): 40 texels a
+// plot, as fine as a flat map's at a middling zoom, fewer on the largest maps, and as many up the map as across it.
+void globeSize(uint32_t& w, uint32_t& h)
+{
+    const double across = 5 * globe::frame().n + 1, up = (3 * globe::frame().n + 2 * GlobeNet::MARGIN + 2) * 0.866;
+    const double a = std::min(40.0, 4096 / across);
+    const auto even = [](double v) { return std::max<uint32_t>(1024, (static_cast<uint32_t>(v) + 63) / 64 * 64); };
+    w = std::min<uint32_t>(4096, even(across * a));
+    h = std::min<uint32_t>(4096, even(up * a));
+}
 
 struct MaskRenderer::Impl {
     ID3D11Device* dev = nullptr;
@@ -390,14 +398,16 @@ struct MaskRenderer::Impl {
     ID3D11Texture2D* tex = nullptr;
     ID3D11RenderTargetView* rtv = nullptr;
     ID3D11ShaderResourceView* srv = nullptr;
-    uint32_t size = 0;
-    Status target(uint32_t wanted)
+    uint32_t size = 0, high = 0;
+    Status target(uint32_t w, uint32_t h)
     {
         rel(srv); rel(rtv); rel(tex);
-        size = wanted;
+        size = w;
+        high = h;
         D3D11_TEXTURE2D_DESC d = {};
-        d.Width = d.Height = size;
-        d.MipLevels = fullChain(size);
+        d.Width = size;
+        d.Height = high;
+        d.MipLevels = fullChain(std::max(size, high));
         d.ArraySize = 1;
         d.Format = DXGI_FORMAT_R8G8B8A8_TYPELESS;
         d.SampleDesc.Count = 1;
@@ -546,7 +556,7 @@ Status MaskRenderer::init(ID3D11Device* dev, const std::wstring& exePath, uint32
         r.DepthClipEnable = TRUE;
         C5R_TRY(hrOk(dev->CreateRasterizerState(&r, &p->raster), "CreateRasterizerState"));
     }
-    C5R_TRY(p->target(size));
+    C5R_TRY(p->target(size, size));
     m_impl = p.release();
     return Status::Ok();
 }
@@ -590,7 +600,11 @@ Status MaskRenderer::build(ID3D11DeviceContext* ctx, const MaskInput& in, MaskSt
     }
 
     Impl& p = *m_impl;
-    if (globe::on() && p.size < kGlobeSize) C5R_TRY(p.target(kGlobeSize));   // one window over the whole globe
+    if (globe::on()) {   // one window over the whole globe
+        uint32_t w, h;
+        globeSize(w, h);
+        if (p.size != w || p.high != h) C5R_TRY(p.target(w, h));
+    }
     const float zero[4] = {0, 0, 0, 0};
     ctx->ClearRenderTargetView(p.rtv, zero);
     ctx->OMSetRenderTargets(1, &p.rtv, nullptr);
@@ -598,7 +612,7 @@ Status MaskRenderer::build(ID3D11DeviceContext* ctx, const MaskInput& in, MaskSt
     ctx->OMSetBlendState(p.blend, bf, 0xFFFFFFFFu);
     ctx->OMSetDepthStencilState(p.depth, 0);
     ctx->RSSetState(p.raster);
-    D3D11_VIEWPORT vp = {0, 0, static_cast<float>(p.size), static_cast<float>(p.size), 0, 1};
+    D3D11_VIEWPORT vp = {0, 0, static_cast<float>(p.size), static_cast<float>(p.high), 0, 1};
     ctx->RSSetViewports(1, &vp);
     const UINT stride = sizeof(Vertex), offset = 0;
     ctx->IASetInputLayout(p.layout);

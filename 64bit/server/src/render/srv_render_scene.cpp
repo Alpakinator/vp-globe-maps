@@ -944,6 +944,7 @@ bool Scene::applyField(uint32_t tilePlots)
 	if(!m_rInit)
 		return false;
 	const int64_t q0 = Qpc();
+	m_r->keepMaterialOf(&m_grid);
 	const c5r::Status st = m_r->setHeightField(m_grid, tilePlots);
 	if(!st.ok())
 	{
@@ -1729,6 +1730,8 @@ c5r::Status Scene::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, I
 				memcpy(groundMarks.eye, gm + 4, sizeof(groundMarks.eye));
 				groundMarks.waterZ = m_haveGrid ? m_grid.waterZ : 0;
 				op.overlay.srv = nullptr;   // laid on the ground after the water, not through the terrain's own uv
+				if(m_ovlResample.srv())
+					m_ovlResample.release();    // the whole map's picture of a load's first frames
 			}
 			memcpy(op.overlay.proj, oc.proj, sizeof(op.overlay.proj));
 			ovlDerivedCopies += (oc.fromExe[0] ? 0 : 1) + (oc.fromExe[2] ? 0 : 1);

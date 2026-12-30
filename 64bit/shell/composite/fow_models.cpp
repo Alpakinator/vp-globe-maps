@@ -118,7 +118,8 @@ static double g_waitBoxMs, g_waitLastMs;
 static FmSlotTex g_slotTex[VPSHELL_FOWMASK_SLOTS];
 static ID3D11Texture2D* g_local;
 static ID3D11ShaderResourceView* g_localSrv;
-static D3D11_TEXTURE2D_DESC g_localDesc;
+static D3D11_TEXTURE2D_DESC g_localDesc, g_srcDesc;
+static bool g_whole;   // globe maps: the server's mask holds the whole map; the local one is its part in the frame's window
 static ID3D11Query* g_copyQ;
 static bool g_copyInflight;
 static uint32_t g_copySlot = VPSHELL_FOWMASK_NONE;
@@ -854,17 +855,21 @@ static ID3D11Texture2D* SlotTexture(ID3D11Device* dev, uint32_t i, const VPShell
 	return t;
 }
 
-// The mask's description: square, 512 or 1024 (4096 on a globe), the full mip chain, R8G8B8A8 typeless (as the server's and stock's)
+// The mask's description: square, 512 or 1024, or the whole of a globe's map (wider, up to 4096); the full mip chain,
+// R8G8B8A8 typeless (as the server's and stock's)
 static bool MaskDescOk(const D3D11_TEXTURE2D_DESC& d)
 {
-	const uint32_t mips = d.Width == 4096 ? 13u : d.Width == 1024 ? 11u : d.Width == 512 ? 10u : 0u;
-	return d.Width == d.Height && mips && d.MipLevels == mips && d.ArraySize == 1 && d.SampleDesc.Count == 1 &&
+	const bool window = d.Width == d.Height && (d.Width == 1024 || d.Width == 512);
+	const bool whole = d.Width > 1024 && d.Width <= 4096 && d.Height >= 1024 && d.Height <= 4096;
+	uint32_t mips = 1;
+	for (uint32_t s = d.Width > d.Height ? d.Width : d.Height; s > 1; s >>= 1) ++mips;
+	return (window || whole) && d.MipLevels == mips && d.ArraySize == 1 && d.SampleDesc.Count == 1 &&
 		d.Format == DXGI_FORMAT_R8G8B8A8_TYPELESS;
 }
 
 static bool EnsureLocal(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC& src)
 {
-	if (g_local && g_localDesc.Width == src.Width && g_localDesc.MipLevels == src.MipLevels) return true;
+	if (g_local && g_srcDesc.Width == src.Width && g_srcDesc.Height == src.Height && g_srcDesc.MipLevels == src.MipLevels) return true;
 	if (g_swapped)
 	{
 		// a new size (FOWLevel changed in the server): back to white, a new local texture, swapped again at its first copy
@@ -878,6 +883,10 @@ static bool EnsureLocal(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC& src)
 	v.Format = DXGI_FORMAT_R8G8B8A8_UNORM; v.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; v.Texture2D.MipLevels = d.MipLevels;
 	// ticket 0394: the local mask is also the resample pass's target (mip 0) and its mips are generated after it
 	D3D11_TEXTURE2D_DESC dl = d;
+	g_whole = d.Width > 1024;
+	if (g_whole) { dl.Width = dl.Height = 1024; dl.MipLevels = 11; }
+	const D3D11_TEXTURE2D_DESC local = dl;
+	v.Texture2D.MipLevels = dl.MipLevels;
 	dl.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET; dl.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
 	HRESULT hr = dev->CreateTexture2D(&dl, nullptr, &g_local);
 	if (SUCCEEDED(hr)) hr = dev->CreateShaderResourceView(g_local, &v, &g_localSrv);
@@ -888,9 +897,10 @@ static bool EnsureLocal(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC& src)
 		if (FAILED(dev->CreateRenderTargetView(g_local, &rv, &g_localRtv))) g_localRtv = nullptr;   // no resample pass: counted
 	}
 	// ticket 0394: the server's mask as delivered, and the strip's fill (every texel of every mip the fill value)
+	v.Texture2D.MipLevels = d.MipLevels;
 	if (SUCCEEDED(hr)) hr = dev->CreateTexture2D(&d, nullptr, &g_src);
 	if (SUCCEEDED(hr) && FAILED(dev->CreateShaderResourceView(g_src, &v, &g_srcSrv))) g_srcSrv = nullptr;
-	if (SUCCEEDED(hr))
+	if (SUCCEEDED(hr) && !g_whole)   // the whole map has no strip to fill
 	{
 		uint32_t* px = (uint32_t*)malloc((size_t)d.Width * d.Height * 4u);
 		D3D11_SUBRESOURCE_DATA sd[16] = {};
@@ -913,8 +923,16 @@ static bool EnsureLocal(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC& src)
 		Fail(VPFMCF_DEVICE, "the local mask textures %ux%u (%u mips) or the view could not be made: 0x%08X", d.Width, d.Height, d.MipLevels, hr);
 		return false;
 	}
-	g_localDesc = d;
-	if (g_shiftOn) RsInit(dev);   // the resample pass's programs now, not in the middle of a pan (a compile of a few ms)
+	g_localDesc = local;
+	g_srcDesc = d;
+	if (g_shiftOn || g_whole) RsInit(dev);   // the resample pass's programs now, not in the middle of a pan (a compile of a few ms)
+	if (g_whole)
+	{
+		FLOG("fow_models: a globe's mask of the whole map, %ux%u, %u mips, %.1f MB, kept on the EXE's device; the models read its part in "
+			"the frame's window, %ux%u", d.Width, d.Height, d.MipLevels, (double)d.Width * d.Height * 4.0 * 4.0 / 3.0 / 1048576.0,
+			g_localDesc.Width, g_localDesc.Height);
+		return true;
+	}
 	FLOG("fow_models: local mask %ux%u, %u mips made on the EXE's device (3 x %.1f MB: the mask the models read, the server's as "
 		"delivered, the fill '%s'); window shift %s", d.Width, d.Height, d.MipLevels, (double)d.Width * d.Height * 4.0 * 4.0 / 3.0 / 1048576.0,
 		kFillNames[g_fill], g_shiftOn ? "on" : "OFF (fow_models_shift=0: the mask's own window, 0339's lag)");
@@ -1069,10 +1087,20 @@ static bool Resample(ID3D11DeviceContext* c, const float* cur, double& ax, doubl
 	if (!ok) return false;
 	UvMap(g_copied.proj[0], cur, ax, bx, ay, by);
 	const uint32_t f = kFillTexel[g_fill];
-	const float cb[12] = { (float)ax, (float)ay, (float)bx, (float)by, (float)(f & 0xFF) / 255.0f, (float)((f >> 8) & 0xFF) / 255.0f,
+	float cb[12] = { (float)ax, (float)ay, (float)bx, (float)by, (float)(f & 0xFF) / 255.0f, (float)((f >> 8) & 0xFF) / 255.0f,
 		(float)((f >> 16) & 0xFF) / 255.0f, (float)((f >> 24) & 0xFF) / 255.0f,
 		(float)((FILL_EDGE_INSET + 0.5) / (double)g_localDesc.Width), (float)((FILL_EDGE_INSET + 0.5) / (double)g_localDesc.Height),
 		g_fill == FILL_EDGE ? 1.0f : 0.0f, 0.0f };
+	if (g_whole)
+	{
+		// the map goes on around the globe: 5 N columns make its round, the mask is one wider (FowScene::chooseWindow), and a
+		// column is 64 world units. fill.x: the mip whose texels are as large as the local ones
+		const double per = (double)g_srcDesc.Width / g_localDesc.Width * fabs(ax);
+		cb[4] = per > 1.0 ? (float)log2(per) : 0.0f;
+		cb[8] = 0.5f / (float)g_srcDesc.Width; cb[9] = 0.5f / (float)g_srcDesc.Height;
+		cb[10] = 1.0f;
+		cb[11] = 1.0f - 32.0f * (float)fabs(g_copied.proj[0][0]);
+	}
 	RsSaved s = {};
 	c->IAGetInputLayout(&s.il); c->IAGetPrimitiveTopology(&s.topo);
 	c->VSGetShader(&s.vs, nullptr, nullptr); c->PSGetShader(&s.ps, nullptr, nullptr); c->GSGetShader(&s.gs, nullptr, nullptr);
@@ -1234,7 +1262,7 @@ static void VerifyShift(ID3D11DeviceContext* ctx, double now)
 static void Apply(ID3D11DeviceContext* ctx, const float (*cur)[16], uint32_t nv, bool atStart)
 {
 	double dx = 0, dy = 0;
-	int kind = ShiftFor(g_copied, cur, nv, dx, dy);
+	int kind = g_whole ? SH_SCALE : ShiftFor(g_copied, cur, nv, dx, dy);
 	if (!g_shiftOn && kind == SH_SHIFT) kind = SH_OFF;   // fow_models_shift=0: 0339's behaviour (the comparison arm)
 	FmApplied a = {};
 	a.valid = true; a.generation = g_copied.generation; a.fogGeneration = g_copied.fogGeneration; a.numViews = nv;
@@ -1242,7 +1270,7 @@ static void Apply(ID3D11DeviceContext* ctx, const float (*cur)[16], uint32_t nv,
 	memcpy(a.target, cur, sizeof(float) * 16 * (nv < VPSHELL_FOWMASK_MAX_VIEWS ? nv : VPSHELL_FOWMASK_MAX_VIEWS));
 	a.ax = a.ay = 1.0;
 	// a window of another size (same views): the resample pass, when it is available; else the mask as built
-	if ((kind == SH_SCALE || (kind == SH_SHIFT && g_fill == FILL_EDGE)) && g_shiftOn && Resample(ctx, cur[0], a.ax, a.bx, a.ay, a.by))
+	if ((kind == SH_SCALE || (kind == SH_SHIFT && g_fill == FILL_EDGE)) && (g_shiftOn || g_whole) && Resample(ctx, cur[0], a.ax, a.bx, a.ay, a.by))
 	{
 		kind = a.kind = SH_RESAMPLED;
 		a.dx = a.dy = 0;
@@ -1273,7 +1301,7 @@ static void Apply(ID3D11DeviceContext* ctx, const float (*cur)[16], uint32_t nv,
 			}
 		}
 	}
-	else if (kind != SH_RESAMPLED)
+	else if (kind != SH_RESAMPLED && !g_whole)
 		ctx->CopyResource(g_local, g_src);   // same window, or not made otherwise: the mask as built (0339's behaviour)
 	g_app = a;
 	g_applies++;
@@ -1699,6 +1727,7 @@ static void Run(const FowModelsEnv& env, double now)
 	if (g_loadWait && s.builtQpc <= g_loadQpc)
 	{
 		if (gen != g_loadPassedGen) { g_loadPassedGen = gen; g_loadPassedOver++; }
+		InterlockedExchange((volatile LONG*)&g_sec->ackGeneration, (LONG)gen);   // done with: its slot may be the only one
 		InterlockedExchange((volatile LONG*)&g_sec->inUseSlot, (LONG)VPSHELL_FOWMASK_NONE);
 		return;
 	}
@@ -1726,7 +1755,7 @@ static void Run(const FowModelsEnv& env, double now)
 	}
 	D3D11_TEXTURE2D_DESC d;
 	t->GetDesc(&d);
-	if (!MaskDescOk(d) || d.Width != s.width || d.MipLevels != s.mips)
+	if (!MaskDescOk(d) || d.Width != s.width || d.Height != s.height || d.MipLevels != s.mips)
 	{
 		Fail(VPFMCF_TEXTURE, "the slot %u texture is %ux%u, %u mips, format %u (the record: %ux%u, %u mips): not a mask", newest, d.Width,
 			d.Height, d.MipLevels, (unsigned)d.Format, s.width, s.height, s.mips);
@@ -1745,7 +1774,7 @@ static void Run(const FowModelsEnv& env, double now)
 	memcpy(m.fowAnim, s.fowAnim, sizeof(m.fowAnim));
 	memcpy(m.proj, s.overlayProj, sizeof(m.proj));
 	// fow_models_verify=1: the mask built for the window the local mask was moved to has come: compare the two first
-	const bool verifyNow = g_verify && g_app.valid && (g_app.kind == SH_SHIFT || g_app.kind == SH_RESAMPLED) && g_app.numViews == m.numViews && m.numViews &&
+	const bool verifyNow = g_verify && !g_whole && g_app.valid && (g_app.kind == SH_SHIFT || g_app.kind == SH_RESAMPLED) && g_app.numViews == m.numViews && m.numViews &&
 		memcmp(g_app.target, m.proj, sizeof(float) * 16 * m.numViews) == 0 && g_app.fogGeneration == m.fogGeneration &&
 		now - g_verifyLastMs >= (double)g_verifyMs;
 	g_copied = m;
@@ -1802,7 +1831,7 @@ static void Reapply(ID3D11DeviceContext* ctx, bool atStart)
 	uint32_t nv = 0;
 	if (!ReadProj(cur, nv)) return;
 	if (atStart) { memcpy(g_startProj, cur, sizeof(float) * 16 * nv); g_startNv = nv; }
-	if (!g_shiftOn) return;
+	if (!g_shiftOn && !g_whole) return;
 	if (nv == g_app.numViews && memcmp(cur, g_app.target, sizeof(float) * 16 * nv) == 0) return;
 	Apply(ctx, cur, nv, atStart);
 	TestVerify(ctx);

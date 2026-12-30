@@ -382,6 +382,11 @@ struct Renderer::Impl {
     bool wrapX = false;
     std::vector<Tile> tiles;
     std::vector<Page> pages;
+    // The material texture of a tile is read only where a tile without a painted picture is drawn in its material's
+    // colour. With the field kept by the caller (Renderer::keepMaterialOf) it is made at that draw and given back when the
+    // tile's picture comes; else every tile's is made with the field, 16 KB each on the card (270 MB on a Huge map).
+    const heightfield::HeightGrid* matGrid = nullptr;
+    bool haveMat = false;
     std::vector<uint8_t> exeListed;   // issue 0191: per EXE (64-sample) tile, 1 = height class 3 (the LOD's list)
     // ticket 0707: the coarse cull's scratch (per draw): each block's z range and, per wrap copy, whether it is culled
     std::vector<float> blockZ0, blockZ1;
@@ -394,6 +399,7 @@ struct Renderer::Impl {
             rel(t.cache.second);
         }
         tiles.clear();
+        haveMat = false;
         for (Page& pg : pages) rel(pg.srv);
         pages.clear();
         exeListed.clear();
@@ -1343,11 +1349,12 @@ Status Renderer::setHeightField(const heightfield::HeightGrid& g, uint32_t tileP
             }
             // z bounds over the levels 0..kMaxLodLevel of the texels the tile can read
             p.tileBounds(t, c0, r0, cpuPages[t.page], g.sz);
-            if (!m.empty()) C5R_TRY(p.tileMaterial(t, g, c0, r0, m));
+            if (!m.empty() && p.matGrid != &g) C5R_TRY(p.tileMaterial(t, g, c0, r0, m));
             zmaxAll = std::max(zmaxAll, t.zmax);
             p.tileLand(t, g, c0, r0);
         }
     p.zmaxAll = zmaxAll > 0 ? zmaxAll : 1.0f;
+    p.haveMat = !g.mat.empty();
     // issue 0191: the EXE tiles its cull lists (height class 3), for the LOD rule
     {
         const uint32_t etx = g.samplesX / 64, ety = g.samplesY / 64;
@@ -1444,7 +1451,7 @@ Status Renderer::updateHeightRegion(const heightfield::HeightGrid& g, const std:
     const uint32_t tp = p.grid.tilePlotsX;
     if (g.samplesX != p.samplesX || g.samplesY != p.samplesY || !tp || g.mapW != p.grid.tilesX * tp ||
         g.mapH != p.grid.tilesY * tp || g.h.size() != static_cast<size_t>(g.samplesX) * g.samplesY ||
-        (!g.mat.empty() && g.mat.size() != g.h.size()) || (g.mat.empty() != (p.tiles.empty() || !p.tiles[0].mat)) ||
+        (!g.mat.empty() && g.mat.size() != g.h.size()) || (g.mat.empty() == p.haveMat) ||
         g.sx != p.sx || g.sy != p.sy || g.sz != p.sz || g.ox != p.ox || g.oy != p.oy || g.waterZ != p.waterZ || g.wrapX != p.wrapX)
         return Status::fail(Err::BadLayout, "updateHeightRegion: not the current field's layout");
     C5R_TRY(checkRects(g, rects));
@@ -1534,7 +1541,7 @@ Status Renderer::updateHeightRegion(const heightfield::HeightGrid& g, const std:
             }
             if (!m.empty() && windowMeetsRects(g, rects, c0 - static_cast<int>(kTileBorder), S, r0 - static_cast<int>(kTileBorder), S, g.wrapX)) {
                 rel(t.mat);
-                ts = p.tileMaterial(t, g, c0, r0, m);
+                if (p.matGrid != &g) ts = p.tileMaterial(t, g, c0, r0, m);
                 if (!ts.ok()) break;
                 st.tilesMat++;
             }
@@ -1706,7 +1713,12 @@ Status Renderer::setTileCache(uint32_t tileX, uint32_t tileY, const TileCache& c
     rel(t.cache.second);
     t.cache = c;
     t.cacheKind = static_cast<uint8_t>(cacheKindOf(c.color));
+    if (c.color && p_->matGrid) rel(t.mat);
     return Status::Ok();
+}
+
+void Renderer::keepMaterialOf(const heightfield::HeightGrid* g) {
+    if (p_) p_->matGrid = g;
 }
 
 Status Renderer::gpuTime(ID3D11DeviceContext* ctx, bool wait, double* ms) {
@@ -2331,6 +2343,13 @@ Status Renderer::drawPass(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv,
                 } else {
                     ownCb[4] = static_cast<float>(tx * p.P) * p.sx - p.ox + shiftX;
                     ownCb[5] = static_cast<float>(ty * p.P) * p.sy - p.oy;
+                    if (mode == kModeMaterial && !t.mat && p.haveMat && p.matGrid &&
+                        p.matGrid->mat.size() == static_cast<size_t>(p.samplesX) * p.samplesY &&
+                        p.matGrid->samplesX == p.samplesX && p.matGrid->samplesY == p.samplesY) {
+                        std::vector<uint8_t> m(static_cast<size_t>(p.S) * p.S);
+                        C5R_TRY(p.tileMaterial(p.tiles[static_cast<size_t>(ty) * p.grid.tilesX + tx], *p.matGrid,
+                                               static_cast<int>(tx * p.P), static_cast<int>(ty * p.P), m));
+                    }
                     ownCb[6] = t.mat ? 1.0f : 0.0f;
                     ownCb[7] = static_cast<float>(mode);
                     C5R_TRY(p.upload(ctx, p.cbOwn, ownCb, sizeof ownCb));

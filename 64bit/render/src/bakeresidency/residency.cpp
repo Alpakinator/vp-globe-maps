@@ -383,6 +383,7 @@ struct Residency::Impl {
     }
 
     int drawFail = -1;   // ticket 5612 (tests): failDrawCopiesAfter
+    bool arraysAsked = true;   // the option; o.arrays is what this field has
     Status allocDraw(int32_t& id) {
         if (drawFail == 0) {
             drawFail = -1;
@@ -1294,6 +1295,7 @@ Status Residency::init(TileBaker* baker, const ResidencyOptions& o, ResidencyLog
     p.releaseAll();
     p.baker = baker;
     p.o = o;
+    p.arraysAsked = o.arrays;
     p.log = log;
     p.logCtx = logCtx;
     p.radius = o.radius;
@@ -1334,9 +1336,13 @@ Status Residency::onField(ID3D11Device* dev, const heightfield::HeightGrid& g, u
     }
     const double t0 = qpcMs();
     const uint32_t tx = g.samplesX / 64, ty = g.samplesY / 64;
-    const bool same = p.haveField && tx == p.tx && ty == p.ty && dev == p.dev;
+    // With arrays every tile in view is kept twice, in its array and as a draw copy. A globe shows up to half its map at
+    // once, so there each tile has one texture of its own, which is drawn as it is.
+    const bool arrays = p.arraysAsked && !globe::announced();
+    const bool same = p.haveField && tx == p.tx && ty == p.ty && dev == p.dev && arrays == p.o.arrays;
     if (!same) {
         p.releaseAll();
+        p.o.arrays = arrays;
         p.t.assign(static_cast<size_t>(tx) * ty, Impl::Tile());
         p.clearMarks();   // ticket 5612: the old map's marks
         p.marked.assign(p.t.size(), 0);
