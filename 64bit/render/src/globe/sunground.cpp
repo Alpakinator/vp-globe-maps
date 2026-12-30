@@ -30,7 +30,7 @@ cbuffer Sun : register(b0) {
     row_major float4x4 cUnproj;     // clip -> offset from the touching point, height, 1
     float4 cEye;                    // the camera there; w the globe's radius
     float4 cEast, cNorth, cUp;      // the globe's axes there
-    float4 cScreen;                 // 2/w, 2/h; z 1 with the fog
+    float4 cScreen;                 // 2/w, 2/h; z 1 with the fog; w how much deeper than the game paints (0: as it paints)
     float4 cNet;                    // N, the margin's rows, world units of the height 1, the shadow's first step up
     float4 cSun;                    // to the sun in the middle of the view; w the rise per world unit
     float4 cField;                  // 1 / samples in x and y; plots in x and y
@@ -106,6 +106,26 @@ float shaded(float2 p, float2 d, float3 on, float3 way) {
     return 1 - lit;
 }
 
+// How much of the sky the ground around takes away: 0 on open or level ground, more in valleys and at a mountain's foot.
+float hidden(float2 p, float3 on, float3 x, float3 y) {
+    const bool round_ = five(on) > cos(100 / cEye.w);
+    const float start = height(p) * cNet.z;
+    float sum = 0;
+    [loop] for (int i = 0; i < 6; i++) {
+        const float a = (i + 0.25) * PI / 3;
+        const float2 d = float2(cos(a), sin(a));
+        float steep = 0;
+        [loop] for (int k = 0; k < 4; k++) {
+            const float far = 5 * exp2(k);
+            float2 q = p + d * far;
+            [branch] if (round_) q = sampleAt(latticeOf(normalize(on + (x * d.x + y * d.y) * (far / cEye.w)), cNet.x));
+            steep = max(steep, (height(q) * cNet.z - start) / far);
+        }
+        sum += steep * steep / (1 + steep * steep);
+    }
+    return sum / 6;
+}
+
 float4 ps(float4 pos : SV_Position) : SV_Target {
     const float depth =
 #if MULTI
@@ -154,6 +174,13 @@ float4 ps(float4 pos : SV_Position) : SV_Target {
     default: a = light(Lit[4], was); b = light(Lit[4], now); c = light(Shade[4], now); break;
     }
     float3 part = pow(max(lerp(b, c, dark), 1e-3) / max(a, 1e-3), 1 / 2.2);     // the picture is as shown on a screen
+    [branch] if (cScreen.w > 0) {
+        const float bright = dot(part, float3(0.30, 0.59, 0.11));
+        // in the shade the ground keeps its own colour; the styles' shade is violet or blue
+        part = lerp(part, bright, 0.6 * cScreen.w * saturate(1.15 - bright));
+        part *= pow(max(bright, 0.05), 0.18 * cScreen.w);                       // lit and shaded sides further apart
+        part *= 1 - cScreen.w * min(0.95 * hidden(p, on, x, y), 0.45);          // never so dark that a tile can't be read
+    }
     part = lerp(part, 1, unseen);
     return float4(part * 0.5, 1);
 }
@@ -189,6 +216,7 @@ void put(float* o, const GlobeNet::Vec& v) {
 }
 
 std::atomic<bool> s_on{false};
+std::atomic<float> s_deep{0.0f};
 
 // what the paint told
 std::mutex s_lock;
@@ -210,6 +238,8 @@ void forget() {
 }  // namespace
 
 void sunOnGround(bool on) { s_on = on; }
+void sunDepth(float deeper) { s_deep = deeper; }
+float sunDepth() { return sunOnGround() ? s_deep.load() : 0.0f; }
 bool sunOnGround() { return s_on && announced() > 0; }
 
 void groundPainted(int sampleX, int sampleY, unsigned style, ID3D11ShaderResourceView* sun, ID3D11ShaderResourceView* shade) {
@@ -461,6 +491,7 @@ struct GroundSun::Impl {
             put(c.up, f.up);
             c.screen[0] = 2.0f / static_cast<float>(w);
             c.screen[1] = 2.0f / static_cast<float>(h);
+            c.screen[3] = s_deep;
             const int n = f.n, m = GlobeNet::MARGIN;
             c.net[0] = static_cast<float>(n);
             c.net[1] = static_cast<float>(m);

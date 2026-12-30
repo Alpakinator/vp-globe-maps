@@ -16,6 +16,8 @@ namespace globe {
 
 // Set before a map's tiles are painted; off: all as if this file were not there.
 void sunOnGround(bool on);
+void sunDepth(float deeper);    // 0: as deep as the game paints its light; 1: darker valleys, richer shade. At any time
+float sunDepth();           // the same; 0 without that sun
 bool sunOnGround();         // and the map is a globe
 
 // Meanwhile the ground is painted as if it were level: the light on level ground is never dark. A slope that was painted

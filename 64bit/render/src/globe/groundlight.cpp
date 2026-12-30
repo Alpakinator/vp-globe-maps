@@ -104,6 +104,15 @@ float4 relief(V i) : SV_Target {
     const float3 n = normalize(float3(x, y, 4));
     return float4(n * 0.5 + 0.5, 0);
 }
+
+Texture2D tPaint : register(t0);
+float4 whole(uint i : SV_VertexID) : SV_Position { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1); }
+float4 gild(float4 pos : SV_Position) : SV_Target {
+    float4 c = tPaint.Load(int3(pos.xy, 0));
+    const float warm = smoothstep(0.02, 0.25, (c.r - c.b) / max(max(c.r, c.g), 0.02));
+    c.rgb *= lerp(1, float3(1.05, 1.01, 0.89), warm * cRay.x);
+    return c;
+}
 )";
 
 Status hr(HRESULT h, const char* what) { return SUCCEEDED(h) ? Status::Ok() : Status::fail(Err::Device, std::string("ground paint: ") + what + " failed"); }
@@ -147,6 +156,10 @@ void GroundLight::turnNormals(std::vector<float>& normals) const {
 struct GroundPaint::Impl {
     ComPtr<ID3D11VertexShader> vs;
     ComPtr<ID3D11PixelShader> ps, relief;
+    ComPtr<ID3D11VertexShader> all;
+    ComPtr<ID3D11PixelShader> gild;
+    ComPtr<ID3D11Texture2D> before;      // the paint before it was gilded
+    ComPtr<ID3D11ShaderResourceView> beforeView;
     ComPtr<ID3D11InputLayout> layout;
     ComPtr<ID3D11Buffer> cb;
 };
@@ -159,16 +172,18 @@ Status GroundPaint::begin(ID3D11DeviceContext* ctx, const GroundLight& light, un
     ctx->GetDevice(&dev);
     if (!p_) {
         std::unique_ptr<Impl> p(new Impl);
-        ComPtr<ID3DBlob> v, q, f, e;
-        const char* const entry[3] = {"vs", "ps", "relief"};
-        ComPtr<ID3DBlob>* const code[3] = {&v, &q, &f};
-        for (int k = 0; k < 3; ++k)
-            if (FAILED(D3DCompile(kHlsl, sizeof(kHlsl) - 1, "globe_groundlight.hlsl", nullptr, nullptr, entry[k], k ? "ps_5_0" : "vs_5_0",
+        ComPtr<ID3DBlob> v, q, f, a, c, e;
+        const char* const entry[5] = {"vs", "ps", "relief", "whole", "gild"};
+        ComPtr<ID3DBlob>* const code[5] = {&v, &q, &f, &a, &c};
+        for (int k = 0; k < 5; ++k)
+            if (FAILED(D3DCompile(kHlsl, sizeof(kHlsl) - 1, "globe_groundlight.hlsl", nullptr, nullptr, entry[k], k % 3 ? "ps_5_0" : "vs_5_0",
                                   D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, code[k]->ReleaseAndGetAddressOf(), e.ReleaseAndGetAddressOf())))
                 return Status::fail(Err::Device, std::string("ground paint: D3DCompile: ") + (e ? static_cast<const char*>(e->GetBufferPointer()) : ""));
         C5R_TRY(hr(dev->CreateVertexShader(v->GetBufferPointer(), v->GetBufferSize(), nullptr, &p->vs), "CreateVertexShader"));
         C5R_TRY(hr(dev->CreatePixelShader(q->GetBufferPointer(), q->GetBufferSize(), nullptr, &p->ps), "CreatePixelShader"));
         C5R_TRY(hr(dev->CreatePixelShader(f->GetBufferPointer(), f->GetBufferSize(), nullptr, &p->relief), "CreatePixelShader (relief)"));
+        C5R_TRY(hr(dev->CreateVertexShader(a->GetBufferPointer(), a->GetBufferSize(), nullptr, &p->all), "CreateVertexShader (gild)"));
+        C5R_TRY(hr(dev->CreatePixelShader(c->GetBufferPointer(), c->GetBufferSize(), nullptr, &p->gild), "CreatePixelShader (gild)"));
         const D3D11_INPUT_ELEMENT_DESC el[3] = {{"POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
                                                 {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 8, D3D11_INPUT_PER_VERTEX_DATA, 0},
                                                 {"TEXCOORD", 1, DXGI_FORMAT_R32G32_FLOAT, 0, 16, D3D11_INPUT_PER_VERTEX_DATA, 0}};
@@ -232,6 +247,51 @@ Status GroundPaint::relief(ID3D11DeviceContext* ctx, const GroundLight& light, I
     ctx->PSSetShaderResources(0, 1, &heights);
     ctx->PSSetShader(p_->relief.Get(), nullptr, 0);
     ctx->DrawIndexed(indices, 0, 0);
+    return Status::Ok();
+}
+
+Status GroundPaint::gild(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* paint, float much) {
+    if (!p_ || !paint) return Status::Ok();
+    D3D11_RENDER_TARGET_VIEW_DESC r = {};
+    paint->GetDesc(&r);
+    ComPtr<ID3D11Resource> to;
+    ComPtr<ID3D11Texture2D> tex;
+    paint->GetResource(&to);
+    if (r.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2D || r.Texture2D.MipSlice || FAILED(to.As(&tex))) return Status::Ok();
+    ComPtr<ID3D11Device> dev;
+    ctx->GetDevice(&dev);
+    D3D11_TEXTURE2D_DESC d = {}, was = {};
+    tex->GetDesc(&d);
+    if (p_->before) p_->before->GetDesc(&was);
+    if (was.Width != d.Width || was.Height != d.Height || was.Format != d.Format) {     // a paint can't be read while it is painted
+        d.MipLevels = d.ArraySize = 1;
+        d.Usage = D3D11_USAGE_DEFAULT;
+        d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        d.CPUAccessFlags = d.MiscFlags = 0;
+        D3D11_SHADER_RESOURCE_VIEW_DESC s = {};
+        s.Format = r.Format;
+        s.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        s.Texture2D.MipLevels = 1;
+        C5R_TRY(hr(dev->CreateTexture2D(&d, nullptr, p_->before.ReleaseAndGetAddressOf()), "CreateTexture2D (gild)"));
+        C5R_TRY(hr(dev->CreateShaderResourceView(p_->before.Get(), &s, p_->beforeView.ReleaseAndGetAddressOf()), "CreateShaderResourceView (gild)"));
+    }
+    ID3D11RenderTargetView* none = nullptr;
+    ctx->OMSetRenderTargets(1, &none, nullptr);
+    ctx->CopySubresourceRegion(p_->before.Get(), 0, 0, 0, 0, tex.Get(), 0, nullptr);
+    Constants k = {};
+    k.ray[0] = much;
+    ctx->UpdateSubresource(p_->cb.Get(), 0, nullptr, &k, 0, 0);
+    ctx->OMSetRenderTargets(1, &paint, nullptr);
+    ctx->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+    ctx->PSSetShaderResources(0, 1, p_->beforeView.GetAddressOf());
+    ctx->PSSetConstantBuffers(0, 1, p_->cb.GetAddressOf());
+    ctx->IASetInputLayout(nullptr);
+    ctx->VSSetShader(p_->all.Get(), nullptr, 0);
+    ctx->PSSetShader(p_->gild.Get(), nullptr, 0);
+    ctx->Draw(3, 0);
+    ctx->OMSetRenderTargets(1, &none, nullptr);
+    ID3D11ShaderResourceView* no = nullptr;
+    ctx->PSSetShaderResources(0, 1, &no);
     return Status::Ok();
 }
 

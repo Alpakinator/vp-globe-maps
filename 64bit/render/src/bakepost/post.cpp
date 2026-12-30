@@ -828,6 +828,7 @@ Status BakePost::runBody(ID3D11DeviceContext* ctx, const PostInputs& in, PostOut
             (void)upload(ctx, p.cacheVb.Get(), cg.data(), cg.size() * sizeof(CacheVertex));
         }
         ctx->OMSetRenderTargets(8, noRt, nullptr);
+        if (in.light && globe::sunDepth() > 0) (void)p.paint.gild(ctx, rt0, globe::sunDepth());
     };
     if (nearSize) {
         cacheBake(nearRtv[0].Get(), nearRtv[1].Get(), nearSize);

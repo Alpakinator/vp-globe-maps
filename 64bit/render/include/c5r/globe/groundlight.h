@@ -13,6 +13,7 @@
 struct ID3D11Buffer;
 struct ID3D11Device;
 struct ID3D11DeviceContext;
+struct ID3D11RenderTargetView;
 struct ID3D11ShaderResourceView;
 
 namespace c5r {
@@ -49,6 +50,8 @@ class GroundPaint {
     Status relief(ID3D11DeviceContext* ctx, const GroundLight& light, ID3D11ShaderResourceView* heights, const float step[2], float strength);
     // The shadows, ONE + ONE.
     Status shadow(ID3D11DeviceContext* ctx, const GroundLight& light, const ShadowInputs& in);
+    // After relief: a little golden sunshine over a finished paint, on warm colours only. Snow and bare rock stay as they are.
+    Status gild(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* paint, float much);
 
   private:
     struct Impl;
