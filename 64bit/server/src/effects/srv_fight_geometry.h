@@ -93,7 +93,7 @@ public:
 	              double elapsed);
 	// Globe maps: the ground the fight is on; what is asked here is answered on it, and toNet takes the records off it.
 	void fightWay(uint32_t seq, const srvunits::FightRoute& way) { ways_[seq] = way; }
-	void toNet(VPTrigRecord& r) override;
+	bool toNet(VPTrigRecord& r) override;
 	// Fight ends (not clip ends) drop the fight's state.
 	void ownerEnds(const std::vector<srvunits::OwnerEnd>& ends);
 

@@ -334,7 +334,8 @@ public:
 		return false;
 	}
 	// Globe maps: a fight's records are on its own ground until they are sent: to the net (srv_fight_seam.h).
-	virtual void toNet(VPTrigRecord& r) { (void)r; }
+	// False: the record is as it was.
+	virtual bool toNet(VPTrigRecord& r) { (void)r; return false; }
 	// The figure's root; false: not known.
 	virtual bool figure(int32_t player, int32_t unit, int32_t figure, float out[3]) = 0;
 	// The unit's root; false: not known (the record is then not sent: counted noPosition).
@@ -702,6 +703,17 @@ private:
 	int64_t frame_ = 0;
 	double dt_ = 0;
 	uint32_t nextHandle_ = 0;
+	// Globe maps. An effect that is moved lays its smoke on a straight line between two places. Where its way goes on
+	// elsewhere on the net that line would run across the map: there it ends and the same one starts anew.
+	struct Crossing
+	{
+		VPTrigRecord start;       // as sent, on the net
+		float ground[2], net[2];  // its last place
+		uint32_t handle;          // what the player knows it by now
+	};
+	std::map<uint32_t, Crossing> crossings_;   // by the handle it was given
+	size_t send(VPTrigRecord& r);
+	size_t sendOnWay(VPTrigRecord& r);
 	std::map<UnitKey, FightRef> units_;              // the units of the running fights
 	std::set<uint32_t> endedSeq_;                    // fights that ended (their seq)
 	std::set<InstKey> endedInst_;                    // clip instances that ended

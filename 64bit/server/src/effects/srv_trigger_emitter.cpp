@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstring>
 
 namespace srveffects {
 
@@ -1216,6 +1217,67 @@ void TriggerEmitter::ageEffects()
 	}
 }
 
+size_t TriggerEmitter::send(VPTrigRecord& r)
+{
+	if(!sink_.record(r))
+	{
+		++c_.sinkDropped;
+		return 0;
+	}
+	++c_.kinds[r.kind];
+	return 1;
+}
+
+// Globe maps: a fight's record from its own ground to the net (FigurePositions::toNet); any other as it is.
+size_t TriggerEmitter::sendOnWay(VPTrigRecord& r)
+{
+	const float x = r.pos[0], y = r.pos[1];
+	const bool onWay = pos_ && pos_->toNet(r);
+	if(r.kind == VPTRIG_OWNER_END && VPTrigIsFightEnd(r))
+		for(auto it = crossings_.begin(); it != crossings_.end();)
+			it = it->second.start.fightSeq == r.fightSeq ? crossings_.erase(it) : std::next(it);
+	if(r.kind == VPTRIG_EFFECT_START && onWay)
+	{
+		Crossing& c = crossings_[r.handle];
+		c.start = r;
+		c.ground[0] = x;
+		c.ground[1] = y;
+		c.net[0] = r.pos[0];
+		c.net[1] = r.pos[1];
+		c.handle = r.handle;
+		return send(r);
+	}
+	auto it = r.kind == VPTRIG_EFFECT_MOVE || r.kind == VPTRIG_EFFECT_STOP ? crossings_.find(r.handle) : crossings_.end();
+	if(it == crossings_.end())
+		return send(r);
+	Crossing& c = it->second;
+	r.handle = c.handle;
+	if(r.kind == VPTRIG_EFFECT_STOP)
+	{
+		crossings_.erase(it);
+		return send(r);
+	}
+	const double went = std::hypot(x - c.ground[0], y - c.ground[1]), there = std::hypot(r.pos[0] - c.net[0], r.pos[1] - c.net[1]);
+	c.ground[0] = x;
+	c.ground[1] = y;
+	c.net[0] = r.pos[0];
+	c.net[1] = r.pos[1];
+	if(!onWay || !(there > 2 * went + 32))   // half a tile: less does not show
+		return send(r);
+	VPTrigRecord stop = r, start = c.start;
+	stop.kind = VPTRIG_EFFECT_STOP;
+	stop.scale = 0;
+	std::memset(stop.pos, 0, sizeof(stop.pos));
+	std::memset(stop.orient, 0, sizeof(stop.orient));
+	std::memset(stop.vel, 0, sizeof(stop.vel));
+	start.frameId = r.frameId;
+	std::memcpy(start.pos, r.pos, sizeof(start.pos));
+	std::memcpy(start.orient, r.orient, sizeof(start.orient));
+	std::memcpy(start.vel, r.vel, sizeof(start.vel));
+	start.handle = c.handle = ++nextHandle_;
+	return send(stop) + send(start);
+}
+
 size_t TriggerEmitter::endFrame()
 {
 	if(!inFrame_)
@@ -1234,17 +1296,7 @@ size_t TriggerEmitter::endFrame()
 	});
 	size_t n = 0;
 	for(Pending& p : pending_)
-	{
-		if(pos_)
-			pos_->toNet(p.r);
-		if(sink_.record(p.r))
-		{
-			++n;
-			++c_.kinds[p.r.kind];
-		}
-		else
-			++c_.sinkDropped;
-	}
+		n += sendOnWay(p.r);
 	pending_.clear();
 	sink_.droppedLate(lateThisFrame_);
 	lateThisFrame_ = 0;

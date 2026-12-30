@@ -183,11 +183,11 @@ srvunits::FightRoute FightGeometry::wayOf(int32_t player, int32_t unit) const
 	return w == ways_.end() ? srvunits::FightRoute() : w->second;
 }
 
-void FightGeometry::toNet(VPTrigRecord& r)
+bool FightGeometry::toNet(VPTrigRecord& r)
 {
 	auto w = r.fightSeq ? ways_.find(r.fightSeq) : ways_.end();
 	if(w == ways_.end() || (r.kind != VPTRIG_SOUND_START && r.kind != VPTRIG_EFFECT_START && r.kind != VPTRIG_EFFECT_MOVE))
-		return;
+		return false;
 	double yaw;
 	srvunits::ToNet(w->second, r.pos[0], r.pos[1], yaw);
 	const float c = (float)std::cos(yaw / 2), s = (float)std::sin(yaw / 2);
@@ -199,6 +199,7 @@ void FightGeometry::toNet(VPTrigRecord& r)
 	const float vx = r.vel[0], vy = r.vel[1], cy = (float)std::cos(yaw), sy = (float)std::sin(yaw);
 	r.vel[0] = cy * vx - sy * vy;
 	r.vel[1] = sy * vx + cy * vy;
+	return true;
 }
 
 float FightGeometry::ground(float x, float y, const srvunits::FightRoute& way) const

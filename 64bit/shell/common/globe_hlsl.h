@@ -155,6 +155,20 @@ P place(float4 clip, float strip, bool given, float down) {
     return p;
 }
 
+#if SCREEN
+float3 flatly(float4 clip) { const float4 w = mul(clip, cUnproj); return w.xyz / w.w; }
+// a place at the way (to) from the sphere point on, whose east and north are x and y
+P beside(float3 on, float3 x, float3 y, float2 to, float height) {
+    P p;
+    const float l = length(to), t = l / cLatInt.w, k = cLatInt.w + height;
+    p.lat = 0;
+    p.front = 1;
+    p.on = l > 0 ? on * cos(t) + (x * to.x + y * to.y) / l * sin(t) : on;
+    p.pos = mul(float4(dot(p.on, cEast.xyz) * k, dot(p.on, cNorth.xyz) * k, dot(p.on, cUp.xyz) * k - cLatInt.w, 1), cProj);
+    return p;
+}
+#endif
+
 P place(float4 clip, float strip, bool given) { return place(clip, strip, given, 0); }
 
 void put(inout TriangleStream<O> s, V v, P p, float4 cut, float3 fade) {
@@ -285,6 +299,30 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
             s.RestartStrip();
         }
         return;
+    }
+#endif
+#if SCREEN
+    // The EXE's particles are squares of two triangles. One that reaches over a cut is laid whole about its middle, which
+    // is that of either triangle's longest edge, along the globe itself.
+    {
+        const float N = cLatInt.z;
+        const float3 pa = flatly(i[0].POS), pb = flatly(i[1].POS), pc = flatly(i[2].POS);
+        const float ab = distance(pa, pb), bc = distance(pb, pc), ca = distance(pc, pa), l = max(ab, max(bc, ca));
+        const float2 mid = (ab == l ? pa.xy + pb.xy : bc == l ? pb.xy + pc.xy : pc.xy + pa.xy) / 2;
+        const float2 m = lattice(float3(mid, 0)), h = m.y > 1.5 * N ? m : float2(-m.x, 3 * N - m.y);
+        const float reach = 0.5 * l * cLat.z / 0.866;
+        const float up = h.y - 2 * N, k = floor((2 * h.x + h.y - 2 * N) / (2 * N));
+        const float room = min(h.x - k * N, (k + 3) * N - h.x - h.y);
+        if (up > -reach && (up < reach || room < reach)) {
+            const float3 on = toSphereOf(m, N, 0, false), e = toSphereOf(m + float2(0.02, 0), N, 0, false);
+            const float3 x = normalize(e - on * dot(e, on)), y = cross(on, x);
+            a = beside(on, x, y, pa.xy - mid, pa.z); b = beside(on, x, y, pb.xy - mid, pb.z); c = beside(on, x, y, pc.xy - mid, pc.z);
+            put(s, i[0], a, a.front, 0);
+            put(s, i[1], b, b.front, 0);
+            put(s, i[2], c, c.front, 0);
+            s.RestartStrip();
+            return;
+        }
     }
 #endif
     // A thing beside a cut may reach over the middle of the gap: it stays whole, on the side its middle is on.
