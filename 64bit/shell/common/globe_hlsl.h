@@ -375,8 +375,8 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
 #if SCREEN
     // The EXE's particles are squares of two triangles, about the middle of either one's longest edge. One that reaches
     // over a cut is laid whole about that middle, along the globe itself. So is a large one, in pieces: flat, the middle
-    // of a blast wave would be under the ground and only its corners would show. Large is what is wide along the ground;
-    // tall and narrow things (the light over a selected unit) keep their corners, which their neighbours share.
+    // of a blast wave would be under the ground and only its corners would show. Large is what is wide along the ground.
+    // Narrow things keep their corners, which their neighbours share (the panels of the light over a selected unit).
     {
         const float N = cLatInt.z;
         const float3 pa = flatly(i[0].POS), pb = flatly(i[1].POS), pc = flatly(i[2].POS);
@@ -388,11 +388,12 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
         const float up = h.y - 2 * N, k = floor((2 * h.x + h.y - 2 * N) / (2 * N));
         const float room = min(h.x - k * N, (k + 3) * N - h.x - h.y);
         const bool cut = up > -reach && (up < reach || room < reach), large = tiles > 1;
-        // A strip stretched along its emitter's speed (a boat's wake): where the emitter goes over a cut its place on the net
-        // jumps, and the strip of that moment lies across the whole net. It is no part of the picture.
-        const float2 ea = pb.xy - pa.xy, eb = pc.xy - pa.xy;
-        if (cut && tiles > 3 && abs(ea.x * eb.y - ea.y * eb.x) < 0.1 * wide * wide) return;
-        if (cut || large) {
+        // A ship's wake is foam lying flat, which the EXE sows along the way since its last frame. Where the ship goes over a
+        // cut its place on the net jumps, and that row of foam lies in the empty wedge between two pieces of the net, where
+        // no tile reaches (an edge tile's corner does by 0.58): at no place of the globe.
+        const float high = max(pa.z, max(pb.z, pc.z)) - min(pa.z, min(pb.z, pc.z));
+        if (up > 0 && room < -0.6 && high < 0.02 * wide) return;
+        if (large || cut && tiles > 0.5) {
             const float3 on = toSphereOf(m, N, 0, false), e = toSphereOf(m + float2(0.02, 0), N, 0, false);
             const float3 x = normalize(e - on * dot(e, on)), y = cross(on, x);
             const int n = large ? 4 : 1;
