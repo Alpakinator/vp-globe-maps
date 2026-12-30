@@ -55,7 +55,7 @@ float4 vs(uint i : SV_VertexID) : SV_Position { return float4(i == 1 ? 3 : -1, i
 )";
 
 const char kRest[] = R"(
-static const float SOFT = 0.8;               // world units of height
+static const float SOFT = 0.3;               // world units of height
 static const float ROW = 0.86602540378;     // between two rows of samples, in columns
 float height(float2 p) { return Height.SampleLevel(Wrap, (float2(p.x, p.y / ROW) + 0.5) * cField.xy, 0); }
 
@@ -98,7 +98,7 @@ float shaded(float2 p, float2 d, float3 on, float3 way) {
                 [branch] if (round_) q = sampleAt(latticeOf(normalize(on + step_ * k), cNet.x));
                 const float h = height(q);
                 // the game's rule is yes or no; this is soft where a shadow ends, and where the walk does
-                const float under = saturate((h * cNet.z - start - rise * k) / SOFT) * saturate((41 - k) / 8.0);
+                const float under = saturate((h * cNet.z - start - rise * k) / SOFT) * saturate((41 - k) / 3.0);
                 lit = min(lit, 1 - under * saturate((h * 255 - 64) / 96));
             }
         }

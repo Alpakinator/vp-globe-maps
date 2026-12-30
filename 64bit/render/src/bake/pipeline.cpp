@@ -1677,12 +1677,18 @@ Status PipelineBaker::Impl::bakeBody(const BakeRequest& req, const Overrides& ov
     // 2. The passes after the blend (3403), on the same grid (its normals: the products above, size checked by prepCpu).
     // On a globe they are turned to north, and the shadows have a pass of their own: the light of the bake is one for the
     // whole map, the pieces of the net are not.
-    std::vector<float> turned;
+    std::vector<float> turned, shine;
     globe::GroundLight light;
     const bool globeTile = globe::groundLight(g, static_cast<int>(w.ox), static_cast<int>(w.oy), gw, gh, light);
     if (globeTile) {
         turned = pp.normals;
         light.turnNormals(turned);
+        if (light.level && info.needSecond) {
+            shine = pp.normals;
+            light.level = false;
+            light.turnNormals(shine);
+            light.level = true;
+        }
     }
     const std::vector<float>& normals = globeTile ? turned : pp.normals;
     if (!p.styleLoaded[info.style] && p.loader.running) {
@@ -1705,6 +1711,7 @@ Status PipelineBaker::Impl::bakeBody(const BakeRequest& req, const Overrides& ov
     pin.originX = static_cast<int>(w.ox);
     pin.originY = static_cast<int>(w.oy);
     pin.gridNormals = normals.data();
+    if (!shine.empty()) pin.shineNormals = shine.data();
     pin.gridNormalCount = gw * gh;
     pin.gridW = gw;
     pin.gridH = gh;
