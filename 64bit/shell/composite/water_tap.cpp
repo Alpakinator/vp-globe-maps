@@ -541,6 +541,27 @@ static bool AddDrawRecord(uint32_t system, uint32_t h, uint32_t material, uint32
 	return true;
 }
 
+// The draw record of these buffers by its contents, 0: none. On the largest maps the EXE loses the river's handle while it
+// loads; the record and the buffers stay as they were made.
+static uint32_t FindDrawRecord(uint32_t material, uint32_t vb, uint32_t ib, uint32_t tris)
+{
+	const uint32_t n = 256;
+	unsigned char* const block = (unsigned char*)malloc(n * WT_REC_BYTES);
+	uint32_t found = 0;
+	for (uint32_t h = 0; block && h < WT_REC_MAX && !found; h += n)
+	{
+		bool fault = false;
+		if (!SafeRead(A.recTab + WT_REC_BYTES * h, block, n * WT_REC_BYTES, &fault)) break;
+		for (uint32_t i = h ? 0 : 1; i < n && !found; ++i)
+		{
+			const unsigned char* const rec = block + i * WT_REC_BYTES;
+			if (U32(rec, 4) == ib && U32(rec, 8) == vb && U32(rec, 0xC) == tris && U16(rec, 0) == material) found = h + i;
+		}
+	}
+	free(block);
+	return found;
+}
+
 static int AddDraw(uint32_t system, int vbRec, int ibRec, uint32_t indexCount, uint32_t material, uint32_t pass)
 {
 	Item* it = NewItem(system, VPWROLE_DRAW);
@@ -567,7 +588,13 @@ static uint32_t Gather(const WaterTapEnv& env)
 	WT_CHECK(AddObject(VPWSYS_RIVER, A.river, WT_RIVER_BYTES, 0, 0, base, &fault));
 	if (river[0x2C] == 1)
 	{
-		const uint32_t hr = U32(river, 0x18), hv = U32(river, 0x1C), hi = U32(river, 0x20), tris = U32(river, 0x28);
+		uint32_t hr = U32(river, 0x18);
+		const uint32_t hv = U32(river, 0x1C), hi = U32(river, 0x20), tris = U32(river, 0x28);
+		if (!hr && hv && hi && tris)
+		{
+			hr = FindDrawRecord(WT_MAT_WATER, hv, hi, tris);
+			WLOG("water_tap: the EXE's river object has lost its draw record; by its buffers it is 0x%X", hr);
+		}
 		WT_CHECK(AddDrawRecord(VPWSYS_RIVER, hr, WT_MAT_WATER, hv, hi, 0x18, base, rec, &fault));
 		if (U32(rec, 0xC) != tris) { _snprintf_s(g_why, _TRUNCATE, "river draw record: %u triangles, River+0x28 says %u", U32(rec, 0xC), tris); return VPWTAPF_LAYOUT; }
 		int vb = AddBuffer(env, VPWSYS_RIVER, hv, false, 0x1C, &fault);
