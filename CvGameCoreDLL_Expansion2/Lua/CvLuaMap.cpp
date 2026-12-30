@@ -727,7 +727,9 @@ int CvLuaMap::lGetAIMapHint(lua_State* L)
 int CvLuaMap::lGetNumTilesOfLandmass(lua_State* L)
 {
 	int iLandmass = lua_tointeger(L, 1);
-	lua_pushinteger(L, GC.getMap().getLandmassById(iLandmass)->getNumTiles());
+	// a place of a globe's grid without a tile has no landmass (-1)
+	CvLandmass* pLandmass = GC.getMap().getLandmassById(iLandmass);
+	lua_pushinteger(L, pLandmass ? pLandmass->getNumTiles() : 0);
 	return 1;
 }
 
