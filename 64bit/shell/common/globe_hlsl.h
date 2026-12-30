@@ -68,7 +68,7 @@ float3 toSphere(float2 at, float N) { return toSphereOf(at, N, 0, false); }
 
 // Macros: V the program's outputs, POS its position; GROUND, MAXV; OVERLAY 1 for the overlay's target;
 // SCREEN 1 for draws that may be no part of the world; SINK 1 with GROUND for the ice; VEIL 1 with GROUND for large
-// triangles that are seen through.
+// triangles that are seen through (it needs V part(V a, V b, float t), the way from a to b).
 static const char kMain[] = R"(
 struct O {
     V v;
@@ -202,6 +202,40 @@ void put(inout TriangleStream<O> s, V v, P p, float4 cut, float3 fade) {
     s.Append(o);
 }
 
+#if VEIL
+// One side's part of a triangle the cut goes through; h: how far on that side each corner is. The new corners lie on the
+// sphere right on the cut, where the other side has its own. Cut out of the bent triangle instead, the two sides would end
+// on two chords, a hair apart, and what is seen through shows that as a line.
+void half_(inout TriangleStream<O> s, V a, V b, V c, float strip, float3 h, float3 e, float3 f) {
+    const bool3 on = h > 0;
+    const bool one = (on.x ? 1 : 0) + (on.y ? 1 : 0) + (on.z ? 1 : 0) == 1;
+    // turned until the corner that is alone comes first, or, if two are on this side, last
+    const int turn = one ? (on.x ? 0 : on.y ? 1 : 2) : (!on.z ? 0 : !on.x ? 1 : 2);
+    V p = a, q = b, r = c;
+    if (turn == 1) { p = b; q = c; r = a; h = h.yzx; e = e.yzx; f = f.yzx; }
+    if (turn == 2) { p = c; q = a; r = b; h = h.zxy; e = e.zxy; f = f.zxy; }
+    const float pr = h.x / (h.x - h.z);
+    const V vpr = part(p, r, pr);
+    const P ppr = place(vpr.POS, strip, true), pp = place(p.POS, strip, true);
+    put(s, p, pp, float4(e.x, f.x, 1, pp.front), 0);
+    if (one) {
+        const float pq = h.x / (h.x - h.y);
+        const V vpq = part(p, q, pq);
+        const P ppq = place(vpq.POS, strip, true);
+        put(s, vpq, ppq, float4(lerp(e.x, e.y, pq), lerp(f.x, f.y, pq), 1, ppq.front), 0);
+        put(s, vpr, ppr, float4(lerp(e.x, e.z, pr), lerp(f.x, f.z, pr), 1, ppr.front), 0);
+    } else {
+        const float qr = h.y / (h.y - h.z);
+        const V vqr = part(q, r, qr);
+        const P pq = place(q.POS, strip, true), pqr = place(vqr.POS, strip, true);
+        put(s, q, pq, float4(e.y, f.y, 1, pq.front), 0);
+        put(s, vpr, ppr, float4(lerp(e.x, e.z, pr), lerp(f.x, f.z, pr), 1, ppr.front), 0);
+        put(s, vqr, pqr, float4(lerp(e.y, e.z, qr), lerp(f.y, f.z, qr), 1, pqr.front), 0);
+    }
+    s.RestartStrip();
+}
+#endif
+
 // The three corners are three variables: Wine's shader compiler gives an array of structs one place for all of them.
 [maxvertexcount(MAXV)]
 void main(triangle V i[3], inout TriangleStream<O> s) {
@@ -287,14 +321,17 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
 #else
 #if VEIL
             const float3 e = q - j * N + room, f = across ? up : (j + 3) * N - qr + room, h = x2 - axis;
+            if (both) half_(s, i[0], i[1], i[2], j, h, e, f); else
 #else
             const float3 e = q - j * N + room, f = (j + 3) * N - qr + room, h = x2 - axis;
 #endif
 #endif
-            put(s, i[0], a, float4(e.x, f.x, h.x, a.front), 0);
-            put(s, i[1], b, float4(e.y, f.y, h.y, b.front), 0);
-            put(s, i[2], c, float4(e.z, f.z, h.z, c.front), 0);
-            s.RestartStrip();
+            {
+                put(s, i[0], a, float4(e.x, f.x, h.x, a.front), 0);
+                put(s, i[1], b, float4(e.y, f.y, h.y, b.front), 0);
+                put(s, i[2], c, float4(e.z, f.z, h.z, c.front), 0);
+                s.RestartStrip();
+            }
         }
         if (min(min(x2.x, x2.y), x2.z) < axis) {
             if (both || VEIL) { a = place(i[0].POS, j - 1, true); b = place(i[1].POS, j - 1, true); c = place(i[2].POS, j - 1, true); }
@@ -305,14 +342,17 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
 #else
 #if VEIL
             const float3 e = (j + 2) * N - qr + room, f = across ? up : q - (j - 1) * N + room, h = axis - x2;
+            if (both) half_(s, i[0], i[1], i[2], j - 1, h, e, f); else
 #else
             const float3 e = (j + 2) * N - qr + room, f = q - (j - 1) * N + room, h = axis - x2;
 #endif
 #endif
-            put(s, i[0], a, float4(e.x, f.x, h.x, a.front), 0);
-            put(s, i[1], b, float4(e.y, f.y, h.y, b.front), 0);
-            put(s, i[2], c, float4(e.z, f.z, h.z, c.front), 0);
-            s.RestartStrip();
+            {
+                put(s, i[0], a, float4(e.x, f.x, h.x, a.front), 0);
+                put(s, i[1], b, float4(e.y, f.y, h.y, b.front), 0);
+                put(s, i[2], c, float4(e.z, f.z, h.z, c.front), 0);
+                s.RestartStrip();
+            }
         }
         return;
     }

@@ -136,8 +136,10 @@ void GridParts(const GlobeOverlayWindow& w, Constants& k, const float p[16], std
 	const double col = 1 / k.lat[2], row = 1 / k.lat[3], r3 = -3 - w.r;
 	const double mapX = (r3 * 0.5 - w.q) * col, mapY = r3 * row;                // plot (0, 0)
 	const double cx = k.unproj[12], cy = k.unproj[13], hx = fabs(k.unproj[0]), hy = fabs(k.unproj[5]);
-	const double x0 = fmax(cx - hx, mapX + 0.5 * col), x1 = fmin(cx + hx, mapX + (5 * w.n - 0.5) * col);
-	const double y0 = fmax(cy - hy, mapY), y1 = fmin(cy + hy, mapY + (3 * w.n + 6) * row);
+	// A cell whose middle lies outside the window is missing from the mesh, and the first and last row and the last column
+	// inside have a part of it: they are left to the next block.
+	const double x0 = fmax(cx - hx, mapX + 0.5 * col), x1 = fmin(cx + hx - col, mapX + (5 * w.n - 0.5) * col);
+	const double y0 = fmax(cy - hy + row, mapY), y1 = fmin(cy + hy - row, mapY + (3 * w.n + 6) * row);
 	// The EXE fills its mesh from the left, whole columns of the rows in view, and stops at HEXES: from far out it lacks the
 	// columns to the right. The first starts up to a column and a half before the block.
 	const int whole = HEXES / ((int)ceil((y1 - y0) / row) + 3) - 2;

@@ -284,12 +284,18 @@ struct Bend::Impl {
             if (e[i].position) pos = "m" + std::to_string(i);
         }
         src += "};\n";
+        if (veil) {
+            src += "V part(V a, V b, float t) {\n    V v = a;\n";
+            for (size_t i = 0; i < e.size(); ++i)
+                if (e[i].type == D3D_REGISTER_COMPONENT_FLOAT32) src += "    v.m" + std::to_string(i) + " = lerp(a.m" + std::to_string(i) + ", b.m" + std::to_string(i) + ", t);\n";
+            src += "    return v;\n}\n";
+        }
         if (pos.empty()) {
             st.why = "no SV_Position";
             return nullptr;
         }
         src += shadow ? kShadow : kMain;
-        const D3D_SHADER_MACRO mac[] = {{"POS", pos.c_str()}, {"GROUND", ground ? "1" : "0"}, {"MAXV", veil ? "9" : ground ? "6" : "3"}, {"OVERLAY", "0"}, {"LIT", light ? "1" : "0"}, {"SEAM", seam ? "1" : "0"}, {"SINK", ice ? "1" : "0"}, {"VEIL", veil ? "1" : "0"}, {nullptr, nullptr}};
+        const D3D_SHADER_MACRO mac[] = {{"POS", pos.c_str()}, {"GROUND", ground ? "1" : "0"}, {"MAXV", veil ? "11" : ground ? "6" : "3"}, {"OVERLAY", "0"}, {"LIT", light ? "1" : "0"}, {"SEAM", seam ? "1" : "0"}, {"SINK", ice ? "1" : "0"}, {"VEIL", veil ? "1" : "0"}, {nullptr, nullptr}};
         ID3DBlob *b = nullptr, *err = nullptr;
         HRESULT h = D3DCompile(src.data(), src.size(), "globe_bend.hlsl", mac, nullptr, "main", "gs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &b, &err);
         if (FAILED(h) || !b) {

@@ -81,7 +81,7 @@ c5r::Status CellHr(HRESULT h, const char* what)
 }
 
 const uint32_t kCellVerts = 30, kCellIndices = 48, kCellBatch = 1024;   // cells per vertex-buffer fill
-const uint32_t kCellCap = 16384;                                        // cells per view; more are dropped (counted)
+const uint32_t kCellCap = 32768;                                        // cells per view; more are dropped (counted)
 
 // One prism in the vertex order of FOW_System's buffer: the top's six corners, then per side i (corner i to i + 1) bottom i,
 // bottom i + 1, top i, top i + 1; corners (32, -21.333), (32, 21.333), (0, 42.667), (-32, 21.333), (-32, -21.333),
