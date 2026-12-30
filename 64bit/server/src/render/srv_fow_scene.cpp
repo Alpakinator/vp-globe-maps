@@ -1536,7 +1536,9 @@ ID3D11ShaderResourceView* FowScene::beforeWorld(ID3D11DeviceContext* ctx, const 
 	m_cloudWorld = cw;
 	bool builtNow = false;   // ticket 0339: a new mask this frame (handed over to the EXE's model draws)
 	// ticket 0674: the window is part of the key (a camera window changes with the camera inside one pair generation)
-	if(!m_built || !m_maskOk || m_builtFogGen != m_fogGen || m_builtPairGen != m_pairGen || m_builtPairSlot != m_pairSlot ||
+	// a globe's window is the same for every pair: a new pair alone changes nothing of its mask
+	const bool newPair = !c5r::globe::on() && (m_builtPairGen != m_pairGen || m_builtPairSlot != m_pairSlot);
+	if(!m_built || !m_maskOk || m_builtFogGen != m_fogGen || newPair ||
 	   m_builtViews != m_winViews || memcmp(m_builtProj, m_winProj, sizeof(m_builtProj)) != 0)
 	{
 		m_maskStats = cf::MaskStats();
@@ -1662,6 +1664,7 @@ void FowScene::handOver(ID3D11DeviceContext* ctx, bool builtNow)
 		in.numViews = std::min<uint32_t>(m_builtViews, VPSHELL_FOWMASK_MAX_VIEWS);
 		memcpy(in.overlayProj, m_builtProj, sizeof(float) * 16 * in.numViews);
 		in.pairGeneration = m_pairGen;
+		in.steady = c5r::globe::on();
 		in.pairPresentCount = m_pairPresent;
 		in.fogGeneration = m_fogGen;
 		memcpy(in.fowAnim, m_terrain.fowAnim, sizeof(in.fowAnim));
@@ -1968,6 +1971,7 @@ void FowScene::drawParticles(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* r
 	in.views = m_lastIn.views;
 	in.numViews = m_drawViews;   // ticket 0736: only the camera's views (beforeWorld)
 	in.world = m_cloudWorld;
+	in.map = m_lastIn.map;
 	const int64_t q0 = Qpc();
 	particleTiming(ctx, true);
 	const c5r::Status st = m_mod->drawParticles(ctx, in, &m_partStats);

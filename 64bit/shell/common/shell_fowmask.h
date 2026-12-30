@@ -32,6 +32,7 @@
 #define VPSHELL_FOWMASK_MAGIC 0x4B534D46u     /* 'FMSK' */
 #define VPSHELL_FOWMASK_VERSION 1u
 #define VPSHELL_FOWMASK_SLOTS 3u
+#define VPSHELL_FOWMASK_AGAIN 2
 #define VPSHELL_FOWMASK_MAX_VIEWS 4u
 #define VPSHELL_FOWMASK_NONE 0xFFFFFFFFu
 
@@ -109,7 +110,7 @@ struct VPShellFowMaskSection
 	volatile uint32_t faultsTotal;   // a slot texture not made, a copy refused
 	volatile uint32_t heartbeat;     // +1 every server frame the fog was drawn in
 	// ---- consumer (composite), single 32-bit stores ----
-	volatile uint32_t wanted;        // 1 = model_fow on: make the slot textures and publish
+	volatile uint32_t wanted;        // 1 = model_fow on: make the slot textures and publish; VPSHELL_FOWMASK_AGAIN: once more now
 	volatile uint32_t inUseSlot;     // the slot the consumer's copy reads now (the server never writes it)
 	volatile uint32_t ackGeneration; // the generation the consumer copied last
 	volatile uint32_t consumerPid;

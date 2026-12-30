@@ -1713,7 +1713,22 @@ static void Run(const FowModelsEnv& env, double now)
 				g_waitCountedMs, g_waitMs * kWaitSlowFactor, state, g_sec->publishedTotal, g_waitBoxMs);
 		return;
 	}
-	if (g_copyInflight || (gen == g_sec->ackGeneration && g_haveCopied)) return;
+	if (!g_copyInflight && g_swapped && g_haveCopied && gen == g_copied.generation)
+	{
+		// a globe's mask is seldom new: only its clouds' movement comes with every frame
+		VPShellFowMaskSlot s;
+		if (SnapSlot(newest, s) && s.valid && s.generation == gen && memcmp(s.fowAnim, g_copied.fowAnim, sizeof(s.fowAnim)) != 0)
+		{
+			memcpy(g_copied.fowAnim, s.fowAnim, sizeof(s.fowAnim));
+			WriteFowAnim(s.fowAnim);
+		}
+	}
+	if (g_copyInflight) return;
+	if (gen == g_sec->ackGeneration && g_haveCopied)
+	{
+		if (g_loadWait) InterlockedExchange((volatile LONG*)&g_sec->wanted, VPSHELL_FOWMASK_AGAIN);   // nothing new comes by itself
+		return;
+	}
 	// name the slot first, then check its record (the server checks inUseSlot after claiming a slot: one sees the other)
 	InterlockedExchange((volatile LONG*)&g_sec->inUseSlot, (LONG)newest);
 	MemoryBarrier();
@@ -1728,6 +1743,7 @@ static void Run(const FowModelsEnv& env, double now)
 	{
 		if (gen != g_loadPassedGen) { g_loadPassedGen = gen; g_loadPassedOver++; }
 		InterlockedExchange((volatile LONG*)&g_sec->ackGeneration, (LONG)gen);   // done with: its slot may be the only one
+		InterlockedExchange((volatile LONG*)&g_sec->wanted, VPSHELL_FOWMASK_AGAIN);
 		InterlockedExchange((volatile LONG*)&g_sec->inUseSlot, (LONG)VPSHELL_FOWMASK_NONE);
 		return;
 	}

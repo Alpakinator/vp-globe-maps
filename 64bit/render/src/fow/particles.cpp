@@ -409,6 +409,8 @@ Status ParticleSim::step(const float fpMin[2], const float fpMax[2])
     const ParticleSettings& s = m_set;
     const float h = kH;
     auto cellAt = [&](int32_t x, int32_t y) -> std::vector<Particle>& { return m_cells[static_cast<size_t>(y) * m_cx + x]; };
+    const bool all = m_awake.size() != m_cells.size();
+    auto asleep = [&](int32_t x, int32_t y, uint8_t bits) { return !all && !(m_awake[static_cast<size_t>(y) * m_cx + x] & bits); };
     // 0692 cut A: passes 1 and 2 run in bands of cell rows, on the calling thread and the pool's helpers. Pass 1 writes
     // only each particle's own density and pressure and reads only positions and masses, which it does not change; pass
     // 2 reads what pass 1 wrote (the pool waits for all of pass 1 first) and writes only its band's own list; the lists
@@ -427,7 +429,8 @@ Status ParticleSim::step(const float fpMin[2], const float fpMax[2])
     // 1. density and pressure of every particle of the rectangle (neighbours: the 3 x 3 cells around, inside the grid)
     auto densityBand = [&](uint32_t b) {
     for (int32_t y = bandY(b); y < bandY(b + 1); ++y)
-        for (int32_t x = cx0; x < cx1; ++x)
+        for (int32_t x = cx0; x < cx1; ++x) {
+            if (asleep(x, y, 3)) continue;
             for (Particle& p : cellAt(x, y)) {
                 float rho = 0;
                 for (int32_t ny = std::max(y - 1, 0); ny < std::min(y + 2, m_cy); ++ny)
@@ -443,6 +446,7 @@ Status ParticleSim::step(const float fpMin[2], const float fpMax[2])
                 p.density = rho;
                 p.pressure = p.mass / (s.fluidDensity * rho * 2.0f);
             }
+        }
     };
     pool.run(threads, bands, densityBand);
     // 2. force and move inside, copy on the ring; all into new cells
@@ -456,6 +460,7 @@ Status ParticleSim::step(const float fpMin[2], const float fpMax[2])
     uint32_t movedCount = 0;
     for (int32_t y = bandY(b); y < bandY(b + 1); ++y)
         for (int32_t x = cx0; x < cx1; ++x) {
+            if (asleep(x, y, 1)) continue;
             const bool ring = x < cx0 + 1 || x >= cx1 - 1 || y < cy0 + 1 || y >= cy1 - 1;
             for (const Particle& p : cellAt(x, y)) {
                 if (ring) { moved.push_back(p); continue; }
@@ -501,7 +506,8 @@ Status ParticleSim::step(const float fpMin[2], const float fpMax[2])
     pool.run(threads, bands, forceBand);
     // 3. rebin the rectangle (at most 32 a cell; more are lost, counted), the bands' lists in band order
     for (int32_t y = cy0; y < cy1; ++y)
-        for (int32_t x = cx0; x < cx1; ++x) cellAt(x, y).clear();
+        for (int32_t x = cx0; x < cx1; ++x)
+            if (!asleep(x, y, 1)) cellAt(x, y).clear();
     for (uint32_t b = 0; b < bands; ++b) {
         for (const Particle& p : pool.moved[b]) bin(p, m_cells);
         m_stats.moved += pool.count[b];
@@ -524,8 +530,10 @@ Status ParticleSim::emit(const float viewProj[16], const float fpMin[2], const f
     const int32_t x0 = std::max(ax, 0), y0 = std::max(ay, 0);
     const int32_t x1 = std::min(bx + 1, m_cx - 1), y1 = std::min(by + 2, m_cy - 1);
     const float e0 = m_set.masterSize * kSizeScale;
+    const bool all = m_awake.size() != m_cells.size();
     for (int32_t x = x0; x < x1; ++x)
-        for (int32_t y = y0; y < y1; ++y)
+        for (int32_t y = y0; y < y1; ++y) {
+            if (!all && !(m_awake[static_cast<size_t>(y) * m_cx + x] & 1)) continue;
             for (Particle& p : m_cells[static_cast<size_t>(y) * m_cx + x]) {
                 const float half = p.size * e0 * 1.5f;
                 if (globe::on() && globe::boxHidden(p.x - half, p.x + half, p.y - half, p.y + half, p.z, p.z)) continue;
@@ -566,6 +574,7 @@ Status ParticleSim::emit(const float viewProj[16], const float fpMin[2], const f
                 sp.key = p.x * viewProj[3] + p.y * viewProj[7] + p.z * viewProj[11] + viewProj[15];
                 out.push_back(sp);
             }
+        }
     m_stats.sprites = static_cast<uint32_t>(out.size());
     return Status::Ok();
 }
@@ -777,6 +786,50 @@ struct ParticleRenderer::Impl {
     std::mutex mu;
     std::condition_variable cv;
     bool busy = false, quit = false;
+    // globe maps: by cell of the simulation, whether anything within a particle's reach of it is unexplored
+    std::vector<uint8_t> clouded;
+    std::vector<PlotState> cloudedOf;
+
+    // A sprite reaches less than a plot beyond its cell, and an unexplored plot's cloud less than one beyond the plot.
+    void wake(const ParticleInput& in)
+    {
+        std::vector<uint8_t> awake;
+        const MapInput& m = in.map;
+        const size_t plots = static_cast<size_t>(m.width) * m.height;
+        if (!globe::on() || !m.states || !plots || m.stateCount != plots) {
+            sim.setAwake(std::move(awake));
+            return;
+        }
+        const int32_t cx = sim.cellsX(), cy = sim.cellsY(), W = static_cast<int32_t>(m.width), H = static_cast<int32_t>(m.height);
+        const size_t cells = static_cast<size_t>(cx) * cy;
+        const CloudWorld& w = in.world;
+        const float size = static_cast<float>(kParticleCellSize);
+        if (clouded.size() != cells || cloudedOf.size() != plots || std::memcmp(cloudedOf.data(), m.states, plots * sizeof(PlotState)) != 0) {
+            cloudedOf.assign(m.states, m.states + plots);
+            clouded.assign(cells, 0);
+            for (int32_t y = 0; y < H; ++y)
+                for (int32_t x = 0; x < W; ++x) {
+                    if (cloudedOf[static_cast<size_t>(y) * W + x] != PlotState::Unexplored) continue;
+                    // the plot's middle in the flat world (cloud.cpp's hexToWorldXY and its half plot), and three plots around
+                    const float px = (static_cast<float>(x * 64 + (y & 1) * 32) + 32.0f) * w.sx + w.minX, py = static_cast<float>(y * 64 + 128) * w.sy + w.minY;
+                    const int32_t bx = static_cast<int32_t>(std::floor((px - sim.originX()) / size)), by = static_cast<int32_t>(std::floor((py - sim.originY()) / size));
+                    for (int32_t j = std::max(by - 3, 0); j <= std::min(by + 3, cy - 1); ++j)
+                        for (int32_t i = std::max(bx - 3, 0); i <= std::min(bx + 3, cx - 1); ++i) clouded[static_cast<size_t>(j) * cx + i] = 1;
+                }
+        }
+        awake.assign(cells, 0);
+        for (int32_t y = 0; y < cy; ++y)
+            for (int32_t x = 0; x < cx; ++x) {
+                if (!clouded[static_cast<size_t>(y) * cx + x]) continue;
+                const float x0 = sim.originX() + x * size, y0 = sim.originY() + y * size;
+                if (globe::boxHidden(x0 - 64, x0 + size + 64, y0 - 64, y0 + size + 64, 0, 90)) continue;
+                awake[static_cast<size_t>(y) * cx + x] |= 1;
+                for (int32_t j = std::max(y - 1, 0); j <= std::min(y + 1, cy - 1); ++j)
+                    for (int32_t i = std::max(x - 1, 0); i <= std::min(x + 1, cx - 1); ++i) awake[static_cast<size_t>(j) * cx + i] |= 2;
+            }
+        sim.setAwake(std::move(awake));
+    }
+
     bool cull = true;   // 0692 cut D (C5_RENDER_PARTICLE_CULL=0: off)
     float jobLo[2] = {}, jobHi[2] = {};
     Status jobStatus;
@@ -1034,6 +1087,7 @@ Status ParticleRenderer::frame(ID3D11DeviceContext* ctx, const ParticleInput& in
             return Status::fail(Err::BadLayout, "ParticleRenderer::frame: a matrix of view " + std::to_string(v) + " not finite");
     // the previous frame's step (on its worker thread) first
     C5R_TRY(p->join());
+    p->wake(in);
     // footprints, then every view's sprites into one list, sorted back to front (fog-of-war.md 10.1). The sprites are
     // taken from the rectangle that goes on past the north and south edge (ticket 5930); the step below is not.
     const water::World ww = toWaterWorld(w);
