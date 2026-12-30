@@ -23,6 +23,9 @@ bool sunOnGround();         // and the map is a globe
 
 // From the paint of a tile: its style and that style's light, in the sun and in the shade.
 void groundPainted(int sampleX, int sampleY, unsigned style, ID3D11ShaderResourceView* sun, ID3D11ShaderResourceView* shade);
+// And its normals as the game works them out (they are steeper than the ground is), 3 floats each, on the flat map's axes:
+// gridW x gridH samples from (sampleX - 1, sampleY - 1).
+void groundNormals(int sampleX, int sampleY, const float* normals, uint32_t gridW, uint32_t gridH);
 
 class GroundSun {
 public:

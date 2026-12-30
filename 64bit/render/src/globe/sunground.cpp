@@ -47,6 +47,7 @@ Texture2D<uint> Style : register(t3);
 TextureCube Lit[5] : register(t4);
 TextureCube Shade[5] : register(t9);
 Texture2D<float> Highest : register(t14); // in a block of 8 samples and the eight blocks around it
+Texture2D<float2> Slope : register(t15);  // the painter's own normals, every other sample
 SamplerState Wrap : register(s0);       // around in x
 SamplerState Smooth : register(s1);
 
@@ -134,9 +135,9 @@ float4 ps(float4 pos : SV_Position) : SV_Target {
     // the flat map's axes here, on the sphere
     const float3 ahead = toSphere(cell + float2(0.02, 0), N);
     const float3 x = normalize(ahead - on * dot(ahead, on)), y = cross(on, x);
-    // the slope of the ground, on the flat map
-    const float3 n = normalize(float3((height(p - float2(1.5, 0)) - height(p + float2(1.5, 0))) * cNet.z,
-                                      (height(p - float2(0, 1.5)) - height(p + float2(0, 1.5))) * cNet.z, 3));
+    // the slope of the ground, on the flat map: the painter's, which no other way over the heights comes near enough
+    const float2 slope = Slope.SampleLevel(Wrap, (float2(p.x, p.y / ROW) + 1) * cField.xy, 0);
+    const float3 n = normalize(float3(slope, sqrt(saturate(1 - dot(slope, slope)))));
     const float3 world = n.x * x + n.y * y + n.z * on;
     const float3 was = float3(0, 0, 1);     // it was painted as if it were level (GroundLight::level)
     // as it is lit now
@@ -195,10 +196,13 @@ ID3D11ShaderResourceView* s_light[10] = {};
 std::vector<uint8_t> s_style;       // plots of the height field, 0: not painted yet, else the style + 1
 int s_plotsX = 0, s_plotsY = 0;
 unsigned s_told = 0;                // counts what is new
+struct Painted { int x, y; int16_t n[32 * 32 * 2]; };
+std::vector<Painted> s_normals;     // of plots painted since the last frame
 
 void forget() {
     for (ID3D11ShaderResourceView*& v : s_light) rel(v);
     s_style.clear();
+    s_normals.clear();
     s_plotsX = s_plotsY = 0;
     ++s_told;
 }
@@ -215,6 +219,7 @@ void groundPainted(int sampleX, int sampleY, unsigned style, ID3D11ShaderResourc
     const int w = GlobeNet::width(n), h = GlobeNet::height(n) + 4;
     if (s_plotsX != w || s_plotsY != h) {
         s_style.assign(static_cast<size_t>(w) * h, 0);
+        s_normals.clear();
         s_plotsX = w;
         s_plotsY = h;
     }
@@ -234,6 +239,23 @@ void groundPainted(int sampleX, int sampleY, unsigned style, ID3D11ShaderResourc
     ++s_told;
 }
 
+void groundNormals(int sampleX, int sampleY, const float* normals, uint32_t gridW, uint32_t gridH) {
+    if (!sunOnGround() || !normals || sampleX < 0 || sampleY < 0 || gridW < 2 || gridH < 2) return;
+    std::lock_guard<std::mutex> g(s_lock);
+    const int x = sampleX / 64, y = sampleY / 64;
+    if (x >= s_plotsX || y >= s_plotsY) return;
+    s_normals.emplace_back();
+    Painted& t = s_normals.back();
+    t.x = x;
+    t.y = y;
+    for (uint32_t j = 0; j < 32; ++j)
+        for (uint32_t i = 0; i < 32; ++i) {
+            const float* v = normals + (static_cast<size_t>(std::min(2 * j + 1, gridH - 1)) * gridW + std::min(2 * i + 1, gridW - 1)) * 3;
+            for (int k = 0; k < 2; ++k)
+                t.n[(j * 32 + i) * 2 + k] = static_cast<int16_t>(std::lround(std::min(std::max(v[k], -1.0f), 1.0f) * 32767.0f));
+        }
+}
+
 struct GroundSun::Impl {
     ID3D11VertexShader* vs = nullptr;
     ID3D11PixelShader* ps[2] = {};
@@ -243,14 +265,16 @@ struct GroundSun::Impl {
     ID3D11RasterizerState* raster = nullptr;
     ID3D11SamplerState *wrap = nullptr, *smooth = nullptr;
     ID3D11Texture2D* copy = nullptr;
-    ID3D11ShaderResourceView *depth = nullptr, *height = nullptr, *style = nullptr, *highest = nullptr;
+    ID3D11ShaderResourceView *depth = nullptr, *height = nullptr, *style = nullptr, *highest = nullptr, *slope = nullptr;
+    ID3D11Texture2D* slopes = nullptr;
+    int slopeW = 0, slopeH = 0;
     bool tried = false, ready = false, multi = false, stale = true;
     unsigned told = 0;
     std::string why;
 
     ~Impl() {
         rel(vs); rel(ps[0]); rel(ps[1]); rel(cb); rel(times); rel(flat); rel(raster); rel(wrap); rel(smooth);
-        rel(depth); rel(copy); rel(height); rel(style); rel(highest);
+        rel(depth); rel(copy); rel(height); rel(style); rel(highest); rel(slope); rel(slopes);
     }
 
     bool make(ID3D11Device* dev) {
@@ -355,7 +379,7 @@ struct GroundSun::Impl {
         return *out != nullptr;
     }
 
-    bool field(ID3D11Device* dev, const heightfield::HeightGrid& g) {
+    bool field(ID3D11Device* dev, ID3D11DeviceContext* ctx, const heightfield::HeightGrid& g) {
         if (stale || !height || !highest) {
             const unsigned w = g.samplesX / kCoarse, h = g.samplesY / kCoarse;
             std::vector<uint16_t> v(static_cast<size_t>(w) * h);
@@ -391,6 +415,30 @@ struct GroundSun::Impl {
                 return false;
             told = s_told;
         }
+        if (!slope || slopeW != s_plotsX || slopeH != s_plotsY) {
+            rel(slope);
+            rel(slopes);
+            D3D11_TEXTURE2D_DESC d = {};
+            d.Width = static_cast<unsigned>(s_plotsX) * 32;
+            d.Height = static_cast<unsigned>(s_plotsY) * 32;
+            d.MipLevels = d.ArraySize = 1;
+            d.Format = DXGI_FORMAT_R16G16_SNORM;
+            d.SampleDesc.Count = 1;
+            d.Usage = D3D11_USAGE_DEFAULT;
+            d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            if (FAILED(dev->CreateTexture2D(&d, nullptr, &slopes)) || FAILED(dev->CreateShaderResourceView(slopes, nullptr, &slope))) {
+                why = "the picture of the slopes was refused";
+                return false;
+            }
+            slopeW = s_plotsX;
+            slopeH = s_plotsY;
+        }
+        for (const Painted& t : s_normals) {
+            const unsigned x = static_cast<unsigned>(t.x) * 32, y = static_cast<unsigned>(t.y) * 32;
+            const D3D11_BOX box = {x, y, 0, x + 32, y + 32, 1};
+            ctx->UpdateSubresource(slopes, 0, &box, t.n, 32 * 4, 0);
+        }
+        s_normals.clear();
         return true;
     }
 
@@ -400,7 +448,7 @@ struct GroundSun::Impl {
         ctx->GetDevice(&dev);
         if (!dev) return;
         ctx->OMSetRenderTargets(0, nullptr, nullptr);
-        const bool ok = make(dev) && field(dev, g) && copyDepth(dev, ctx, dsv);
+        const bool ok = make(dev) && field(dev, ctx, g) && copyDepth(dev, ctx, dsv);
         dev->Release();
         if (ok) {
             const Frame& f = frame();
@@ -458,18 +506,19 @@ struct GroundSun::Impl {
             ctx->VSSetShader(vs, nullptr, 0);
             ctx->PSSetShader(ps[multi], nullptr, 0);
             ctx->PSSetConstantBuffers(0, 1, &cb);
-            ID3D11ShaderResourceView* v[15] = {depth, height, fog, style};
+            ID3D11ShaderResourceView* v[16] = {depth, height, fog, style};
             {
                 std::lock_guard<std::mutex> l(s_lock);
                 std::copy(s_light, s_light + 10, v + 4);
                 v[14] = highest;
-                ctx->PSSetShaderResources(0, 15, v);
+                v[15] = slope;
+                ctx->PSSetShaderResources(0, 16, v);
             }
             ID3D11SamplerState* const s[2] = {wrap, smooth};
             ctx->PSSetSamplers(0, 2, s);
             ctx->Draw(3, 0);
-            std::fill(v, v + 15, nullptr);
-            ctx->PSSetShaderResources(0, 15, v);
+            std::fill(v, v + 16, nullptr);
+            ctx->PSSetShaderResources(0, 16, v);
             ID3D11RenderTargetView* none = nullptr;
             ctx->OMSetRenderTargets(1, &none, nullptr);
             ctx->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
