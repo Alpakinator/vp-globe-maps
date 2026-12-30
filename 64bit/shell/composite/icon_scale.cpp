@@ -1,6 +1,7 @@
 // icon_scale.cpp - see icon_scale.h
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "icon_scale.h"
+#include "../common/hlsl_ahead.h"
 
 #include <d3dcompiler.h>
 #include <math.h>
@@ -538,6 +539,22 @@ bool FindLetters(int build)
 	}
 	return n == kLetters;
 }
+// ahead: only have it compiled on another thread, for later
+HRESULT CompileLetter(pD3DCompile compile, int i, bool ahead, ID3DBlob** b, ID3DBlob** e)
+{
+	const char pass[2] = { (char)('0' + i), 0 };
+	const D3D_SHADER_MACRO mac[] = { { "PASS", pass }, { nullptr, nullptr } };
+	if (!ahead) return hlslahead::Compile(compile, kLetter, sizeof(kLetter) - 1, "icon_letter.hlsl", mac, "main", "ps_5_0", b, e);
+	hlslahead::Ahead(compile, kLetter, sizeof(kLetter) - 1, "icon_letter.hlsl", mac, "main", "ps_5_0");
+	return S_OK;
+}
+HRESULT CompileText(pD3DCompile compile, bool ahead, ID3DBlob** b, ID3DBlob** e)
+{
+	const D3D_SHADER_MACRO mac[] = { { "MARK", "7351.0" }, { nullptr, nullptr } };
+	if (!ahead) return hlslahead::Compile(compile, kText, sizeof(kText) - 1, "icon_text.hlsl", mac, "main", "vs_4_0", b, e);
+	hlslahead::Ahead(compile, kText, sizeof(kText) - 1, "icon_text.hlsl", mac, "main", "vs_4_0");
+	return S_OK;
+}
 void MakeLetters(ID3D11Device* dev, int build, pD3DCompile compile)
 {
 	bool found = false;
@@ -547,10 +564,8 @@ void MakeLetters(ID3D11Device* dev, int build, pD3DCompile compile)
 	if (!found) { s_log("globe icons: LOUD: the EXE's pixel shaders for text were not found: small letters are rough"); return; }
 	for (int i = 0; i < kLetters; ++i)
 	{
-		const char pass[2] = { (char)('0' + i), 0 };
-		const D3D_SHADER_MACRO mac[] = { { "PASS", pass }, { nullptr, nullptr } };
 		ID3DBlob *b = nullptr, *e = nullptr;
-		const HRESULT hr = compile(kLetter, sizeof(kLetter) - 1, "icon_letter.hlsl", mac, nullptr, "main", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &b, &e);
+		const HRESULT hr = CompileLetter(compile, i, false, &b, &e);
 		const bool made = SUCCEEDED(hr) && b && SUCCEEDED(dev->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &s_smooth[i]));
 		if (!made) { s_smooth[i] = nullptr; s_log("globe icons: LOUD: small letters are rough: %s", e ? (const char*)e->GetBufferPointer() : "no pixel shader"); }
 		if (b) b->Release();
@@ -589,9 +604,8 @@ void FindText(ID3D11Device* dev)
 
 	HMODULE m = LoadLibraryW(L"d3dcompiler_47.dll");
 	const pD3DCompile compile = m ? (pD3DCompile)GetProcAddress(m, "D3DCompile") : nullptr;
-	const D3D_SHADER_MACRO mac[] = { { "MARK", "7351.0" }, { nullptr, nullptr } };
 	ID3DBlob *b = nullptr, *e = nullptr;
-	const HRESULT hr = compile ? compile(kText, sizeof(kText) - 1, "icon_text.hlsl", mac, nullptr, "main", "vs_4_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &b, &e) : E_FAIL;
+	const HRESULT hr = CompileText(compile, false, &b, &e);
 	if (FAILED(hr) || !b || FAILED(dev->CreateVertexShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &s_text))) s_text = nullptr;
 	if (!s_text) { s_textState = -1; s_log("globe icons: LOUD: they keep their size: no text shader: %s", e ? (const char*)e->GetBufferPointer() : ""); }
 	else
@@ -606,6 +620,14 @@ void FindText(ID3D11Device* dev)
 }
 
 }  // namespace
+
+void IconScale_Ahead()
+{
+	HMODULE m = LoadLibraryW(L"d3dcompiler_47.dll");
+	const pD3DCompile compile = m ? (pD3DCompile)GetProcAddress(m, "D3DCompile") : nullptr;
+	for (int i = 0; i < kLetters; ++i) CompileLetter(compile, i, true, nullptr, nullptr);
+	CompileText(compile, true, nullptr, nullptr);
+}
 
 void IconScale_SetFrame(ID3D11Device* dev, uintptr_t exeBase, bool globe, bool scale, void (*log)(const char* fmt, ...))
 {

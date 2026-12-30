@@ -1153,6 +1153,9 @@ void Scene::farmInit(const SceneOptions& o)
 // (ackResult first, then ackLoadSeq), then its tiles are built (shell_server.cpp TapPoll).
 void Scene::tapPoll()
 {
+	const uint32_t coming = c5r::globe::announced() ? m_hdr->globe | VPSHELL_GLOBE_COMING : 0u;
+	if(m_hdr->globe != coming)
+		m_hdr->globe = coming;   // the compositor prepares its programs while the map loads
 	VPShellTap tb;
 	if(!SnapBlock(VPSHELL_TAP(m_hdr), tb))
 		return;
@@ -4796,7 +4799,8 @@ void Scene::globeFrame(const SceneFrame& f)
 	{
 		m_hdr->globeAngles = s_globeAngles.load();
 		s_globeLook.store(m_hdr->globeLook);
-		m_hdr->globe = static_cast<uint32_t>(c5r::globe::announced()) | (c5r::globe::announcedFar() ? VPSHELL_GLOBE_FAR : 0u);   // the compositor moves the camera on the globe
+		const uint32_t n = static_cast<uint32_t>(c5r::globe::announced());
+		m_hdr->globe = n ? n | VPSHELL_GLOBE_COMING | (c5r::globe::announcedFar() ? VPSHELL_GLOBE_FAR : 0u) : 0u;   // the compositor moves the camera on the globe
 	}
 	if(stitchGlobe())   // the globe was announced after its ground
 		applyField(m_fieldTilePlots ? m_fieldTilePlots : wantTilePlots());

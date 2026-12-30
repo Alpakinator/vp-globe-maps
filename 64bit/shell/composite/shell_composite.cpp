@@ -1610,7 +1610,7 @@ static void GlobeOnViews()
 		const uintptr_t grid = CamA(VPCAM_VA_GRID);
 		const bool ready = CamRd<uint32_t>(CamA(VPCAM_VA_GRIDPTR)) == (uint32_t)grid && CamRd<uint8_t>(grid + VPCAM_GRID_READY) == 1;
 		const uint32_t globe = ready ? g_hdr->globe : 0;
-		const int n = (int)(globe & ~VPSHELL_GLOBE_FAR);
+		const int n = (int)(globe & VPSHELL_GLOBE_N);
 		if (n && !GlobeCam_Install(g_exeBase, Log)) { s_dead = true; return; }
 		GlobeCamEnv e = { gvs, (float*)CamA(VPCAM_VA_VIEW), (const float*)CamA(VPCAM_VA_PROJ), (const float*)(grid + VPCAM_GRID_SX),
 			CamRd<uint32_t>(grid + VPCAM_GRID_SAMPLES_X), CamRd<uint32_t>(grid + VPCAM_GRID_SAMPLES_Y), n, (globe & VPSHELL_GLOBE_FAR) != 0,
@@ -6131,7 +6131,18 @@ static void OnPresent(IDXGISwapChain* sc)
 	}
 	LsOnPresent(now);    // issue 9039: the lockstep probe's row of this frame (nothing unless lockstep_probe=1)
 	SafeTapOnPresent();   // epic 3200, issue 3203: the height-field tap (the copy runs on its own worker thread)
-	if (g_camValidated > 0 && !g_cfg.bakeTap) GroundPools_OnPresent(g_dev, g_exeBase, g_hdr && g_hdr->globe && GlobeCam_On(), Log);
+	if (g_camValidated > 0 && !g_cfg.bakeTap) GroundPools_OnPresent(g_dev, g_exeBase, g_hdr && g_hdr->globe, Log);
+	{   // a globe's map loads: what its first picture needs is compiled meanwhile
+		static bool s_ahead;
+		if (!s_ahead && g_camValidated > 0 && g_hdr && g_hdr->globe)
+		{
+			s_ahead = true;
+			GlobeOverlay_Ahead();
+			GlobeScene_Ahead(g_dev, g_exeBase, Log);
+			IconScale_Ahead();
+			Log("globe: a globe is loading: its programs are compiled ahead");
+		}
+	}
 	if (g_cfg.bakeTap)  // epic 3200, issue 3204: the tile-cache tap (bake_tap.cpp guards its own EXE reads)
 	{
 		BakeTapEnv be = { g_dev, g_ctx, g_hdr, g_exeBase, g_camValidated > 0 ? 1u : 0u, &g_camBlk, g_cfg.bakeTap, Log };

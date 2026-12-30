@@ -26,9 +26,10 @@ const PoolAt POOLS[] = {                              // offsets in the TerrainS
 const int WAIT = 180;                                 // Presents a globe must have been on the screen
 
 struct Pool { std::vector<uint32_t> handles; D3D11_TEXTURE2D_DESC desc; };
-std::vector<Pool> s_shared;      // the pools whose pictures are one now; made anew when the map is gone
-uintptr_t s_map;                 // the renderer of the map they were shared for
-int s_seen;
+std::vector<Pool> s_shared;      // the pools whose pictures are one now; made anew when no globe is played
+uintptr_t s_map;                 // the renderer of the map on the screen, 0 without one
+int s_seen;                      // Presents it has been there
+bool s_tried, s_pages;           // the pools, and this map's pages of heights, have been looked at
 bool s_dead;
 uintptr_t s_views, s_records;    // the EXE's two tables of a handle's objects
 
@@ -108,15 +109,19 @@ double Share(std::vector<uint32_t>& handles, UINT size, DXGI_FORMAT f0, DXGI_FOR
 	return n * texels * perTexel / 1048576;
 }
 
-void ShareAll(uintptr_t ts, uintptr_t map, void (*log)(const char* fmt, ...))
+// The pools stand from the EXE's start, so they go as soon as a globe is announced, before its map is loaded: what the
+// map needs then takes their place on the card instead of coming on top of them.
+bool SharePools(uintptr_t ts, void (*log)(const char* fmt, ...))
 {
 	double mb = 0;
 	size_t pictures = 0;
+	bool any = false;
 	std::vector<uint32_t> h;
 	for (const PoolAt& at : POOLS)
 	{
 		const uint32_t n = Rd(ts + at.count);
 		if (n < 2 || n > at.most) continue;
+		any = true;
 		h.clear();
 		for (uint32_t i = 0; i < n; ++i)
 		{
@@ -128,8 +133,14 @@ void ShareAll(uintptr_t ts, uintptr_t map, void (*log)(const char* fmt, ...))
 		if (got > 0) pictures += h.size();
 		mb += got;
 	}
-	// the pages of heights belong to the map: the EXE lets them go with it
-	h.clear();
+	if (any) log("ground pools: a globe is played: %u ground pictures (%.0f MB) of the EXE given back", (unsigned)pictures, mb);
+	return any;
+}
+
+// The pages of heights belong to the map: the EXE lets them go with it.
+void SharePages(uintptr_t map, void (*log)(const char* fmt, ...))
+{
+	std::vector<uint32_t> h;
 	const uint32_t tiles = Rd(map + TR_TILES);
 	const uintptr_t grid = Rd(map + TR_GRID);
 	if (grid && tiles && tiles <= 0x100000)
@@ -143,8 +154,7 @@ void ShareAll(uintptr_t ts, uintptr_t map, void (*log)(const char* fmt, ...))
 		}
 	}
 	const double pages = h.size() > 1 ? Share(h, 1024, DXGI_FORMAT_A8_UNORM, DXGI_FORMAT_R8_TYPELESS, false) : 0;
-	log("ground pools: a globe is played: %u ground pictures (%.0f MB) and %u pages of heights (%.0f MB) of the EXE given back", (unsigned)pictures,
-		mb, (unsigned)h.size(), pages);
+	log("ground pools: %u pages of heights (%.0f MB) of the EXE given back", (unsigned)h.size(), pages);
 }
 
 // A picture of its own again for every handle of the pool but the first.
@@ -196,22 +206,24 @@ void OnPresent(ID3D11Device* dev, uintptr_t base, bool globe, void (*log)(const 
 	const uintptr_t ts = VpExeAddr(VPCamBuild(), VPX_bake_ts, base);
 	if (!ts) return;
 	const uintptr_t map = Rd(ts + TS_TR);
-	if (s_map && map != s_map)
+	if (map != s_map) { s_map = map; s_seen = 0; s_pages = false; }
+	if (!globe)
 	{
+		s_seen = 0;
+		s_tried = false;
+		if (s_shared.empty()) return;
 		bool ok = true;
 		size_t n = 0;
 		for (const Pool& p : s_shared) { ok = MakeAnew(dev, p) && ok; n += p.handles.size(); }
-		log("ground pools: the globe's map is gone: %u ground pictures of the EXE made anew%s", (unsigned)n, ok ? "" : ", LOUD: not all of them");
+		log("ground pools: no globe any more: %u ground pictures of the EXE made anew%s", (unsigned)n, ok ? "" : ", LOUD: not all of them");
 		s_shared.clear();
-		s_map = 0;
-		s_seen = 0;
+		return;
 	}
-	if (s_map) return;
-	s_seen = globe && map ? s_seen + 1 : 0;
-	if (s_seen < WAIT) return;
-	s_map = map;
+	if (s_tried && (s_pages || !map || ++s_seen < WAIT)) return;
 	if (!Tables(base)) { s_dead = true; log("ground pools: LOUD: the EXE's texture tables are not as known: nothing given back"); return; }
-	ShareAll(ts, map, log);
+	if (!s_tried) { s_tried = SharePools(ts, log); return; }
+	s_pages = true;
+	SharePages(map, log);
 }
 
 }  // namespace

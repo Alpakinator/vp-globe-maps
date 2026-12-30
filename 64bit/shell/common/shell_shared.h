@@ -67,7 +67,7 @@ struct VPShellHeader
 	volatile uint32_t reqHeight;
 	volatile uint32_t ackSeq;       // server: last reqSeq it acted on
 	volatile uint32_t clientPid;
-	volatile uint32_t globe;        // server: N of the globe map being played, 0 on a flat map; VPSHELL_GLOBE_FAR with it
+	volatile uint32_t globe;        // server: N of the globe map being played, 0 on a flat map; VPSHELL_GLOBE_* with it
 	volatile uint64_t clientLuid;   // adapter LUID of the client's device (diagnostics)
 	volatile int64_t clientFramesConsumed;
 	volatile uint32_t globeAngles;  // server: the camera's angles on a globe (globe_angle.h), 0 = the suggested ones
@@ -645,6 +645,8 @@ struct VPShellOverlayTap   // in the main section at VPSHELL_OVERLAYTAP_OFFSET (
 // overlayProj[3] holds VPSHELL_OVERLAY_GLOBE, n, 0, 0, and the sphere point under the camera with the horizon's cosine.
 #define VPSHELL_OVERLAY_GLOBE 71421.0f
 #define VPSHELL_GLOBE_FAR 0x10000u   // the camera may go out until the whole globe is in view
+#define VPSHELL_GLOBE_COMING 0x20000u // a globe was announced; without an N its map still loads
+#define VPSHELL_GLOBE_N 0xFFFFu
 
 struct VPShellOverlaySection   // at offset 0 of the overlay section; VPShellOverlaySlot slots[slotCount] at offset 64
 {

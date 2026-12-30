@@ -1,5 +1,7 @@
 // sunground.cpp - see c5r/globe/sunground.h
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "../../../shell/common/hlsl_ahead.h"
+#include "c5r/globe/ahead.h"
 #include "c5r/globe/sunground.h"
 
 #include <d3dcompiler.h>
@@ -297,6 +299,17 @@ void groundNormals(int sampleX, int sampleY, const float* normals, uint32_t grid
         }
 }
 
+static std::string sunSource() { return std::string(kHead) + globehlsl::kNet + kInverse + kSunward + kRest; }
+
+void sunGroundAhead() {   // what make() asks for
+    const std::string src = sunSource();
+    const char* const list[4][3] = {{"ps", "ps_5_0", "0"}, {"ps", "ps_5_0", "1"}, {"sky", "ps_5_0", "0"}, {"vs", "vs_5_0", "0"}};
+    for (const auto& x : list) {
+        const D3D_SHADER_MACRO mac[] = {{"MULTI", x[2]}, {"SKY", kSkyText}, {nullptr, nullptr}};
+        hlslahead::Ahead(&D3DCompile, src.data(), src.size(), "globe_sunground.hlsl", mac, x[0], x[1]);
+    }
+}
+
 struct GroundSun::Impl {
     ID3D11VertexShader* vs = nullptr;
     ID3D11PixelShader *ps[2] = {}, *skyPs = nullptr;
@@ -325,12 +338,12 @@ struct GroundSun::Impl {
     bool make(ID3D11Device* dev) {
         if (tried) return ready;
         tried = true;
-        const std::string src = std::string(kHead) + globehlsl::kNet + kInverse + kSunward + kRest;
+        const std::string src = sunSource();
         ID3DBlob *b = nullptr, *e = nullptr;
         auto compile = [&](const char* entry, const char* profile, const char* multi_) {
             const D3D_SHADER_MACRO mac[] = {{"MULTI", multi_}, {"SKY", kSkyText}, {nullptr, nullptr}};
             rel(b);
-            D3DCompile(src.data(), src.size(), "globe_sunground.hlsl", mac, nullptr, entry, profile, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &b, &e);
+            hlslahead::Compile(&D3DCompile, src.data(), src.size(), "globe_sunground.hlsl", mac, entry, profile, &b, &e);
             if (e && !b) why = static_cast<const char*>(e->GetBufferPointer());
             rel(e);
             return b != nullptr;

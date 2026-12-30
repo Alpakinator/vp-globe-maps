@@ -14,6 +14,8 @@
 #include <string>
 
 #include "c5r/globe/globe.h"
+#include "../../../shell/common/hlsl_ahead.h"
+#include "c5r/globe/ahead.h"
 #include "c5r/globe/sunground.h"
 
 using Microsoft::WRL::ComPtr;
@@ -117,7 +119,14 @@ float4 gild(float4 pos : SV_Position) : SV_Target {
 
 Status hr(HRESULT h, const char* what) { return SUCCEEDED(h) ? Status::Ok() : Status::fail(Err::Device, std::string("ground paint: ") + what + " failed"); }
 
+const char* const kEntry[5] = {"vs", "ps", "relief", "whole", "gild"};
+
 }  // namespace
+
+void groundPaintAhead() {
+    for (int k = 0; k < 5; ++k)
+        hlslahead::Ahead(&D3DCompile, kHlsl, sizeof(kHlsl) - 1, "globe_groundlight.hlsl", nullptr, kEntry[k], k % 3 ? "ps_5_0" : "vs_5_0");
+}
 
 bool groundLight(const heightfield::HeightGrid& g, int originX, int originY, uint32_t gridW, uint32_t gridH, GroundLight& out) {
     float c, s;
@@ -173,11 +182,10 @@ Status GroundPaint::begin(ID3D11DeviceContext* ctx, const GroundLight& light, un
     if (!p_) {
         std::unique_ptr<Impl> p(new Impl);
         ComPtr<ID3DBlob> v, q, f, a, c, e;
-        const char* const entry[5] = {"vs", "ps", "relief", "whole", "gild"};
         ComPtr<ID3DBlob>* const code[5] = {&v, &q, &f, &a, &c};
         for (int k = 0; k < 5; ++k)
-            if (FAILED(D3DCompile(kHlsl, sizeof(kHlsl) - 1, "globe_groundlight.hlsl", nullptr, nullptr, entry[k], k % 3 ? "ps_5_0" : "vs_5_0",
-                                  D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, code[k]->ReleaseAndGetAddressOf(), e.ReleaseAndGetAddressOf())))
+            if (FAILED(hlslahead::Compile(&D3DCompile, kHlsl, sizeof(kHlsl) - 1, "globe_groundlight.hlsl", nullptr, kEntry[k], k % 3 ? "ps_5_0" : "vs_5_0",
+                                          code[k]->ReleaseAndGetAddressOf(), e.ReleaseAndGetAddressOf())))
                 return Status::fail(Err::Device, std::string("ground paint: D3DCompile: ") + (e ? static_cast<const char*>(e->GetBufferPointer()) : ""));
         C5R_TRY(hr(dev->CreateVertexShader(v->GetBufferPointer(), v->GetBufferSize(), nullptr, &p->vs), "CreateVertexShader"));
         C5R_TRY(hr(dev->CreatePixelShader(q->GetBufferPointer(), q->GetBufferSize(), nullptr, &p->ps), "CreatePixelShader"));

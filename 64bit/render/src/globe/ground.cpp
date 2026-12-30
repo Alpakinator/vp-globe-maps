@@ -1,5 +1,7 @@
 // ground.cpp - see c5r/globe/ground.h
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "../../../shell/common/hlsl_ahead.h"
+#include "c5r/globe/ahead.h"
 #include "c5r/globe/ground.h"
 
 #include <d3dcompiler.h>
@@ -100,6 +102,14 @@ void put(float* o, const GlobeNet::Vec& v, double l) {
 
 }  // namespace
 
+void groundOverlayAhead() {   // what make() asks for
+    for (int i = 0; i < 2; ++i) {
+        const D3D_SHADER_MACRO mac[] = {{"MULTI", i ? "1" : "0"}, {nullptr, nullptr}};
+        hlslahead::Ahead(&D3DCompile, kHlsl.data(), kHlsl.size(), "globe_ground.hlsl", mac, "ps", "ps_5_0");
+    }
+    hlslahead::Ahead(&D3DCompile, kHlsl.data(), kHlsl.size(), "globe_ground.hlsl", nullptr, "vs", "vs_5_0");
+}
+
 struct GroundOverlay::Impl {
     ID3D11VertexShader* vs = nullptr;
     ID3D11PixelShader* ps[2] = {};               // [the depth has several samples]
@@ -119,11 +129,11 @@ struct GroundOverlay::Impl {
         if (tried) return ready;
         tried = true;
         ID3DBlob *v = nullptr, *p = nullptr, *e = nullptr;
-        D3DCompile(kHlsl.data(), kHlsl.size(), "globe_ground.hlsl", nullptr, nullptr, "vs", "vs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &v, &e);
+        hlslahead::Compile(&D3DCompile, kHlsl.data(), kHlsl.size(), "globe_ground.hlsl", nullptr, "vs", "vs_5_0", &v, &e);
         rel(e);
         for (int i = 0; i < 2; ++i) {
             const D3D_SHADER_MACRO mac[] = {{"MULTI", i ? "1" : "0"}, {nullptr, nullptr}};
-            D3DCompile(kHlsl.data(), kHlsl.size(), "globe_ground.hlsl", mac, nullptr, "ps", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &p, &e);
+            hlslahead::Compile(&D3DCompile, kHlsl.data(), kHlsl.size(), "globe_ground.hlsl", mac, "ps", "ps_5_0", &p, &e);
             if (e) OutputDebugStringA(static_cast<const char*>(e->GetBufferPointer()));
             rel(e);
             if (p) dev->CreatePixelShader(p->GetBufferPointer(), p->GetBufferSize(), nullptr, &ps[i]);

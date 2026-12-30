@@ -1,12 +1,14 @@
 // globe.cpp - see c5r/globe/globe.h
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "c5r/globe/globe.h"
+#include "c5r/globe/ahead.h"
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <vector>
 
 namespace c5r {
@@ -173,7 +175,18 @@ std::atomic<bool> s_far{false};
 bool announcedFar() { return s_far.load(); }
 void announce(int n, bool far) {
     s_far.store(far);
-    s_announced.store(n >= GlobeNet::MIN_N && n <= GlobeNet::MAX_N ? n : 0); }
+    s_announced.store(n >= GlobeNet::MIN_N && n <= GlobeNet::MAX_N ? n : 0);
+    static std::once_flag once;
+    if (announced())
+        std::call_once(once, [] {   // the longest first
+            bendAhead();
+            sunGroundAhead();
+            skyAhead();
+            groundPaintAhead();
+            fow::cloudAhead();
+            groundOverlayAhead();
+        });
+}
 int announced() { return s_announced.load(); }
 void switchOff() { s_on.store(false); }
 bool on() { return s_on.load(std::memory_order_relaxed); }

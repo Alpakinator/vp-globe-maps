@@ -18,6 +18,9 @@
 // eye: the sphere point under the camera, w the horizon's cosine.
 struct GlobeOverlayWindow { int n, q, r; float proj[16], sphere[16], east[3], north[3], up[3], eye[4]; };
 
+// Once, while a globe's map loads: its programs are compiled on other threads (common/hlsl_ahead.h).
+void GlobeOverlay_Ahead();
+
 // The EXE's main thread, with the frame's views: the window for the overlay that is drawn next. n 0: flat, all off.
 void GlobeOverlay_SetFrame(ID3D11Device* dev, const GlobeOverlayWindow& w, double latticePerX, double latticePerY,
                            double originQx, double originRy, void (*log)(const char* fmt, ...));

@@ -15,6 +15,8 @@
 #include <vector>
 
 #include "../../../shell/common/globe_hlsl.h"
+#include "../../../shell/common/hlsl_ahead.h"
+#include "c5r/globe/ahead.h"
 #include "c5r/globe/globe.h"
 #include "c5r/globe/lit.h"
 
@@ -40,6 +42,41 @@ struct Stage {   // one output signature with its geometry shaders: whole or cut
     ID3D11GeometryShader* gs[12] = {};   // the last four: into the map of shadows; the ice, plain and with the light; a veil
     bool tried[12] = {};
 };
+
+// The bending stage's program for the outputs e; pos: the member with the clip position, empty when there is none.
+std::string source(const std::vector<Element>& e, bool shadow, std::string& pos) {
+    std::string src = std::string(kConstants) + kNet;
+    src += "struct V {\n";
+    // members in register order; the packing rule then gives back the same registers (checked below)
+    for (size_t i = 0; i < e.size(); ++i) {
+        int n = 0;
+        for (UINT m = e[i].mask; m; m >>= 1) ++n;       // up to the highest component
+        int lo = 0;
+        while (lo < 4 && !(e[i].mask >> lo & 1)) ++lo;
+        n -= lo;
+        char t[200];
+        std::snprintf(t, sizeof t, "    %s%s%d m%zu : %s%u;\n", e[i].type == D3D_REGISTER_COMPONENT_FLOAT32 ? "" : "nointerpolation ",
+                      e[i].type == D3D_REGISTER_COMPONENT_UINT32 ? "uint" : e[i].type == D3D_REGISTER_COMPONENT_SINT32 ? "int" : "float", n, i,
+                      e[i].name.c_str(), e[i].index);
+        src += t;
+        if (e[i].position) pos = "m" + std::to_string(i);
+    }
+    src += "};\n";
+    src += shadow ? kShadow : kMain;
+    return src;
+}
+
+struct Kind {
+    bool ground, light, seam, shadow, ice, veil;
+};
+
+// ahead: only have it compiled on another thread, for later
+HRESULT compile(const std::string& src, const std::string& pos, const Kind& k, bool ahead, ID3DBlob** b, ID3DBlob** err, double* ms) {
+    const D3D_SHADER_MACRO mac[] = {{"POS", pos.c_str()}, {"GROUND", k.ground ? "1" : "0"}, {"MAXV", k.veil ? "9" : k.ground ? "6" : "3"}, {"OVERLAY", "0"}, {"LIT", k.light ? "1" : "0"}, {"SEAM", k.seam ? "1" : "0"}, {"SINK", k.ice ? "1" : "0"}, {"VEIL", k.veil ? "1" : "0"}, {nullptr, nullptr}};
+    if (!ahead) return hlslahead::Compile(&D3DCompile, src.data(), src.size(), "globe_bend.hlsl", mac, "main", "gs_5_0", b, err, ms);
+    hlslahead::Ahead(&D3DCompile, src.data(), src.size(), "globe_bend.hlsl", mac, "main", "gs_5_0");
+    return S_OK;
+}
 
 struct Lit {     // a pixel shader that takes the light from the bending stage
     struct Made {
@@ -266,32 +303,15 @@ struct Bend::Impl {
         const int w = veil ? 11 : ice ? (light ? 10 : 9) : shadow ? 8 : (ground ? 1 : 0) + (light ? 2 : 0) + (seam ? 4 : 0);
         if (st.tried[w]) return st.gs[w];
         st.tried[w] = true;
-        std::string src = std::string(kConstants) + kNet, pos;
-        src += "struct V {\n";
-        // members in register order; the packing rule then gives back the same registers (checked below)
-        std::vector<Element> e = st.out;
-        for (size_t i = 0; i < e.size(); ++i) {
-            int n = 0;
-            for (UINT m = e[i].mask; m; m >>= 1) ++n;       // up to the highest component
-            int lo = 0;
-            while (lo < 4 && !(e[i].mask >> lo & 1)) ++lo;
-            n -= lo;
-            char t[200];
-            std::snprintf(t, sizeof t, "    %s%s%d m%zu : %s%u;\n", e[i].type == D3D_REGISTER_COMPONENT_FLOAT32 ? "" : "nointerpolation ",
-                          e[i].type == D3D_REGISTER_COMPONENT_UINT32 ? "uint" : e[i].type == D3D_REGISTER_COMPONENT_SINT32 ? "int" : "float", n, i,
-                          e[i].name.c_str(), e[i].index);
-            src += t;
-            if (e[i].position) pos = "m" + std::to_string(i);
-        }
-        src += "};\n";
+        std::string pos;
+        const std::string src = source(st.out, shadow, pos);
         if (pos.empty()) {
             st.why = "no SV_Position";
             return nullptr;
         }
-        src += shadow ? kShadow : kMain;
-        const D3D_SHADER_MACRO mac[] = {{"POS", pos.c_str()}, {"GROUND", ground ? "1" : "0"}, {"MAXV", veil ? "9" : ground ? "6" : "3"}, {"OVERLAY", "0"}, {"LIT", light ? "1" : "0"}, {"SEAM", seam ? "1" : "0"}, {"SINK", ice ? "1" : "0"}, {"VEIL", veil ? "1" : "0"}, {nullptr, nullptr}};
         ID3DBlob *b = nullptr, *err = nullptr;
-        HRESULT h = D3DCompile(src.data(), src.size(), "globe_bend.hlsl", mac, nullptr, "main", "gs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &b, &err);
+        double ms = 0;
+        HRESULT h = compile(src, pos, Kind{ground, light != 0, seam != 0, shadow, ice, veil}, false, &b, &err, &ms);
         if (FAILED(h) || !b) {
             st.why = err ? static_cast<const char*>(err->GetBufferPointer()) : "compile failed";
             if (err) err->Release();
@@ -301,6 +321,7 @@ struct Bend::Impl {
         if (err) err->Release();
         ID3D11ShaderReflection* rf = nullptr;
         bool same = SUCCEEDED(D3DReflect(b->GetBufferPointer(), b->GetBufferSize(), __uuidof(ID3D11ShaderReflection), reinterpret_cast<void**>(&rf))) && rf;
+        const std::vector<Element>& e = st.out;
         for (size_t i = 0; same && i < e.size(); ++i) {
             D3D11_SIGNATURE_PARAMETER_DESC a = {}, c = {};
             same = SUCCEEDED(rf->GetInputParameterDesc(static_cast<UINT>(i), &a)) && SUCCEEDED(rf->GetOutputParameterDesc(static_cast<UINT>(i), &c)) &&
@@ -324,7 +345,12 @@ struct Bend::Impl {
             st.gs[w] = nullptr;
             say("LOUD: globe: CreateGeometryShader failed for outputs [%s]%s", st.key.c_str());
         } else
-            say("globe: bending stage (%s) for outputs [%s]", shadow ? "shadow" : seam ? "seam" : ice ? "ice" : veil ? "veil" : light ? "lit" : ground ? "ground" : "object", st.key.c_str());
+            say(light && ground ? "globe: bending stage (%s, lit ground) for outputs [%s]" : light ? "globe: bending stage (%s, lit) for outputs [%s]" : "globe: bending stage (%s) for outputs [%s]", shadow ? "shadow" : seam ? "seam" : ice ? "ice" : veil ? "veil" : light ? "lit" : ground ? "ground" : "object", st.key.c_str());
+        if (ms > 5) {   // not ready when it was needed: bendAhead() should have asked for it, or asked too late
+            char t[32];
+            std::snprintf(t, sizeof t, "%.0f", ms);
+            say("globe: waited %s ms for that stage's program%s", t);
+        }
         b->Release();
         return st.gs[w];
     }
@@ -429,6 +455,60 @@ struct Bend::Impl {
         active = inScene = inShadow = false;
     }
 };
+
+// The stages the renderer's own programs need, as the log names them ("bending stage"). One that is missing here is made at
+// its first draw, as before; one too many costs a moment of another thread.
+void bendAhead() {
+    const Kind ice = {true, true, false, false, true, false}, litGround = {true, true, false, false, false, false},
+               veil = {true, false, false, false, false, true}, ground = {true, false, false, false, false, false},
+               seam = {false, false, true, false, false, false}, lit = {false, true, false, false, false, false},
+               object = {false, false, false, false, false, false}, shadow = {false, false, false, true, false, false};
+    static const char kIce[] = "TEXCOORD0:0:7:3 TEXCOORD1:1:7:3 TEXCOORD2:2:7:3 TEXCOORD3:3:3:3 TEXCOORD4:3:c:3 TEXCOORD5:4:3:3 SV_Position0:5:f:3 ";
+    static const char kWater[] = "SV_Position0:0:f:3 TEXCOORD0:1:3:3 TEXCOORD1:1:c:3 TEXCOORD2:2:3:3 TEXCOORD3:2:c:3 TEXCOORD4:3:7:3 TEXCOORD5:4:7:3 TEXCOORD6:5:f:3 ";
+    static const char kTerrain[] = "SV_POSITION0:0:f:3 NORMAL0:1:7:3 TEXCOORD0:2:f:3 TEXCOORD1:3:f:3 TEXCOORD2:4:7:3 TEXCOORD3:5:3:3 ";
+    static const char kModel[] = "SV_Position0:0:f:3 TEXCOORD0:1:f:3 TEXCOORD1:2:7:3 TEXCOORD2:3:3:3 TEXCOORD3:3:c:3 NORMAL0:4:7:3 ";
+    static const char kUnit[] = "SV_Position0:0:f:3 TEXCOORD0:1:f:3 TEXCOORD1:2:f:3 TEXCOORD2:3:7:3 TEXCOORD3:4:7:3 InstID0:5:1:1 ";
+    static const char kPicture[] = "SV_Position0:0:f:3 TEXCOORD0:1:3:3 TEXCOORD1:1:c:3 ";
+    const struct {
+        const Kind& kind;
+        const char* outputs;
+    } list[] = {{ice, kIce},
+                {litGround, kWater},
+                {ground, kTerrain},
+                {veil, kPicture},
+                {ground, kPicture},
+                {ground, "TEXCOORD0:0:3:3 TEXCOORD1:0:c:3 SV_Position0:1:f:3 "},
+                {seam, kTerrain},
+                {object, "SV_POSITION0:0:f:3 TEXCOORD0:1:f:3 TEXCOORD1:2:7:3 TEXCOORD2:3:3:3 TEXCOORD3:3:c:3 "},
+                {lit, kModel},
+                {lit, kUnit},
+                {shadow, kModel},
+                {shadow, kUnit},
+                {shadow, kIce},
+                {shadow, "SV_Position0:0:f:3 TEXCOORD0:1:7:3 InstanceID0:2:1:1 "}};
+    for (const auto& x : list) {
+        std::vector<Element> e;
+        const char* p = x.outputs;
+        char name[32];
+        unsigned reg, mask, type;
+        int n = 0;
+        while (std::sscanf(p, "%31[^:]:%u:%x:%u %n", name, &reg, &mask, &type, &n) == 4) {
+            Element o;
+            const size_t end = std::strlen(name) - 1;       // the index is one digit
+            o.name.assign(name, end);
+            o.index = static_cast<UINT>(name[end] - '0');
+            o.reg = reg;
+            o.mask = mask;
+            o.type = type;
+            o.position = o.name == "SV_Position" || o.name == "SV_POSITION";
+            e.push_back(o);
+            p += n;
+        }
+        std::string pos;
+        const std::string src = source(e, x.kind.shadow, pos);
+        compile(src, pos, x.kind, true, nullptr, nullptr, nullptr);
+    }
+}
 
 Bend::Bend() : p_(new Impl) {
     p_->dev.o = p_.get();

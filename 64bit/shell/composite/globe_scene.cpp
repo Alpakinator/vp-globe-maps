@@ -13,6 +13,7 @@
 #include "shadow_tap.h"
 #include "shell_exe.h"
 #include "../common/globe_hlsl.h"
+#include "../common/hlsl_ahead.h"
 
 volatile LONG g_globeScene;
 
@@ -63,16 +64,18 @@ bool Ready(ID3D11Device* dev, uintptr_t base)
 	return true;
 }
 
-// the outputs of a vertex shader as the members of struct V, and the bending stage for them
-ID3D11GeometryShader* Make(const void* code, SIZE_T size, bool shadow, char* what, size_t whatN)
+struct Out { UINT reg; BYTE mask; };
+
+// The bending stage's program behind a vertex shader: its outputs are the members of struct V. false: it has no position,
+// or cannot be read.
+bool Source(const void* code, SIZE_T size, bool shadow, Out (&out)[32], UINT& n, std::string& names, std::string& pos, std::string& src)
 {
 	ID3D11ShaderReflection* rf = nullptr;
-	if (FAILED(s_reflect(code, size, __uuidof(ID3D11ShaderReflection), (void**)&rf)) || !rf) { _snprintf_s(what, whatN, _TRUNCATE, "its code cannot be read"); return nullptr; }
+	if (FAILED(s_reflect(code, size, __uuidof(ID3D11ShaderReflection), (void**)&rf)) || !rf) { names = "its code cannot be read"; return false; }
 	D3D11_SHADER_DESC sd = {};
 	rf->GetDesc(&sd);
-	struct Out { UINT reg; BYTE mask; } out[32] = {};
-	std::string v = "struct V {\n", pos, names;
-	const UINT n = sd.OutputParameters < 32 ? sd.OutputParameters : 32;
+	std::string v = "struct V {\n";
+	n = sd.OutputParameters < 32 ? sd.OutputParameters : 32;
 	for (UINT i = 0; i < n; ++i)
 	{
 		D3D11_SIGNATURE_PARAMETER_DESC p = {};
@@ -93,12 +96,29 @@ ID3D11GeometryShader* Make(const void* code, SIZE_T size, bool shadow, char* wha
 	}
 	rf->Release();
 	v += "};\n";
-	_snprintf_s(what, whatN, _TRUNCATE, "%s", names.c_str());
-	if (pos.empty()) return nullptr;
-	const std::string src = std::string(globehlsl::kConstants) + globehlsl::kNet + v + (shadow ? globehlsl::kShadow : globehlsl::kMain);
+	src = std::string(globehlsl::kConstants) + globehlsl::kNet + v + (shadow ? globehlsl::kShadow : globehlsl::kMain);
+	return !pos.empty();
+}
+
+// ahead: only have it compiled on another thread, for later
+HRESULT Compile(const std::string& src, const std::string& pos, bool ahead, ID3DBlob** b, ID3DBlob** e)
+{
 	const D3D_SHADER_MACRO mac[] = { {"POS", pos.c_str()}, {"GROUND", "0"}, {"MAXV", "3"}, {"OVERLAY", "0"}, {"LIT", "0"}, {"SEAM", "0"}, {"SCREEN", "1"}, {"VEIL", "0"}, {nullptr, nullptr} };
+	if (!ahead) return hlslahead::Compile(s_compile, src.data(), src.size(), "globe_scene.hlsl", mac, "main", "gs_5_0", b, e);
+	hlslahead::Ahead(s_compile, src.data(), src.size(), "globe_scene.hlsl", mac, "main", "gs_5_0");
+	return S_OK;
+}
+
+ID3D11GeometryShader* Make(const void* code, SIZE_T size, bool shadow, char* what, size_t whatN)
+{
+	Out out[32] = {};
+	UINT n = 0;
+	std::string names, pos, src;
+	const bool can = Source(code, size, shadow, out, n, names, pos, src);
+	_snprintf_s(what, whatN, _TRUNCATE, "%s", names.c_str());
+	if (!can) return nullptr;
 	ID3DBlob *b = nullptr, *e = nullptr;
-	HRESULT h = s_compile(src.data(), src.size(), "globe_scene.hlsl", mac, nullptr, "main", "gs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &b, &e);
+	HRESULT h = Compile(src, pos, false, &b, &e);
 	ID3D11GeometryShader* gs = nullptr;
 	if (FAILED(h) || !b) s_log("globe scene: LOUD: the stage for [%s] did not compile: %s", names.c_str(), e ? (const char*)e->GetBufferPointer() : "");
 	else
@@ -119,6 +139,27 @@ ID3D11GeometryShader* Make(const void* code, SIZE_T size, bool shadow, char* wha
 	if (b) b->Release();
 	if (e) e->Release();
 	return gs;
+}
+
+// The outputs of the vertex shaders the EXE itself draws with in a globe's scene, and in its map of shadows. One that is
+// missing here is made at its first draw.
+void AheadOf(const void* code, SIZE_T size)
+{
+	static const char* const kScene[] = { "SV_Position0 TEXCOORD0 TEXCOORD1 TEXCOORD2 TEXCOORD3 NORMAL0 ", "SV_Position0 TEXCOORD0 TEXCOORD1 TEXCOORD2 TEXCOORD3 InstID0 ",
+		"SV_Position0 COLOR0 TEXCOORD0 TEXCOORD1 ", "SV_Position0 TEXCOORD0 TEXCOORD1 " };
+	static const char* const kShadow[] = { "SV_Position0 TEXCOORD0 ", "SV_Position0 TEXCOORD0 InstanceID0 " };
+	Out out[32] = {};
+	UINT n = 0;
+	std::string names, pos, src;
+	if (!Source(code, size, false, out, n, names, pos, src)) return;
+	for (const char* k : kScene) if (names == k) Compile(src, pos, true, nullptr, nullptr);
+	for (const char* k : kShadow)
+		if (names == k)
+		{
+			names.clear(); pos.clear();
+			if (Source(code, size, true, out, n, names, pos, src)) Compile(src, pos, true, nullptr, nullptr);
+			return;
+		}
 }
 
 // under the lock
@@ -161,6 +202,21 @@ Ctx* Find(ID3D11DeviceContext* c, bool make)
 }
 
 }  // namespace
+
+void GlobeScene_Ahead(ID3D11Device* dev, uintptr_t exeBase, void (*log)(const char* fmt, ...))
+{
+	s_log = log;
+	if (!dev || !Ready(dev, exeBase)) return;
+	__try
+	{
+		const uint32_t* const obj = (const uint32_t*)ShellExeAddr(s_build, VPX_uf_vs_obj, s_base);
+		const uint32_t* const code = (const uint32_t*)ShellExeAddr(s_build, VPX_uf_vs_bc, s_base);
+		const uint32_t* const size = (const uint32_t*)ShellExeAddr(s_build, VPX_uf_vs_size, s_base);
+		for (UINT h = 0; h < kMaxHandles; ++h)
+			if (obj[h] && code[h] && size[h] >= 32 && size[h] <= 65536 && memcmp((const void*)(uintptr_t)code[h], "DXBC", 4) == 0) AheadOf((const void*)(uintptr_t)code[h], size[h]);
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) { s_log("globe scene: the EXE's vertex shaders could not be read ahead: each is made at its first draw"); }
+}
 
 void GlobeScene_SetFrame(ID3D11Device* dev, uintptr_t exeBase, const GlobeSceneConstants* c, void (*log)(const char* fmt, ...))
 {

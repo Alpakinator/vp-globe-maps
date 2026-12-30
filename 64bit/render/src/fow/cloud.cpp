@@ -11,6 +11,8 @@
 #include <windows.h>
 #include <d3d11.h>
 #include <d3dcompiler.h>
+#include "../../../shell/common/hlsl_ahead.h"
+#include "c5r/globe/ahead.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -284,6 +286,15 @@ Status planeBlocks(const float viewProj[16], const CloudWorld& w, int32_t out[4]
 
 // ---- CloudRenderer ----
 
+static std::string globeSource() { return std::string(globe::netShader()) + kInverse + kGlobeHlsl; }
+
+void cloudAhead()
+{
+    const std::string src = globeSource();
+    hlslahead::Ahead(&D3DCompile, src.data(), src.size(), "globe_cloud.hlsl", nullptr, "ps", "ps_5_0");
+    hlslahead::Ahead(&D3DCompile, src.data(), src.size(), "globe_cloud.hlsl", nullptr, "vs", "vs_5_0");
+}
+
 struct CloudRenderer::Impl {
     ID3D11Device* dev = nullptr;
     ID3D11VertexShader* vsBase = nullptr;
@@ -300,10 +311,10 @@ struct CloudRenderer::Impl {
     {
         if (globeTried) return;
         globeTried = true;
-        const std::string src = std::string(globe::netShader()) + kInverse + kGlobeHlsl;
+        const std::string src = globeSource();
         ID3DBlob *v = nullptr, *q = nullptr;
-        if (SUCCEEDED(D3DCompile(src.data(), src.size(), "globe_cloud.hlsl", nullptr, nullptr, "vs", "vs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &v, nullptr)) &&
-            SUCCEEDED(D3DCompile(src.data(), src.size(), "globe_cloud.hlsl", nullptr, nullptr, "ps", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &q, nullptr))) {
+        if (SUCCEEDED(hlslahead::Compile(&D3DCompile, src.data(), src.size(), "globe_cloud.hlsl", nullptr, "vs", "vs_5_0", &v, nullptr)) &&
+            SUCCEEDED(hlslahead::Compile(&D3DCompile, src.data(), src.size(), "globe_cloud.hlsl", nullptr, "ps", "ps_5_0", &q, nullptr))) {
             dev->CreateVertexShader(v->GetBufferPointer(), v->GetBufferSize(), nullptr, &vsGlobe);
             dev->CreatePixelShader(q->GetBufferPointer(), q->GetBufferSize(), nullptr, &psGlobe);
             const D3D11_INPUT_ELEMENT_DESC el[2] = {{"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},

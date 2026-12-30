@@ -14,6 +14,9 @@
 // The space around the touching point: the constants of common/globe_hlsl.h in its order.
 struct GlobeSceneConstants { float unproj[16], proj[16], latInt[4], lat[4], east[4], north[4], up[4], eyeDir[4], eyeAt[4], touch[4]; };
 
+// Once, while a globe's map loads: its programs are compiled on other threads (common/hlsl_ahead.h).
+void GlobeScene_Ahead(ID3D11Device* dev, uintptr_t exeBase, void (*log)(const char* fmt, ...));
+
 // The EXE's main thread, with the frame's views; null: no globe.
 void GlobeScene_SetFrame(ID3D11Device* dev, uintptr_t exeBase, const GlobeSceneConstants* c, void (*log)(const char* fmt, ...));
 

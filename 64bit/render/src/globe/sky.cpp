@@ -1,5 +1,7 @@
 // sky.cpp - see c5r/globe/sky.h
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "../../../shell/common/hlsl_ahead.h"
+#include "c5r/globe/ahead.h"
 #include "c5r/globe/sky.h"
 
 #include <d3dcompiler.h>
@@ -166,15 +168,25 @@ template <class T> void rel(T*& p) {
     p = nullptr;
 }
 
-ID3DBlob* compile(const char* entry, const char* target, int multi = 0) {
+ID3DBlob* compile(const char* entry, const char* target, int multi = 0, bool ahead = false) {
     const D3D_SHADER_MACRO mac[] = {{"MULTI", multi == 2 ? "2" : multi ? "1" : "0"}, {nullptr, nullptr}};
     ID3DBlob *b = nullptr, *e = nullptr;
-    if (FAILED(D3DCompile(kHlsl, sizeof(kHlsl) - 1, "globe_sky.hlsl", mac, nullptr, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &b, &e))) rel(b);
+    if (ahead) {
+        hlslahead::Ahead(&D3DCompile, kHlsl, sizeof(kHlsl) - 1, "globe_sky.hlsl", mac, entry, target);
+        return nullptr;
+    }
+    if (FAILED(hlslahead::Compile(&D3DCompile, kHlsl, sizeof(kHlsl) - 1, "globe_sky.hlsl", mac, entry, target, &b, &e))) rel(b);
     rel(e);
     return b;
 }
 
 }  // namespace
+
+void skyAhead() {   // what make() asks for
+    compile("space", "ps_5_0", 0, true);
+    for (int m = 0; m < 3; ++m) compile("air", "ps_5_0", m, true);
+    compile("vs", "vs_5_0", 0, true);
+}
 
 struct Sky::Impl {
     ID3D11VertexShader* vs = nullptr;

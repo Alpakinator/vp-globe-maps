@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "../common/globe_hlsl.h"
+#include "../common/hlsl_ahead.h"
 #include "../../../CvGameCoreDLL_Expansion2/CvGlobeNet.h"
 #include "overlay_tap.h"
 
@@ -38,20 +39,33 @@ void (*s_log)(const char* fmt, ...);
 const char kPlain[] = "struct V { float4 m0 : SV_Position; float4 m1 : COLOR0; };\n";
 const char kTextured[] = "struct V { float4 m0 : SV_Position; float4 m1 : COLOR0; float4 m2 : TEXCOORD0; };\n";
 
+pD3DCompile Compiler()
+{
+	HMODULE m = LoadLibraryW(L"d3dcompiler_47.dll");
+	return m ? (pD3DCompile)GetProcAddress(m, "D3DCompile") : nullptr;
+}
+
+// ahead: only have it compiled on another thread, for later
+HRESULT Compile(pD3DCompile compile, int t, int g, bool ahead, ID3DBlob** b, ID3DBlob** e)
+{
+	const std::string src = std::string(globehlsl::kConstants) + globehlsl::kNet + (t ? kTextured : kPlain) + globehlsl::kMain;
+	const D3D_SHADER_MACRO mac[] = { {"POS", "m0"}, {"GROUND", g ? "1" : "0"}, {"MAXV", g ? "6" : "3"}, {"OVERLAY", "1"}, {"LIT", "0"}, {"SEAM", "0"}, {"VEIL", "0"}, {nullptr, nullptr} };
+	if (!ahead) return hlslahead::Compile(compile, src.data(), src.size(), "globe_overlay.hlsl", mac, "main", "gs_5_0", b, e);
+	hlslahead::Ahead(compile, src.data(), src.size(), "globe_overlay.hlsl", mac, "main", "gs_5_0");
+	return S_OK;
+}
+
 bool Make(ID3D11Device* dev)
 {
 	if (s_tried) return s_cb != nullptr;
 	s_tried = true;
-	HMODULE m = LoadLibraryW(L"d3dcompiler_47.dll");
-	pD3DCompile compile = m ? (pD3DCompile)GetProcAddress(m, "D3DCompile") : nullptr;
+	const pD3DCompile compile = Compiler();
 	if (!compile) { s_log("globe overlay: LOUD: d3dcompiler_47.dll not found: borders and highlights stay flat"); return false; }
 	for (int t = 0; t < 2; ++t)
 		for (int g = 0; g < 2; ++g)
 		{
-			const std::string src = std::string(globehlsl::kConstants) + globehlsl::kNet + (t ? kTextured : kPlain) + globehlsl::kMain;
-			const D3D_SHADER_MACRO mac[] = { {"POS", "m0"}, {"GROUND", g ? "1" : "0"}, {"MAXV", g ? "6" : "3"}, {"OVERLAY", "1"}, {"LIT", "0"}, {"SEAM", "0"}, {"VEIL", "0"}, {nullptr, nullptr} };
 			ID3DBlob *b = nullptr, *e = nullptr;
-			HRESULT h = compile(src.data(), src.size(), "globe_overlay.hlsl", mac, nullptr, "main", "gs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &b, &e);
+			HRESULT h = Compile(compile, t, g, false, &b, &e);
 			if (SUCCEEDED(h)) h = dev->CreateGeometryShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &s_gs[t][g]);
 			if (FAILED(h)) s_log("globe overlay: LOUD: shader %d %d failed 0x%08X: %s", t, g, h, e ? (const char*)e->GetBufferPointer() : "");
 			if (b) b->Release();
@@ -170,6 +184,12 @@ void GridParts(const GlobeOverlayWindow& w, Constants& k, const float p[16], std
 }
 
 }  // namespace
+
+void GlobeOverlay_Ahead()
+{
+	for (int g = 1; g >= 0; --g)
+		for (int t = 0; t < 2; ++t) Compile(Compiler(), t, g, true, nullptr, nullptr);
+}
 
 void GlobeOverlay_SetFrame(ID3D11Device* dev, const GlobeOverlayWindow& w, double perX, double perY, double flatX, double flatY,
                            void (*log)(const char* fmt, ...))

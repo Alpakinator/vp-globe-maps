@@ -15,6 +15,9 @@
 #include <d3d11.h>
 #include <stdint.h>
 
+// Once, while a globe's map loads: its programs are compiled on other threads (common/hlsl_ahead.h).
+void IconScale_Ahead();
+
 // Once a frame after GlobeCam_OnViews: whether icons are scaled (a globe is shown and the setting is on).
 void IconScale_SetFrame(ID3D11Device* dev, uintptr_t exeBase, bool globe, bool scale, void (*log)(const char* fmt, ...));
 // The EXE has projected the place of an anchor (v points into it) to the screen (out).
