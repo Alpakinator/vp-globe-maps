@@ -142,6 +142,22 @@ bool GridTexture(ID3D11DeviceContext* c)
 	return w == 512;
 }
 
+// The ring is drawn like all else, twice, one map's width apart. A ship that sails over the map's east edge is counted on
+// past it, and neither ring lies on the map then. So the first is drawn wherever it is, and the second not at all: it
+// follows at once, the next frame's does not.
+bool RingAgain()
+{
+	static LONGLONG s_last;
+	LARGE_INTEGER now, f;
+	QueryPerformanceCounter(&now);
+	QueryPerformanceFrequency(&f);
+	AcquireSRWLockExclusive(&s_lock);
+	const bool again = now.QuadPart - s_last < f.QuadPart / 500;
+	if (!again) s_last = now.QuadPart;
+	ReleaseSRWLockExclusive(&s_lock);
+	return again;
+}
+
 // The grid's mesh lies on the hexes of the EXE's flat window. Its part on the map, a block of whole columns and pairs of
 // rows, is laid side by side over the map; the blocks in view are drawn. k.eyeAt: the block, as offsets from the cell (q, r).
 struct Part { float q, r; };
@@ -266,10 +282,11 @@ bool GlobeOverlay_Draw(PFN_GoDrawII tr, ID3D11DeviceContext* c, UINT indices, UI
 	ReleaseSRWLockExclusive(&s_lock);
 
 	const bool borders = Borders(c);
-	const bool grid = GridTexture(c) && !borders && indices > 36;
+	const bool sheet = !borders && GridTexture(c), grid = sheet && indices > 36, ring = sheet && indices == 6;
+	if (ring && RingAgain()) return true;
 	// The EXE draws the grid once more for the wrapped side of its window, on another thread, so either may come first.
 	// Both go through: the wrapped side's cells lie beside the block (GridParts), where the shader drops them.
-	if (fresh || grid)
+	if (fresh || grid || ring)
 	{
 		float p[16];
 		if (!OverlayTap_ExeWindow(p) || p[0] == 0 || p[5] == 0) return false;
@@ -313,6 +330,7 @@ bool GlobeOverlay_Draw(PFN_GoDrawII tr, ID3D11DeviceContext* c, UINT indices, UI
 			k.latInt[1] = r;
 			memset(k.eyeAt, 0, sizeof(k.eyeAt));
 		}
+		k.touch[3] = ring ? 1.0f : 0.0f;
 		c->UpdateSubresource(s_cb, 0, nullptr, &k, 0, 0);
 	}
 	if (grid) return true;
@@ -322,6 +340,11 @@ bool GlobeOverlay_Draw(PFN_GoDrawII tr, ID3D11DeviceContext* c, UINT indices, UI
 	c->GSSetConstantBuffers(0, 1, &s_cb);
 	tr(c, indices, instances, start, base, first);
 	c->GSSetShader(nullptr, nullptr, 0);
+	if (ring)
+	{
+		k.touch[3] = 0;
+		c->UpdateSubresource(s_cb, 0, nullptr, &k, 0, 0);
+	}
 	return true;
 }
 

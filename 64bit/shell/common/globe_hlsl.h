@@ -27,7 +27,7 @@ cbuffer Globe : register(b0) {
     float4 cEast, cNorth, cUp;     // the sphere's axes at the touching point; cUp.w: an angle on the ball per one on the globe (globe_flat.h)
     float4 cEyeDir;                // the sphere point under the camera; w the horizon's cosine
     float4 cEyeAt;                 // the camera in the bent space
-    float4 cTouch;                 // the touching point in the world, x y; z whole turns to the map's own q; w the sea's height
+    float4 cTouch;                 // the touching point in the world, x y; z whole turns to the map's own q; w the sea's height (the overlay: 1 for the ring)
 };
 )";
 
@@ -282,7 +282,7 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
     // The game draws the overlay twice, the second time one map's width aside. Only what lies on the map itself counts.
     const float2 mid = (a.lat + b.lat + c.lat) / 3 + float2(cTouch.z, 3);
     const float row = round(mid.y), column = mid.x + 0.5 * mid.y - 0.5 * (row - 2 * floor(row / 2));
-    if (column < -0.5 || column >= 5 * cLatInt.z - 0.5) return;
+    if (cTouch.w == 0 && (column < -0.5 || column >= 5 * cLatInt.z - 0.5)) return;
     if (cEyeAt.z > cEyeAt.x) {                            // the grid: one block of its mesh (globe_overlay.cpp)
         const float2 m = (mul(i[0].POS, cUnproj).xy + mul(i[1].POS, cUnproj).xy + mul(i[2].POS, cUnproj).xy) / 3;
         if (any(m < cEyeAt.xy) || any(m >= cEyeAt.zw)) return;
