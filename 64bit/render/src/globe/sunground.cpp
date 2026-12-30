@@ -139,12 +139,26 @@ float4 sky(float4 pos : SV_Position) : SV_Target {
     return hidden(float2(s.x, s.y * ROW), on, x, cross(on, x));
 }
 
-float4 ps(float4 pos : SV_Position) : SV_Target {
-    const float depth =
+float4 ps(float4 pos : SV_Position
 #if MULTI
-        Depth.Load(int2(pos.xy), 0);
+    , out uint those : SV_Coverage
+#endif
+) : SV_Target {
+#if MULTI
+    // on a mountain's outline some of a pixel's samples are sky: those are left as they are
+    float depth = 1;
+    uint w, h_, count;
+    Depth.GetDimensions(w, h_, count);
+    those = 0;
+    [loop] for (uint i = 0; i < count; i++) {
+        const float z = Depth.Load(int2(pos.xy), i);
+        if (z < 1) {
+            if (!those) depth = z;
+            those |= 1u << i;
+        }
+    }
 #else
-        Depth.Load(int3(pos.xy, 0));
+    const float depth = Depth.Load(int3(pos.xy, 0));
 #endif
     if (depth >= 1) discard;
     const float N = cNet.x;
