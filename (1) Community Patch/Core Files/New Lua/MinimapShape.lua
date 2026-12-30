@@ -99,7 +99,17 @@ local function Start(minimap)
 	local turnButton = Named("ActionInfoPanel/EndTurnButton");
 	above[1] = Remember(turnButton);
 	above[2] = Remember(Named("ActionInfoPanel/NotificationPanel/OuterStack"));
-	local tileInfo = Remember(Named("PlotHelpText/TextBox"));  -- the game's; its left edge stands on the panel's
+	-- The game's box about the tile under the mouse starts at the panel's left edge. Beside a panel narrower than the game's
+	-- less of it fits before the notifications: a wider one starts farther left.
+	local tileInfo = Remember(Named("PlotHelpText/TextBox"));
+	local tileInfoLeft;
+	local function PlaceTileInfo()
+		if not tileInfo then return; end
+		local notifications = above[2] and above[2].control:GetSizeX() or 0;
+		tileInfo.control:SetOffsetX(math.min(tileInfoLeft, -notifications - tileInfo.control:GetSizeX()));
+	end
+	-- comes after the box's own listener, which sets the text
+	if tileInfo then Events.SerialEventMouseOverHex.Add(PlaceTileInfo); end
 
 	-- all that spans the turn button
 	local function Spanning(control)
@@ -152,7 +162,11 @@ local function Start(minimap)
 		minimap:ReprocessAnchoring();
 		for _, place in ipairs(beside) do place.control:SetOffsetVal(place.x + dx, place.y); end
 		for _, place in pairs(above) do place.control:SetOffsetVal(place.x, place.y + dy); end
-		if tileInfo then tileInfo.control:SetOffsetVal(tileInfo.x - dx, tileInfo.y + dy); end
+		if tileInfo then
+			tileInfoLeft = tileInfo.x - dx;
+			tileInfo.control:SetOffsetY(tileInfo.y + dy);
+			PlaceTileInfo();
+		end
 		local narrower = math.max(width, TURN_BUTTON_MIN) - STOCK_WIDTH;
 		for _, place in ipairs(onTurnButton) do
 			place.control:SetSizeVal(place.width + narrower, place.height);
