@@ -122,7 +122,9 @@ bool FowMaskPublisher::openSection(uint32_t exePid)
 bool FowMaskPublisher::makeSlots(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC& src)
 {
 	dropSlots();
-	for(uint32_t i = 0; i < VPSHELL_FOWMASK_SLOTS; ++i)
+	// a globe's mask holds the whole map: it is large and seldom new, so one slot, written again when the consumer has it
+	m_slots = src.Width > 1024 ? 1 : VPSHELL_FOWMASK_SLOTS;
+	for(uint32_t i = 0; i < m_slots; ++i)
 	{
 		Slot& s = m_slot[i];
 		D3D11_TEXTURE2D_DESC n = src;
@@ -174,9 +176,9 @@ bool FowMaskPublisher::makeSlots(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC& 
 		MemoryBarrier();
 		InterlockedIncrement((volatile LONG*)&m->seq);
 	}
-	note("%u slots of %ux%u, %u mips, format %u made (NT-shared, epoch %u), %.1f MB of video memory", VPSHELL_FOWMASK_SLOTS, src.Width,
+	note("%u slots of %ux%u, %u mips, format %u made (NT-shared, epoch %u), %.1f MB of video memory", m_slots, src.Width,
 	     src.Height, src.MipLevels, (unsigned)src.Format, m_epoch,
-	     VPSHELL_FOWMASK_SLOTS * (double)src.Width * src.Height * 4.0 * 4.0 / 3.0 / 1048576.0);
+	     m_slots * (double)src.Width * src.Height * 4.0 * 4.0 / 3.0 / 1048576.0);
 	return true;
 }
 
@@ -297,7 +299,7 @@ void FowMaskPublisher::frame(ID3D11DeviceContext* ctx, uint32_t exePid, ID3D11Te
 	mask->GetDesc(&d);
 	if(!m_slot[0].tex)
 	{
-		if(m_slotsFailed && m_haveDesc && d.Width == m_desc.Width && d.MipLevels == m_desc.MipLevels && d.Format == m_desc.Format)
+		if(m_slotsFailed && m_haveDesc && d.Width == m_desc.Width && d.Height == m_desc.Height && d.MipLevels == m_desc.MipLevels && d.Format == m_desc.Format)
 			return;
 		ID3D11Device* dev = nullptr;
 		ctx->GetDevice(&dev);
@@ -333,9 +335,10 @@ void FowMaskPublisher::frame(ID3D11DeviceContext* ctx, uint32_t exePid, ID3D11Te
 		InterlockedExchange((volatile LONG*)&m_sec->skippedTotal, (LONG)skipped);
 		return;
 	}
-	for(uint32_t i = 0; i < VPSHELL_FOWMASK_SLOTS; ++i)
+	for(uint32_t i = 0; i < m_slots; ++i)
 	{
-		if(i == m_newest || i == m_sec->inUseSlot)
+		const bool taken = m_slots == 1 && m_sec->ackGeneration == m_gen;
+		if((i == m_newest && !taken) || i == m_sec->inUseSlot)
 			continue;
 		// claim the slot (invalid under its seqlock), then check the consumer did not name it meanwhile (it names a slot
 		// first and checks the slot's record after; with full barriers on both sides one of the two sees the other)

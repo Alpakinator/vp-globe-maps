@@ -7,14 +7,16 @@
 //
 // A full-screen triangle into mip 0 of the local mask, sampling the server's mask (bilinear) through the two windows' uv
 // map xf: u' = xf.xy * uv + xf.zw. Outside [0, 1] the strip's fill: `fill` (edge.z == 0) or the nearest known texel
-// edge.xy inside the rim (edge.z == 1, fill 'edge').
+// edge.xy inside the rim (edge.z == 1, fill 'edge'). edge.w > 0: the mask holds a globe's whole map, whose x repeats every
+// edge.w; fill.x is then the mip to read.
 cbuffer C : register(b0) { float4 xf; float4 fill; float4 edge; };
 Texture2D t : register(t0);
 SamplerState s : register(s0);
 struct O { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
 O VS(uint id : SV_VertexID) { O o; float2 uv = float2((id << 1) & 2, id & 2); o.uv = uv;
   o.pos = float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0); return o; }
-float4 PS(O i) : SV_Target { float2 u = i.uv * xf.xy + xf.zw;
+float4 PS(O i) : SV_Target { float2 u = i.uv * xf.xy + xf.zw; float mip = 0.0;
+  if (edge.w > 0.0) { u.x -= floor(u.x / edge.w) * edge.w; mip = fill.x; }
   if (u.x < 0.0 || u.y < 0.0 || u.x > 1.0 || u.y > 1.0) { if (edge.z == 0.0) return fill;
     u = clamp(u, edge.xy, 1.0 - edge.xy); }
-  return t.SampleLevel(s, u, 0.0); }
+  return t.SampleLevel(s, u, mip); }
