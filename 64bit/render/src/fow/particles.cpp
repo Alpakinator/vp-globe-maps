@@ -5,6 +5,7 @@
 // install at run time; nothing of either is in this file.
 #include <c5r/fow/fow.h>
 #include <c5r/globe/bend.h>
+#include <c5r/globe/globe.h>
 
 #include <windows.h>
 #include <d3d11.h>
@@ -526,6 +527,8 @@ Status ParticleSim::emit(const float viewProj[16], const float fpMin[2], const f
     for (int32_t x = x0; x < x1; ++x)
         for (int32_t y = y0; y < y1; ++y)
             for (Particle& p : m_cells[static_cast<size_t>(y) * m_cx + x]) {
+                const float half = p.size * e0 * 1.5f;
+                if (globe::on() && globe::boxHidden(p.x - half, p.x + half, p.y - half, p.y + half, p.z, p.z)) continue;
                 if (out.size() >= kMaxParticleSprites) {
                     m_stats.spritesDropped++;
                     continue;
@@ -999,6 +1002,13 @@ Status particleDrawRect(const float viewProj[16], const CloudWorld& w, float out
     open.maxY = std::numeric_limits<float>::max();
     C5R_TRY(water::viewFootprint(viewProj, open, fpY));
     const auto bound = [](float v) { return std::max(-1.0e9f, std::min(1.0e9f, v)); };   // a near-horizontal view
+    if (globe::on()) {   // the whole net and nothing beyond it: emit() leaves out what the globe hides
+        outMin[0] = w.minX;
+        outMax[0] = w.maxX;
+        outMin[1] = w.minY;
+        outMax[1] = w.maxY;
+        return Status::Ok();
+    }
     outMin[0] = fp.minX;
     outMax[0] = fp.maxX;
     outMin[1] = bound(fpY.minY);

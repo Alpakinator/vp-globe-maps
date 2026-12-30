@@ -249,7 +249,7 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
         }
 #endif
         if (max(max(x2.x, x2.y), x2.z) > axis) {
-            if (both) { a = place(i[0].POS, j, true); b = place(i[1].POS, j, true); c = place(i[2].POS, j, true); }
+            if (both || VEIL) { a = place(i[0].POS, j, true); b = place(i[1].POS, j, true); c = place(i[2].POS, j, true); }
 #if SINK
             const float3 e0 = q - j * N, f0 = (j + 3) * N - qr, h = x2 - axis, e = e0 + REACH, f = f0 + REACH;
             a = place(i[0].POS, j, true, sunk(e0.x, f0.x)); b = place(i[1].POS, j, true, sunk(e0.y, f0.y)); c = place(i[2].POS, j, true, sunk(e0.z, f0.z));
@@ -267,7 +267,7 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
             s.RestartStrip();
         }
         if (min(min(x2.x, x2.y), x2.z) < axis) {
-            if (both) { a = place(i[0].POS, j - 1, true); b = place(i[1].POS, j - 1, true); c = place(i[2].POS, j - 1, true); }
+            if (both || VEIL) { a = place(i[0].POS, j - 1, true); b = place(i[1].POS, j - 1, true); c = place(i[2].POS, j - 1, true); }
 #if SINK
             const float3 e0 = (j + 2) * N - qr, f0 = q - (j - 1) * N, h = axis - x2, e = e0 + REACH, f = f0 + REACH;
             a = place(i[0].POS, j - 1, true, sunk(e0.x, f0.x)); b = place(i[1].POS, j - 1, true, sunk(e0.y, f0.y)); c = place(i[2].POS, j - 1, true, sunk(e0.z, f0.z));
