@@ -20,6 +20,7 @@
 #include <c5r/status.h>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -29,6 +30,7 @@ struct ID3D11RenderTargetView;
 struct ID3D11DepthStencilView;
 
 namespace c5r {
+namespace globe { class Route; }
 namespace arc {
 
 // ArrowSettings.xml (Assets/UI/Overlays/, a loose file): one <Arrow> element whose attributes are read by name. The
@@ -90,6 +92,10 @@ struct Mesh {
 // A start equal to the end gives a degenerate but finite mesh (zero normals), as the EXE's normalise does [I].
 Status buildMesh(const Settings& s, const float start[3], const float end[3], float progress, Mesh& out);
 
+// Globe maps: a mesh built on the ground unrolled along its way (globe/route.h) taken to the net, where the bending finds it.
+// Each triangle keeps its shape: it goes where its middle goes, for beside a cut its corners' own spots can be far apart.
+void layOnNet(const globe::Route& way, Mesh& mesh);
+
 // The one arrow record (arrows-and-movement-path.md 1.1-1.4).
 class Arrow {
 public:
@@ -99,7 +105,8 @@ public:
     // SpawnArrowEvent: start = the start plot's centre at the ground height, endXY = the target plot's centre (after
     // chooseWrap); the end's z is settings().targetHeight. Shows the arrow, progress 0, growing, rebuild.
     // Errors: BadLayout (a value not finite); the record is unchanged then.
-    Status spawn(const float start[3], const float endXY[2]);
+    // way: on a globe, the ground both points are given on; null on a flat map.
+    Status spawn(const float start[3], const float endXY[2], std::shared_ptr<const globe::Route> way = nullptr);
     // RemoveAllArrowsEvent: hides the arrow (nothing freed; the next spawn reuses it).
     void removeAll() { m_hidden = true; }
     // The per-frame update with the frame time dt in seconds: when not hidden, rebuild if asked, then while growing
@@ -121,6 +128,7 @@ private:
     float m_progress = 0.0f;
     bool m_hidden = true, m_growing = false, m_rebuild = false, m_built = false;
     Mesh m_mesh;
+    std::shared_ptr<const globe::Route> m_way;
     uint64_t m_gen = 0;
 };
 

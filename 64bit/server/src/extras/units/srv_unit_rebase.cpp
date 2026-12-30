@@ -9,6 +9,7 @@
 #include "c5r/heightfield/heightfield.h"
 #include "c5r/units/placement.h"
 #include "c5r/units/unit_scene.h"
+#include "units/srv_fight_seam.h"   // globe maps
 
 namespace srvextras {
 
@@ -223,7 +224,8 @@ std::string RouteRefusal(int32_t from, int32_t to, uint32_t width, uint32_t heig
 			return "a plot of the rebase is outside the grid";
 		const int32_t fx = from % (int32_t)width, tx = to % (int32_t)width;
 		// a straight line between the two plot centres would cross the whole map when the short way crosses the x wrap
-		if(2 * std::abs(tx - fx) > (int32_t)width)
+		// (not on a globe: Flight::way)
+		if(!c5r::globe::announced() && 2 * std::abs(tx - fx) > (int32_t)width)
 			return "the route crosses the map's x wrap (not drawn)";
 	}
 	return std::string();
@@ -237,6 +239,7 @@ struct Flight
 	bool t0Pending = true;        // the start time is the next frame's clock (the flight is built then)
 	double t0Ms = 0;
 	RebaseFlight path;
+	srvunits::FightRoute way;   // globe maps: the ground it flies over (srv_fight_seam.h); null on a flat map
 };
 
 class AirRebaseFlight : public UnitExtra
@@ -348,6 +351,12 @@ public:
 					ok = cu::plotCentre(*m_grid, fl.from % (int32_t)m_width, fl.from / (int32_t)m_width, ax, ay).ok() &&
 					     cu::plotCentre(*m_grid, fl.to % (int32_t)m_width, fl.to / (int32_t)m_width, bx, by).ok();
 				const int32_t owner = (int32_t)(it->first >> 32), id = (int32_t)(uint32_t)(it->first & 0xFFFFFFFFu);
+				if(ok && (fl.way = srvunits::MakeFightRoute(*m_grid, ax, ay, bx, by)) != nullptr)
+				{
+					double unused;
+					srvunits::ToFight(fl.way, ax, ay, unused);
+					srvunits::ToFight(fl.way, bx, by, unused);
+				}
 				if(ok)
 					ok = fl.path.build(owner, id, ax, ay, bx, by, m_step, m_look, bad);
 				if(!ok)
@@ -408,6 +417,9 @@ public:
 			m_c.pending = m_flights.size();
 			return true;
 		}
+		double turn;
+		srvunits::ToNet(fl.way, p.x, p.y, turn);
+		p.yaw += (float)turn;
 		if(t < fl.path.takeOffEnd())
 			m_c.takingOff++;
 		else if(t < fl.path.landingStart())

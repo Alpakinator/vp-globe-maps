@@ -74,7 +74,7 @@ bool Source(const void* code, SIZE_T size, bool shadow, Out (&out)[32], UINT& n,
 	if (FAILED(s_reflect(code, size, __uuidof(ID3D11ShaderReflection), (void**)&rf)) || !rf) { names = "its code cannot be read"; return false; }
 	D3D11_SHADER_DESC sd = {};
 	rf->GetDesc(&sd);
-	std::string v = "struct V {\n";
+	std::string v = "struct V {\n", mix = "V mixed(V a, V b, V c, float3 w) {\n    V o = a;\n";
 	n = sd.OutputParameters < 32 ? sd.OutputParameters : 32;
 	for (UINT i = 0; i < n; ++i)
 	{
@@ -90,12 +90,17 @@ bool Source(const void* code, SIZE_T size, bool shadow, Out (&out)[32], UINT& n,
 		_snprintf_s(t, sizeof(t), _TRUNCATE, "    %s%s%d m%u : %s%u;\n", f ? "" : "nointerpolation ",
 			f ? "float" : p.ComponentType == D3D_REGISTER_COMPONENT_UINT32 ? "uint" : "int", hi - lo, i, p.SemanticName, p.SemanticIndex);
 		v += t;
+		if (f)
+		{
+			_snprintf_s(t, sizeof(t), _TRUNCATE, "    o.m%u = a.m%u * w.x + b.m%u * w.y + c.m%u * w.z;\n", i, i, i, i);
+			mix += t;
+		}
 		_snprintf_s(t, sizeof(t), _TRUNCATE, "%s%u ", p.SemanticName, p.SemanticIndex);
 		names += t;
 		if (p.SystemValueType == D3D_NAME_POSITION) { _snprintf_s(t, sizeof(t), _TRUNCATE, "m%u", i); pos = t; }
 	}
 	rf->Release();
-	v += "};\n";
+	v += "};\n" + mix + "    return o;\n}\n";
 	src = std::string(globehlsl::kConstants) + globehlsl::kNet + v + (shadow ? globehlsl::kShadow : globehlsl::kMain);
 	return !pos.empty();
 }
@@ -103,7 +108,7 @@ bool Source(const void* code, SIZE_T size, bool shadow, Out (&out)[32], UINT& n,
 // ahead: only have it compiled on another thread, for later
 HRESULT Compile(const std::string& src, const std::string& pos, bool ahead, ID3DBlob** b, ID3DBlob** e)
 {
-	const D3D_SHADER_MACRO mac[] = { {"POS", pos.c_str()}, {"GROUND", "0"}, {"MAXV", "3"}, {"OVERLAY", "0"}, {"LIT", "0"}, {"SEAM", "0"}, {"SCREEN", "1"}, {"VEIL", "0"}, {nullptr, nullptr} };
+	const D3D_SHADER_MACRO mac[] = { {"POS", pos.c_str()}, {"GROUND", "0"}, {"MAXV", "24"}, {"OVERLAY", "0"}, {"LIT", "0"}, {"SEAM", "0"}, {"SCREEN", "1"}, {"VEIL", "0"}, {nullptr, nullptr} };
 	if (!ahead) return hlslahead::Compile(s_compile, src.data(), src.size(), "globe_scene.hlsl", mac, "main", "gs_5_0", b, e);
 	hlslahead::Ahead(s_compile, src.data(), src.size(), "globe_scene.hlsl", mac, "main", "gs_5_0");
 	return S_OK;

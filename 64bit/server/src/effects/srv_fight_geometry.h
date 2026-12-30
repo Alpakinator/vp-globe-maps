@@ -35,6 +35,7 @@
 #include "c5r/unitanim/motion.h"
 #include "c5r/units/art.h"
 #include "srv_trigger_emitter.h"
+#include "units/srv_fight_seam.h"   // globe maps
 #include "units/srv_units_fights.h"
 
 namespace srveffects {
@@ -90,6 +91,9 @@ public:
 	const c5r::units::UnitArt* artOf(int32_t player, int32_t unit) const;
 	void fightRun(uint32_t seq, const c5r::unitanim::CombatResult& r, const std::shared_ptr<const c5r::unitanim::FightMotion>& m,
 	              double elapsed);
+	// Globe maps: the ground the fight is on; what is asked here is answered on it, and toNet takes the records off it.
+	void fightWay(uint32_t seq, const srvunits::FightRoute& way) { ways_[seq] = way; }
+	bool toNet(VPTrigRecord& r) override;
 	// Fight ends (not clip ends) drop the fight's state.
 	void ownerEnds(const std::vector<srvunits::OwnerEnd>& ends);
 
@@ -133,8 +137,9 @@ private:
 	const FightState* fightOf(int32_t player, int32_t unit) const;
 	const c5r::units::MemberArt* memberOf(int32_t player, int32_t unit, int32_t figure) const;
 	bool frameOf(int32_t player, int32_t unit, int32_t figure, c5r::effects::FigureFrame& out);
-	float ground(float x, float y) const;
-	bool cityCentre(const FightState& f, float nearX, float out[3]) const;   // 5978: nearX: the launch
+	srvunits::FightRoute wayOf(int32_t player, int32_t unit) const;
+	float ground(float x, float y, const srvunits::FightRoute& way) const;   // way: (x, y) is on it
+	bool cityCentre(const FightState& f, const srvunits::FightRoute& way, float nearX, float out[3]) const;   // 5978: nearX: the launch
 
 	c5r::effects::ProjectileWeaponTable weapons_;
 	std::map<std::string, MemberRow> rows_;
@@ -146,6 +151,7 @@ private:
 	Substitutions* subs_ = nullptr;
 	std::function<const c5m::TriggerSystem*(const std::string&)> files_;
 	std::map<uint32_t, FightState> fights_;
+	std::map<uint32_t, srvunits::FightRoute> ways_;   // globe maps, by fight
 	std::map<std::pair<int32_t, int32_t>, uint32_t> unitFight_;    // a unit's newest running fight
 	std::map<std::pair<int32_t, int32_t>, std::shared_ptr<const c5r::units::UnitArt>> arts_;
 	std::map<FigKey, const c5r::unitanim::FigureProgram*> programs_;   // this frame's (pointers into the controller's)

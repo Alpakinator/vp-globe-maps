@@ -3559,7 +3559,10 @@ public:
 		   r_.m_feed->heldMoveDest(in.attacker.owner, in.attacker.unit, f.rec.seq) == in.plot)
 			in.has_attacker_end_home = cu::plotCentre(*r_.m_grid, in.plot % (int32_t)r_.m_width, in.plot / (int32_t)r_.m_width,
 			                                          in.attacker_end_x, in.attacker_end_y).ok();
-		if(in.has_attacker_end_home && r_.m_fightAcrossSeam && run->att.has_centre)   // ticket 5978: that plot over the seam
+		double unused;
+		if(in.has_attacker_end_home && run->way)   // globe maps
+			ToFight(run->way, in.attacker_end_x, in.attacker_end_y, unused);
+		else if(in.has_attacker_end_home && r_.m_fightAcrossSeam && run->att.has_centre)   // ticket 5978: that plot over the seam
 			in.attacker_end_x += SeamShift(in.attacker_end_x, run->att.centre_x, SeamPeriod(*r_.m_grid), r_.m_grid->wrapX);
 		AnimRunner& r = r_;
 		run->clips = r_.m_ctl.combatClips([&r](const std::string& clip) -> float {
@@ -3648,7 +3651,7 @@ public:
 			if(!run->positioned && !params.city_effect.empty())
 			{
 				std::string aim;
-				const bool aimed = answerAim(in, *run, aim);
+				const bool aimed = answerAim(f, in, *run, aim);
 				if(aimed)
 					r_.m_cityAnswersAimed++;
 				else
@@ -3866,12 +3869,13 @@ private:
 		std::shared_ptr<const ca::FightMotion> motion;
 		bool released = false;                                // ticket 0796: an attacker's Transfer trigger seen (rate)
 		std::string noPositions;                              // ticket 5063 (W190): why a fight started without positions
+		FightRoute way;                                       // globe maps: the ground the fight is on (null: a flat map's own)
 	};
 
 	// Ticket 5063 (W190, research 18.51.3): the centres a city's answer needs when the fight has no start positions: the
 	// defending city at the combat's plot centre, the attacking unit at its root (has_root) or else its plot's centre. Both
 	// or neither (why); the figures get no positions, so the core's motion rules see an unplaced fight as before.
-	bool answerAim(const ca::CombatInput& in, Run& run, std::string& why)
+	bool answerAim(const Fight& f, const ca::CombatInput& in, Run& run, std::string& why)
 	{
 		if(!r_.m_grid || !r_.m_width)
 		{
@@ -3915,9 +3919,41 @@ private:
 		run.att.has_centre = true;
 		run.att.centre_x = ax;
 		run.att.centre_y = ay;
-		if(r_.m_fightAcrossSeam && SeamBring(run.def, ax, SeamPeriod(*r_.m_grid), r_.m_grid->wrapX) != 0.0f)   // ticket 5978
+		if(useWay(f, run, ax, ay, cx, cy))
+		{
+			double unused;
+			ToFight(run.way, run.def.centre_x, run.def.centre_y, unused);
+		}
+		else if(r_.m_fightAcrossSeam && SeamBring(run.def, ax, SeamPeriod(*r_.m_grid), r_.m_grid->wrapX) != 0.0f)   // ticket 5978
 			r_.m_fightsAcrossSeam++;
 		return true;
+	}
+
+	// Globe maps: the fight from (ax, ay) to (tx, ty) gets its own ground, for its figures and for its effects.
+	bool useWay(const Fight& f, Run& run, float ax, float ay, float tx, float ty)
+	{
+		run.way = MakeFightRoute(*r_.m_grid, ax, ay, tx, ty);
+		if(run.way && r_.m_tap)
+			r_.m_tap->fightWay(f.seq, run.way);
+		return run.way != nullptr;
+	}
+	// Where a side of a fight stands on the map: its unit's last place, else the plot it is on. False: not known.
+	bool standsAt(const ca::CombatSide& s, int32_t plot, float& x, float& y) const
+	{
+		if(s.city < 0 && s.unit >= 0)
+		{
+			auto pi = r_.m_placeIn.find(UnitKeyOf(s.owner, s.unit));
+			cu::PlacementInput in;
+			std::string why;
+			if(pi != r_.m_placeIn.end())
+				in = pi->second;
+			else if(!r_.tableInput(s.owner, s.unit, in, why))
+				return false;
+			x = in.rootX;
+			y = in.rootY;
+			return in.hasRoot || cu::plotCentre(*r_.m_grid, in.plotX, in.plotY, x, y).ok();
+		}
+		return plot >= 0 && cu::plotCentre(*r_.m_grid, plot % (int32_t)r_.m_width, plot / (int32_t)r_.m_width, x, y).ok();
 	}
 
 	// Issue 4724: start positions of both sides: a unit side from its last drawn placement input (the frozen view, as the
@@ -3931,6 +3967,13 @@ private:
 		// ticket 5978: a participant's places, computed in the attacker's copy of the map (the attacker comes first)
 		int across = 0;
 		auto placesOf = [&](const cu::PlacementInput& pi, ca::CombatUnitFigures& u) {
+			if(run.way)
+			{
+				cu::PlacementInput there = pi;
+				if(&u != &run.att)
+					BringInput(run.way, there, *r_.m_grid);
+				return ca::combatPositions(r_.m_formations, *r_.m_grid, there, u);
+			}
 			if(r_.m_fightAcrossSeam && r_.m_grid->wrapX && &u != &run.att && run.att.has_centre)
 			{
 				cu::PlacementInput there = pi;
@@ -3947,6 +3990,9 @@ private:
 			run.noPositions = !r_.m_grid ? "no height grid this frame"
 			                  : !r_.m_motionPlace ? "no fight placement (" + r_.m_motionWhy + ")"
 			                                      : "no map width";
+		float ax = 0, ay = 0, tx = 0, ty = 0;
+		if(ok && standsAt(in.attacker, f.attackerCityPlot, ax, ay) && standsAt(in.defender, in.plot, tx, ty))
+			useWay(f, run, ax, ay, tx, ty);
 		for(int s = 0; s < 2 && ok; ++s)
 		{
 			const ca::CombatSide& cs = s ? in.defender : in.attacker;
@@ -3999,6 +4045,8 @@ private:
 				u.has_centre = true;
 				u.centre_x = cx;
 				u.centre_y = cy;
+				double unused;
+				ToFight(run.way, u.centre_x, u.centre_y, unused);
 				continue;
 			}
 			auto pi = r_.m_placeIn.find(UnitKeyOf(cs.owner, cs.unit));
@@ -4121,7 +4169,7 @@ private:
 			return false;
 		}
 		// ticket 5978: a city's centre too (the units' places are there already)
-		if(r_.m_fightAcrossSeam)
+		if(r_.m_fightAcrossSeam && !run.way)
 			across += SeamBringFight(run.att, run.def, run.others, SeamPeriod(*r_.m_grid), r_.m_grid->wrapX);
 		if(across)
 			r_.m_fightsAcrossSeam++;
@@ -4169,13 +4217,22 @@ private:
 			if(u->id >= 0)
 			{
 				r_.setMotion(u->player, u->id, run.motion, f.elapsed, final,
-				             r_.m_fightAcrossSeam && run.att.has_centre ? run.att.centre_x : NAN);
+				             r_.m_fightAcrossSeam && run.att.has_centre ? run.att.centre_x : NAN, run.way);
 				r_.m_mc.returns += final ? 1 : 0;
 				// ticket 5508 (CombatParams::walk_home_turned): a unit whose survivors walked home turned keeps that heading
 				// after the fight (stock's [L W348]); the module then lays its slots turned, where the survivors stand
 				float yaw = 0, turn = 0;
 				if(final && run.motion->homeTurn(u->player, u->id, yaw, turn))
+				{
+					if(run.way && u->has_centre)   // the heading as the net has it there
+					{
+						float x = u->centre_x, y = u->centre_y;
+						double back;
+						ToNet(run.way, x, y, back);
+						yaw += (float)back;
+					}
 					r_.m_walkFacings.keepTurned(UnitKeyOf(u->player, u->id), yaw);
+				}
 			}
 	}
 	// Issue 4726: every participant with figures (the two sides, then the interceptor and the unit members)
@@ -4250,7 +4307,9 @@ public:
 		const uint64_t settledBefore = r_.m_fightPlace->settled();
 		const uint64_t movedBefore = r_.m_fightPlace->moved();   // ticket 4742
 		auto mit = r_.m_motions.find(key);
-		const cu::UnitStatus st = placeInFight(q, mit != r_.m_motions.end() ? mit->second.seamX : NAN, out);
+		const cu::UnitStatus st = mit != r_.m_motions.end() && mit->second.way
+		                           ? placeOnWay(q, mit->second.way, out)
+		                           : placeInFight(q, mit != r_.m_motions.end() ? mit->second.seamX : NAN, out);
 		if(mit != r_.m_motions.end() && st.ok())
 		{
 			mit->second.placedSeq = r_.m_seq;
@@ -4292,6 +4351,41 @@ public:
 		{
 			const float was = (std::max)(cu::heightAtWorld(*q.grid, f.x, f.y), q.water_level);
 			f.x -= d;
+			f.z += (std::max)(cu::heightAtWorld(*q.grid, f.x, f.y), q.water_level) - was;
+		}
+		return st;
+	}
+
+	// Globe maps: a unit whose fight is on its own ground (Motion::way) is placed there, and each of its figures is then
+	// taken to its spot of the net, turned as the ground is there and at the height over what is under it.
+	cu::UnitStatus placeOnWay(const cu::PlacementRequest& q, const FightRoute& way, cu::UnitPlacement& out)
+	{
+		float x = q.unit->root_x, y = q.unit->root_y;
+		if(!q.grid || (!q.unit->has_root && !cu::plotCentre(*q.grid, q.unit->plot_x, q.unit->plot_y, x, y).ok()))
+			return r_.m_fightPlace->place(q, out);
+		cu::UnitInput u = *q.unit;
+		u.has_root = true;
+		u.root_x = x;
+		u.root_y = y;
+		double turn;
+		if(!ToFight(way, u.root_x, u.root_y, turn))
+			return r_.m_fightPlace->place(q, out);
+		u.yaw = (float)((u.has_yaw ? u.yaw : cu::facingYaw(u.facing)) - turn);
+		u.has_yaw = true;
+		cu::PlacementRequest there = q;
+		there.unit = &u;
+		const cu::UnitStatus st = r_.m_fightPlace->place(there, out);
+		if(!st.ok())
+			return st;
+		out.rootX = x;
+		out.rootY = y;
+		out.yaw += (float)turn;
+		for(cu::FigurePlacement& f : out.placed)
+		{
+			const float was = (std::max)(cu::heightAtWorld(*q.grid, f.x, f.y), q.water_level);
+			double yaw;
+			ToNet(way, f.x, f.y, yaw);
+			f.yaw += (float)yaw;
 			f.z += (std::max)(cu::heightAtWorld(*q.grid, f.x, f.y), q.water_level) - was;
 		}
 		return st;
@@ -4363,7 +4457,8 @@ cu::PlacementSource* AnimRunner::fightPlacement(const c5r::gamefs::GameFiles& fi
 	return m_motionPlace.get();
 }
 
-void AnimRunner::setMotion(int32_t player, int32_t id, std::shared_ptr<const ca::FightMotion> m, double t, bool ended, float seamX)
+void AnimRunner::setMotion(int32_t player, int32_t id, std::shared_ptr<const ca::FightMotion> m, double t, bool ended, float seamX,
+                           const FightRoute& way)
 {
 	Motion& mo = m_motions[UnitKeyOf(player, id)];
 	if(mo.ended && !ended)
@@ -4373,6 +4468,7 @@ void AnimRunner::setMotion(int32_t player, int32_t id, std::shared_ptr<const ca:
 	mo.ended = ended;
 	mo.settled = false;
 	mo.seamX = seamX;
+	mo.way = way;
 	mo.tSeq = m_seq + 1;   // set in a close: the frame being closed has this step already
 }
 

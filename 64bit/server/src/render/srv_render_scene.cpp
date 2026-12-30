@@ -4,6 +4,7 @@
 #include "c5r/globe/stitch.h"
 #include "srv_scene_sources.h"   // epic 0301, issue 3903: SettleResult
 #include "srv_render_host.h"     // ticket 0674: render_fow_mask_window
+#include "../units/srv_fight_seam.h"     // globe maps: the way of a shot
 #include "exe_camera.h"
 #include "c5r/gamefs/gamefiles.h"
 #include "c5r/shaders/shadersection.h"   // issue 4308: the ice's programs
@@ -5725,18 +5726,15 @@ bool Scene::arcDraw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3D1
 		c5r::Status st = m_haveGrid ? c5r::arc::frustumPlanes(in.viewProj, planes)
 		                            : c5r::Status::fail(c5r::Err::NotFound, "no height field yet");
 		if(st.ok())
-			st = c5r::arc::spawnPoints(m_grid, m_arcPend[0], m_arcPend[1], m_arcPend[2], m_arcPend[3], planes, start, endXY);
-		if(st.ok() && c5r::globe::on())
+			st = c5r::arc::spawnPoints(m_grid, m_arcPend[0], m_arcPend[1], m_arcPend[2], m_arcPend[3], c5r::globe::on() ? nullptr : planes, start, endXY);
+		srvunits::FightRoute way;   // a globe: the way of the shots themselves (srv_fight_seam.h)
+		if(st.ok() && c5r::globe::on() && (way = srvunits::MakeFightRoute(m_grid, start[0], start[1], endXY[0], endXY[1])))
 		{
-			float dx, dy;
-			if(c5r::globe::wayTo(m_arcPend[0], m_arcPend[1], m_arcPend[2], m_arcPend[3], dx, dy))
-			{
-				endXY[0] = start[0] + dx;
-				endXY[1] = start[1] + dy;
-			}
+			double yaw;
+			srvunits::ToFight(way, endXY[0], endXY[1], yaw);
 		}
 		if(st.ok())
-			st = m_arc.spawn(start, endXY);
+			st = m_arc.spawn(start, endXY, way);
 		if(st.ok())
 		{
 			m_arcC.applied++;

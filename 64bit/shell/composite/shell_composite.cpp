@@ -67,6 +67,7 @@
 #include "globe_cam.h"
 #include "file_watch.h"
 #include "globe_stack.h"
+#include "globe_highlight.h"
 #include "ground_pools.h"
 #include "globe_overlay.h"
 #include "globe_scene.h"
@@ -1287,6 +1288,7 @@ static void CamValidate()
 		Log("camera: EXE image at 0x%08X%s: %s, %d byte patterns match - camera read enabled (delta 0x%08X)",
 			base, fake ? " (VPSHELL_EXE_BASE: a test host's fake image)" : "", VpExeBuildLabel(build), kVPCamNumSigs, base - VPEXE_IMAGE_BASE);
 		GlobeStack_Install(g_exeBase, (const volatile float*)CamA(VPCAM_VA_PERIOD), Log);
+		GlobeHighlight_Install(g_exeBase, Log);
 		if (!fake) FileWatch_Install(g_exeBase, Log);
 	}
 	else
