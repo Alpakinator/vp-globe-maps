@@ -335,21 +335,23 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
 #if SCREEN
     // The EXE's particles are squares of two triangles, about the middle of either one's longest edge. One that reaches
     // over a cut is laid whole about that middle, along the globe itself. So is a large one, in pieces: flat, the middle
-    // of a blast wave would be under the ground and only its corners would show.
+    // of a blast wave would be under the ground and only its corners would show. Large is what is wide along the ground;
+    // tall and narrow things (the light over a selected unit) keep their corners, which their neighbours share.
     {
         const float N = cLatInt.z;
         const float3 pa = flatly(i[0].POS), pb = flatly(i[1].POS), pc = flatly(i[2].POS);
         const float ab = distance(pa, pb), bc = distance(pb, pc), ca = distance(pc, pa), l = max(ab, max(bc, ca));
         const float2 mid = (ab == l ? pa.xy + pb.xy : bc == l ? pb.xy + pc.xy : pc.xy + pa.xy) / 2;
         const float2 m = lattice(float3(mid, 0)), h = m.y > 1.5 * N ? m : float2(-m.x, 3 * N - m.y);
-        const float tiles = l * cLat.z, reach = 0.5 * tiles / 0.866;
+        const float wide = ab == l ? distance(pa.xy, pb.xy) : bc == l ? distance(pb.xy, pc.xy) : distance(pc.xy, pa.xy);
+        const float tiles = wide * cLat.z, reach = 0.5 * tiles / 0.866;
         const float up = h.y - 2 * N, k = floor((2 * h.x + h.y - 2 * N) / (2 * N));
         const float room = min(h.x - k * N, (k + 3) * N - h.x - h.y);
         const bool cut = up > -reach && (up < reach || room < reach), large = tiles > 1;
         // A strip stretched along its emitter's speed (a boat's wake): where the emitter goes over a cut its place on the net
         // jumps, and the strip of that moment lies across the whole net. It is no part of the picture.
         const float2 ea = pb.xy - pa.xy, eb = pc.xy - pa.xy;
-        if (cut && tiles > 3 && abs(ea.x * eb.y - ea.y * eb.x) < 0.1 * l * l) return;
+        if (cut && tiles > 3 && abs(ea.x * eb.y - ea.y * eb.x) < 0.1 * wide * wide) return;
         if (cut || large) {
             const float3 on = toSphereOf(m, N, 0, false), e = toSphereOf(m + float2(0.02, 0), N, 0, false);
             const float3 x = normalize(e - on * dot(e, on)), y = cross(on, x);
