@@ -1901,6 +1901,18 @@ bool CvMap::isVoidPlot(const CvPlot* pPlot) const
 	return m_pGlobe != NULL && m_pGlobe->cellAtStorage(pPlot->getX(), pPlot->getY()) < 0;
 }
 
+void CvMap::toWorld(int& iX, int& iY) const
+{
+	if (!m_pGlobe || iX < 0 || iY < 0 || iX >= m_iGridWidth || iY >= m_iGridHeight || m_pGlobe->cellAtStorage(iX, iY) >= 0)
+		return;
+	int iTurn = 0;
+	const int iCell = m_pGlobe->shownCell(iX, iY, iTurn);
+	if (iCell < 0)
+		return;
+	iX = m_pGlobe->storageX(iCell);
+	iY = m_pGlobe->storageY(iCell);
+}
+
 int CvMap::numWorldPlots() const
 {
 	return m_pGlobe ? m_pGlobe->numCells() : m_iGridSize;

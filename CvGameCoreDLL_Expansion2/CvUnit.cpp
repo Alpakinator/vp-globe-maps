@@ -563,6 +563,7 @@ void CvUnit::init(int iID, UnitTypes eUnit, UnitAITypes eUnitAI, PlayerTypes eOw
 void CvUnit::initWithNameOffset(int iID, UnitTypes eUnit, int iNameOffset, UnitAITypes eUnitAI, PlayerTypes eOwner, int iX, int iY, UnitCreationReason eReason, bool bNoMove, bool bSetupGraphical, int iMapLayer, int iNumGoodyHutsPopped, ContractTypes eContract, bool bHistoric, bool bSkipNaming, CvUnit* pPassUnit)
 {
 	VALIDATE_OBJECT();
+	GC.getMap().toWorld(iX, iY);
 	CvString strBuffer;
 	int iI = 0;
 
@@ -20659,6 +20660,7 @@ void CvUnit::setHotKeyNumber(int iNewValue)
 void CvUnit::setXY(int iX, int iY, bool bGroup, bool bUpdate, bool bShow, bool bCheckPlotVisible, bool bNoMove)
 {
 	VALIDATE_OBJECT();
+	GC.getMap().toWorld(iX, iY);
 	IDInfo* pUnitNode = NULL;
 	CvCity* pNewCity = NULL;
 	CvUnit* pTransportUnit = NULL;

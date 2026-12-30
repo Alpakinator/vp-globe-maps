@@ -340,6 +340,9 @@ public:
 	// owned, has no yields, and belongs to no area, landmass or continent. False on flat maps.
 	bool isVoidPlot(int iX, int iY) const;
 	bool isVoidPlot(const CvPlot* pPlot) const;
+	// Coordinates of a void plot, which only a script can come up with, become those of the cell shown there. Units and
+	// cities take their place through this.
+	void toWorld(int& iX, int& iY) const;
 	void clearVoidPlots();  // after loading: saves of older versions have revealed void plots
 	void recountRevealedPlots();  // and counted them for the teams
 	// A map script asks for a globe of GP(iN,0) in its GetMapInitData, which must then return a 5N x (3N+7) grid
