@@ -12,6 +12,7 @@
 
 #include "c5r/gamefs/civ5pkg.h"
 #include "c5r/gamefs/gamefiles.h"
+#include "c5r/globe/route.h"
 
 namespace c5r {
 namespace arc {
@@ -339,7 +340,40 @@ Status buildMesh(const Settings& set, const float start[3], const float end[3], 
 
 // ---- the arrow record ----
 
-Status Arrow::spawn(const float start[3], const float endXY[2])
+void layOnNet(const globe::Route& way, Mesh& mesh)
+{
+    Mesh m;
+    m.rings = mesh.rings;
+    m.sEnd = mesh.sEnd;
+    m.earlyStop = mesh.earlyStop;
+    for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+        const Vertex* const v[3] = {&mesh.vertices[mesh.indices[i]], &mesh.vertices[mesh.indices[i + 1]], &mesh.vertices[mesh.indices[i + 2]]};
+        const double mx = (double(v[0]->pos[0]) + v[1]->pos[0] + v[2]->pos[0]) / 3, my = (double(v[0]->pos[1]) + v[1]->pos[1] + v[2]->pos[1]) / 3;
+        double nx, ny, yaw;
+        way.net(mx, my, nx, ny, yaw);
+        for (const Vertex* from : v) {
+            Vertex to = *from;
+            double dx = from->pos[0] - mx, dy = from->pos[1] - my, x, y, own;
+            const double size = std::sqrt(dx * dx + dy * dy);
+            globe::Route::rotate(yaw, dx, dy);
+            // where the corner's own spot is beside that, it is taken: the next triangle has the same one
+            way.net(from->pos[0], from->pos[1], x, y, own);
+            const double ex = x - nx - dx, ey = y - ny - dy;
+            const bool near = std::sqrt(ex * ex + ey * ey) < 0.25 * size + 0.5;
+            to.pos[0] = static_cast<float>(near ? x : nx + dx);
+            to.pos[1] = static_cast<float>(near ? y : ny + dy);
+            double a = from->normal[0], b = from->normal[1];
+            globe::Route::rotate(yaw, a, b);
+            to.normal[0] = static_cast<float>(a);
+            to.normal[1] = static_cast<float>(b);
+            m.indices.push_back(static_cast<uint32_t>(m.vertices.size()));
+            m.vertices.push_back(to);
+        }
+    }
+    mesh = std::move(m);
+}
+
+Status Arrow::spawn(const float start[3], const float endXY[2], std::shared_ptr<const globe::Route> way)
 {
     if (!start || !endXY || !finiteN(start, 3) || !finiteN(endXY, 2))
         return Status::fail(Err::BadLayout, "Arrow::spawn: an end point is not finite");
@@ -347,6 +381,7 @@ Status Arrow::spawn(const float start[3], const float endXY[2])
     m_end[0] = endXY[0];
     m_end[1] = endXY[1];
     m_end[2] = m_set.targetHeight;
+    m_way = std::move(way);
     m_progress = 0.0f;
     m_hidden = false;
     m_growing = true;
@@ -357,6 +392,7 @@ Status Arrow::spawn(const float start[3], const float endXY[2])
 Status Arrow::rebuild()
 {
     C5R_TRY(buildMesh(m_set, m_start, m_end, m_progress, m_mesh));
+    if (m_way) layOnNet(*m_way, m_mesh);
     m_built = true;
     ++m_gen;
     if (m_mesh.earlyStop) m_growing = false;
