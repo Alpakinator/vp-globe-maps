@@ -333,6 +333,8 @@ public:
 		(void)player; (void)unit; (void)figure; (void)x; (void)y; (void)z;
 		return false;
 	}
+	// Globe maps: a fight's records are on its own ground until they are sent: to the net (srv_fight_seam.h).
+	virtual void toNet(VPTrigRecord& r) { (void)r; }
 	// The figure's root; false: not known.
 	virtual bool figure(int32_t player, int32_t unit, int32_t figure, float out[3]) = 0;
 	// The unit's root; false: not known (the record is then not sent: counted noPosition).

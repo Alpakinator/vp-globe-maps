@@ -6,8 +6,11 @@
 // without wrapX (the EXE's wrap period can be non-zero there, so the period alone is no test).
 #pragma once
 #include <cmath>
+#include <memory>
 #include <vector>
 
+#include "c5r/globe/globe.h"
+#include "c5r/globe/route.h"
 #include "c5r/heightfield/heightfield.h"
 #include "c5r/unitanim/combat.h"
 #include "c5r/units/placement.h"
@@ -67,6 +70,55 @@ inline int SeamBringFight(const c5r::unitanim::CombatUnitFigures& att, c5r::unit
 	for(c5r::unitanim::CombatUnitFigures& u : others)
 		n += SeamBring(u, att.centre_x, period, wrapX) != 0.0f ? 1 : 0;
 	return n;
+}
+
+// ---- globe maps: a fight on the ground unrolled along its way (c5r/globe/route.h), in place of a copy of the map a period
+// aside. Every place of the fight is taken onto that ground before the fight sees it, and back to the net when it is drawn.
+
+using FightRoute = std::shared_ptr<const c5r::globe::Route>;
+// The ground of a fight from (ax, ay) to (tx, ty); null on a flat map.
+inline FightRoute MakeFightRoute(const c5r::heightfield::HeightGrid& g, float ax, float ay, float tx, float ty)
+{
+	const int n = c5r::globe::announced();
+	if(!n || !g.wrapX || !c5r::heightfield::gridFitsMap(g, GlobeNet::width(n), GlobeNet::height(n)))
+		return FightRoute();
+	return std::make_shared<const c5r::globe::Route>(n, g.sx, g.sy, g.ox, g.oy, ax, ay, tx, ty);
+}
+// A place of the net on the fight's ground (nothing changed when it has none); yaw: how the way back to the net turns.
+inline bool ToFight(const FightRoute& way, float& x, float& y, double& yaw)
+{
+	double u, v;
+	yaw = 0;
+	if(!way || !way->ground(x, y, u, v, yaw))
+		return false;
+	x = (float)u;
+	y = (float)v;
+	return true;
+}
+// ... and back.
+inline void ToNet(const FightRoute& way, float& x, float& y, double& yaw)
+{
+	yaw = 0;
+	if(!way)
+		return;
+	double u, v;
+	way->net(x, y, u, v, yaw);
+	x = (float)u;
+	y = (float)v;
+}
+// A unit's placement input taken onto the fight's ground, its heading with it. False: it stays as it is.
+inline bool BringInput(const FightRoute& way, c5r::units::PlacementInput& in, const c5r::heightfield::HeightGrid& g)
+{
+	float x = in.rootX, y = in.rootY;
+	double yaw;
+	if((!in.hasRoot && !c5r::units::plotCentre(g, in.plotX, in.plotY, x, y).ok()) || !ToFight(way, x, y, yaw))
+		return false;
+	in.hasRoot = true;
+	in.rootX = x;
+	in.rootY = y;
+	in.yaw = (float)((in.hasYaw ? in.yaw : c5r::units::facingYaw(in.facing)) - yaw);
+	in.hasYaw = true;
+	return true;
 }
 
 }  // namespace srvunits

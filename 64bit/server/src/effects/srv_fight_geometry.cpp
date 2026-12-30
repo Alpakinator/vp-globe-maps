@@ -148,6 +148,7 @@ void FightGeometry::ownerEnds(const std::vector<srvunits::OwnerEnd>& ends)
 			}
 		}
 		fights_.erase(it);
+		ways_.erase(e.seq);
 	}
 }
 
@@ -175,10 +176,37 @@ const c5r::units::MemberArt* FightGeometry::memberOf(int32_t player, int32_t uni
 	return nullptr;
 }
 
-float FightGeometry::ground(float x, float y) const
+srvunits::FightRoute FightGeometry::wayOf(int32_t player, int32_t unit) const
+{
+	auto u = unitFight_.find(std::make_pair(player, unit));
+	auto w = u == unitFight_.end() ? ways_.end() : ways_.find(u->second);
+	return w == ways_.end() ? srvunits::FightRoute() : w->second;
+}
+
+void FightGeometry::toNet(VPTrigRecord& r)
+{
+	auto w = r.fightSeq ? ways_.find(r.fightSeq) : ways_.end();
+	if(w == ways_.end() || (r.kind != VPTRIG_SOUND_START && r.kind != VPTRIG_EFFECT_START && r.kind != VPTRIG_EFFECT_MOVE))
+		return;
+	double yaw;
+	srvunits::ToNet(w->second, r.pos[0], r.pos[1], yaw);
+	const float c = (float)std::cos(yaw / 2), s = (float)std::sin(yaw / 2);
+	const float x = r.orient[0], y = r.orient[1], z = r.orient[2], q = r.orient[3];
+	r.orient[0] = c * x - s * y;
+	r.orient[1] = c * y + s * x;
+	r.orient[2] = c * z + s * q;
+	r.orient[3] = c * q - s * z;
+	const float vx = r.vel[0], vy = r.vel[1], cy = (float)std::cos(yaw), sy = (float)std::sin(yaw);
+	r.vel[0] = cy * vx - sy * vy;
+	r.vel[1] = sy * vx + cy * vy;
+}
+
+float FightGeometry::ground(float x, float y, const srvunits::FightRoute& way) const
 {
 	if(!grid_)
 		return 0;
+	double unused;
+	srvunits::ToNet(way, x, y, unused);
 	return (std::max)(c5r::units::heightAtWorld(*grid_, x, y), grid_->waterZ);
 }
 
@@ -206,7 +234,7 @@ bool FightGeometry::hitHeight(int32_t player, int32_t unit, int32_t figure, floa
 		}
 	}
 	// the EXE's landing (effects-server.md 1.1 item 4): the terrain, or the water level on water, plus TargetHeight
-	z = ground(x, y) + th;
+	z = ground(x, y, wayOf(player, unit)) + th;
 	++c_.hitHeights;
 	return true;
 }
@@ -225,7 +253,7 @@ bool FightGeometry::frameOf(int32_t player, int32_t unit, int32_t figure, c5r::e
 	out.x = p.x;
 	out.y = p.y;
 	// placement.h's z (the ground or the water, plus the member's ZOffset), plus 4726's height of an aircraft's flight
-	out.z = ground(p.x, p.y) + (m && std::isfinite(m->zoffset) ? m->zoffset : 0.0f) + (std::isfinite(p.z) ? p.z : 0.0f);
+	out.z = ground(p.x, p.y, wayOf(player, unit)) + (m && std::isfinite(m->zoffset) ? m->zoffset : 0.0f) + (std::isfinite(p.z) ? p.z : 0.0f);
 	out.yaw = p.yaw;
 	out.scale = m && std::isfinite(m->scale) && m->scale > 0 ? m->scale : 1.0f;
 	lastYawKnown_ = p.yaw_known;   // 5064: false: p.yaw is 0, not the heading the figure is drawn at
@@ -248,7 +276,11 @@ bool FightGeometry::figure(int32_t player, int32_t unit, int32_t figure, float o
 
 bool FightGeometry::unit(int32_t player, int32_t unit, float out[3])
 {
-	return root_ && root_(player, unit, out);
+	if(!root_ || !root_(player, unit, out))
+		return false;
+	double unused;
+	srvunits::ToFight(wayOf(player, unit), out[0], out[1], unused);
+	return true;
 }
 
 float FightGeometry::figureScale(int32_t player, int32_t unit, int32_t figure)
@@ -303,15 +335,18 @@ bool FightGeometry::bone(int32_t player, int32_t unit, int32_t figure, const std
 	return boneTransform(player, unit, figure, bone, out, q);
 }
 
-bool FightGeometry::cityCentre(const FightState& f, float nearX, float out[3]) const
+bool FightGeometry::cityCentre(const FightState& f, const srvunits::FightRoute& way, float nearX, float out[3]) const
 {
 	if(!grid_ || f.plot < 0 || width_ == 0)
 		return false;
 	float x = 0, y = 0;
 	if(!c5r::units::plotCentre(*grid_, f.plot % (int32_t)width_, f.plot / (int32_t)width_, x, y).ok())
 		return false;
-	out[2] = ground(x, y);
-	if(fightAcrossSeam_)
+	out[2] = ground(x, y, srvunits::FightRoute());
+	double unused;
+	if(way)
+		srvunits::ToFight(way, x, y, unused);
+	else if(fightAcrossSeam_)
 		x += srvunits::SeamShift(x, nearX, srvunits::SeamPeriod(*grid_), grid_->wrapX);
 	out[0] = x;
 	out[1] = y;
@@ -330,6 +365,7 @@ bool FightGeometry::plan(const TriggerIn& t, const std::string& effect, const fl
 		why = "no running fight of the striker";
 		return false;
 	}
+	const srvunits::FightRoute way = wayOf(t.player, t.unit);
 	// the firing member and its weapon row
 	const c5r::units::MemberArt* fm = memberOf(t.player, t.unit, t.figure);
 	if(!fm)
@@ -416,7 +452,7 @@ bool FightGeometry::plan(const TriggerIn& t, const std::string& effect, const fl
 	if(city)
 	{
 		float c[3];
-		if(!cityCentre(*f, from[0], c))
+		if(!cityCentre(*f, way, from[0], c))
 		{
 			++c_.planNoTarget;
 			why = "the city target has no centre (no grid or plot)";
@@ -437,14 +473,14 @@ bool FightGeometry::plan(const TriggerIn& t, const std::string& effect, const fl
 			p[1] = tf.y;
 			p[2] = tf.z;
 		}
-		else if(!(root_ && root_(tg.player, tg.unit, p)))
+		else if(!this->unit(tg.player, tg.unit, p))
 		{
 			++c_.planNoTarget;
 			why = "the target has no position";
 			return false;
 		}
 		else
-			p[2] = ground(p[0], p[1]);
+			p[2] = ground(p[0], p[1], way);
 		rq.target = TargetKind::Figure;
 		rq.target_pos = V3{p[0], p[1], p[2]};
 		if(const c5r::units::MemberArt* tm = memberOf(tg.player, tg.unit, tg.figure >= 0 ? tg.figure : 0))
@@ -479,7 +515,7 @@ bool FightGeometry::plan(const TriggerIn& t, const std::string& effect, const fl
 	LaunchPlan lp;
 	HeightFn height;
 	if(grid_)
-		height = [this](float x, float y) { return ground(x, y); };
+		height = [this, way](float x, float y) { return ground(x, y, way); };
 	if(!planLaunch(rq, rng_, height, lp, &why))
 	{
 		++c_.planRefused;

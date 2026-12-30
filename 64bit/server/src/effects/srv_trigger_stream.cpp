@@ -560,6 +560,7 @@ bool TriggerStream::open(const TriggerStreamConfig& cfg, c5m::TableSource& dbOpe
 	                          c5r::unitanim::CombatArtTables& tables) { fightArt(f, c, art, tables); };
 	tap_->onFightRun = [geo](uint32_t seq, const c5r::unitanim::CombatResult& r,
 	                         const std::shared_ptr<const c5r::unitanim::FightMotion>& m, double elapsed) { geo->fightRun(seq, r, m, elapsed); };
+	tap_->onFightWay = [geo](uint32_t seq, const srvunits::FightRoute& way) { geo->fightWay(seq, way); };
 	tap_->afterFrame = [geo, subs](const std::vector<srvunits::OwnerEnd>& ends) {
 		geo->ownerEnds(ends);
 		for(const srvunits::OwnerEnd& e : ends)   // 5052 (W): the fight's own end drops its roles (after its records)

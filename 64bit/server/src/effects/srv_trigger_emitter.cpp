@@ -1233,8 +1233,10 @@ size_t TriggerEmitter::endFrame()
 		return a.order != b.order ? a.order < b.order : a.t < b.t;
 	});
 	size_t n = 0;
-	for(const Pending& p : pending_)
+	for(Pending& p : pending_)
 	{
+		if(pos_)
+			pos_->toNet(p.r);
 		if(sink_.record(p.r))
 		{
 			++n;

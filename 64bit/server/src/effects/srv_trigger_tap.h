@@ -28,6 +28,7 @@
 #include "c5r/unitanim/motion.h"
 #include "srv_effect_routes.h"
 #include "srv_trigger_emitter.h"
+#include "units/srv_fight_seam.h"
 #include "units/srv_units_anim.h"
 
 namespace srveffects {
@@ -71,6 +72,13 @@ public:
 		if(onFightRun)
 			onFightRun(seq, r, motion, elapsed);
 	}
+	// Globe maps: the ground a fight is on (srv_fight_seam.h), before its first step.
+	void fightWay(uint32_t seq, const srvunits::FightRoute& way)
+	{
+		if(onFightWay)
+			onFightWay(seq, way);
+	}
+	std::function<void(uint32_t, const srvunits::FightRoute&)> onFightWay;
 	std::function<void(const srvunits::Fight&, c5r::unitanim::Controller&, c5r::unitanim::ArtSource&, c5r::unitanim::CombatArtTables&)>
 		onFightArt;
 	std::function<void(uint32_t, const c5r::unitanim::CombatResult&, const std::shared_ptr<const c5r::unitanim::FightMotion>&, double)>
