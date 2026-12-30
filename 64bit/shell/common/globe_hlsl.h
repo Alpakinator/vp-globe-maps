@@ -67,7 +67,8 @@ float3 toSphere(float2 at, float N) { return toSphereOf(at, N, 0, false); }
 )";
 
 // Macros: V the program's outputs, POS its position; GROUND, MAXV; OVERLAY 1 for the overlay's target;
-// SCREEN 1 for draws that may be no part of the world; SINK 1 with GROUND for the ice; VEIL 1 with GROUND for large
+// SCREEN 1 for draws that may be no part of the world (MAXV 24, and V mixed(V, V, V, float3 weights));
+// SINK 1 with GROUND for the ice; VEIL 1 with GROUND for large
 // triangles that are seen through.
 static const char kMain[] = R"(
 struct O {
@@ -302,25 +303,33 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
     }
 #endif
 #if SCREEN
-    // The EXE's particles are squares of two triangles. One that reaches over a cut is laid whole about its middle, which
-    // is that of either triangle's longest edge, along the globe itself.
+    // The EXE's particles are squares of two triangles, about the middle of either one's longest edge. One that reaches
+    // over a cut is laid whole about that middle, along the globe itself. So is a large one, in pieces: flat, the middle
+    // of a blast wave would be under the ground and only its corners would show.
     {
         const float N = cLatInt.z;
         const float3 pa = flatly(i[0].POS), pb = flatly(i[1].POS), pc = flatly(i[2].POS);
         const float ab = distance(pa, pb), bc = distance(pb, pc), ca = distance(pc, pa), l = max(ab, max(bc, ca));
         const float2 mid = (ab == l ? pa.xy + pb.xy : bc == l ? pb.xy + pc.xy : pc.xy + pa.xy) / 2;
         const float2 m = lattice(float3(mid, 0)), h = m.y > 1.5 * N ? m : float2(-m.x, 3 * N - m.y);
-        const float reach = 0.5 * l * cLat.z / 0.866;
+        const float tiles = l * cLat.z, reach = 0.5 * tiles / 0.866;
         const float up = h.y - 2 * N, k = floor((2 * h.x + h.y - 2 * N) / (2 * N));
         const float room = min(h.x - k * N, (k + 3) * N - h.x - h.y);
-        if (up > -reach && (up < reach || room < reach)) {
+        const bool cut = up > -reach && (up < reach || room < reach), large = tiles > 1;
+        if (cut || large) {
             const float3 on = toSphereOf(m, N, 0, false), e = toSphereOf(m + float2(0.02, 0), N, 0, false);
             const float3 x = normalize(e - on * dot(e, on)), y = cross(on, x);
-            a = beside(on, x, y, pa.xy - mid, pa.z); b = beside(on, x, y, pb.xy - mid, pb.z); c = beside(on, x, y, pc.xy - mid, pc.z);
-            put(s, i[0], a, a.front, 0);
-            put(s, i[1], b, b.front, 0);
-            put(s, i[2], c, c.front, 0);
-            s.RestartStrip();
+            const int n = large ? 4 : 1;
+            [loop] for (int r = 0; r < n; r++) {
+                [loop] for (int j = 0; j < 2 * r + 3; j++) {
+                    // down and up between the rows r and r + 1 below the first corner
+                    const int row = r + 1 - (j & 1), at = j / 2;
+                    const float3 w = float3(n - row, at, row - at) / n;
+                    const float3 p = pa * w.x + pb * w.y + pc * w.z;
+                    put(s, mixed(i[0], i[1], i[2], w), beside(on, x, y, p.xy - mid, p.z), 1, 0);
+                }
+                s.RestartStrip();
+            }
             return;
         }
     }
