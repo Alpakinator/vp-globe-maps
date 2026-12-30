@@ -10,9 +10,11 @@ A changed version of two works, which it needs installed:
 
 - The 64-bit patch (VP64) {MADE_FOR}, by Vern (artemigkh) and contributors: https://github.com/VoxPopuliTeam/VP64
   DllSource/parts/ holds three of its programs with the changes that draw and steer a globe: VP64Server.exe,
-  CvGameCore_Expansion2.dll and shell_composite.dll. This mod could not exist without that work.
+  CvGameCore_Expansion2.dll and shell_composite.dll.
 - Vox Populi, by the Community Patch Project: https://github.com/VoxPopuliTeam/Vox-Populi
   DllSource/ holds the files of its game DLL that are changed or new here, and Lua/ holds changed and new Lua files.
+
+Thanks to Vern (artemigkh) for VP64, and for his help in adapting it for the globe.
 
 No file of Civilization V is included. Civilization V is a game of Firaxis Games and 2K, who have no part in this mod.
 
