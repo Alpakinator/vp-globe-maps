@@ -249,8 +249,8 @@ private:
             for (int d = 0; d < (ring ? 6 : 1); ++d)
                 for (int i = 0; i < (ring ? ring : 1); ++i) {
                     static const int dir[6] = {1, 2, 3, 4, 5, 0};
-                    const double a = bq + q, b = br + r, far = aside(a, b);
-                    if (far < bestD - 1e-9) {
+                    const double a = bq + q, b = br + r, off = aside(a, b);
+                    if (off < bestD - 1e-9) {
                         double u = a, v = b;
                         int turns = 0;
                         walk(u, v, turns);
@@ -263,7 +263,7 @@ private:
                                 best.q = a;
                                 best.r = b;
                                 best.turns = ((turns + t - t1) % 6 + 6) % 6;          // its frame as the cell itself has it
-                                bestD = far;
+                                bestD = off;
                             }
                         }
                     }
