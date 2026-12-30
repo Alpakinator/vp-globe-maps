@@ -11,7 +11,7 @@ GlobeMaps = {};
 
 -- the tiles of the globe a flat map of this size turns into, as CvMap::PlanGlobe plans it
 function GlobeMaps.CellsFor(width, height)
-	local n = math.min(math.max(math.floor(math.sqrt(math.max(0, width * height - 2) / 10) + 0.5), 8), 35);
+	local n = math.min(math.max(math.floor(math.sqrt(math.max(0, width * height - 2) / 10) + 0.5), 8), 44);
 	return 10 * n * n + 2;
 end
 
