@@ -130,6 +130,7 @@ bool GridTexture(ID3D11DeviceContext* c)
 // The grid's mesh lies on the hexes of the EXE's flat window. Its part on the map, a block of whole columns and pairs of
 // rows, is laid side by side over the map; the blocks in view are drawn. k.eyeAt: the block, as offsets from the cell (q, r).
 struct Part { float q, r; };
+const int HEXES = 1024;                         // 12 points each, in a buffer of 12,288
 void GridParts(const GlobeOverlayWindow& w, Constants& k, const float p[16], std::vector<Part>& out)
 {
 	const double col = 1 / k.lat[2], row = 1 / k.lat[3], r3 = -3 - w.r;
@@ -137,7 +138,10 @@ void GridParts(const GlobeOverlayWindow& w, Constants& k, const float p[16], std
 	const double cx = k.unproj[12], cy = k.unproj[13], hx = fabs(k.unproj[0]), hy = fabs(k.unproj[5]);
 	const double x0 = fmax(cx - hx, mapX + 0.5 * col), x1 = fmin(cx + hx, mapX + (5 * w.n - 0.5) * col);
 	const double y0 = fmax(cy - hy, mapY), y1 = fmin(cy + hy, mapY + (3 * w.n + 6) * row);
-	const int a = (int)floor((x1 - x0) / col), b = (int)floor((y1 - y0) / (2 * row));
+	// The EXE fills its mesh from the left, whole columns of the rows in view, and stops at HEXES: from far out it lacks the
+	// columns to the right. The first starts up to a column and a half before the block.
+	const int whole = HEXES / ((int)ceil((y1 - y0) / row) + 3) - 2;
+	const int a = (int)fmin(floor((x1 - x0) / col), whole), b = (int)floor((y1 - y0) / (2 * row));
 	if (a < 1 || b < 1) return;
 	const double W = a * col, H = 2 * b * row;
 	k.eyeAt[0] = (float)x0; k.eyeAt[1] = (float)y0; k.eyeAt[2] = (float)(x0 + W); k.eyeAt[3] = (float)(y0 + H);
