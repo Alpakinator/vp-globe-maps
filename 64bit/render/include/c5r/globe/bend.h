@@ -38,6 +38,10 @@ public:
     // The scene's picture under globe::frame(); no-ops when the module is off.
     void begin(ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv);
     void end();
+    // While a globe's map loads, on the thread that draws, between frames: draws one unseen triangle with each pair of a
+    // vertex shader and its bending stage. DXVK gives such a pair to the graphics driver at its first draw only, and the
+    // picture waits for it (up to a second each). Cheap when there is nothing new.
+    void prepare();
     // Before begin(): draws into rtv, the game's map of shadows under the matrix m, are laid out as globe::unfold says.
     // Null ends it.
     void shadow(ID3D11RenderTargetView* rtv, const float m[16]);

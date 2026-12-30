@@ -175,9 +175,9 @@ std::atomic<bool> s_far{false};
 bool announcedFar() { return s_far.load(); }
 void announce(int n, bool far) {
     s_far.store(far);
-    s_announced.store(n >= GlobeNet::MIN_N && n <= GlobeNet::MAX_N ? n : 0);
+    n = n >= GlobeNet::MIN_N && n <= GlobeNet::MAX_N ? n : 0;
     static std::once_flag once;
-    if (announced())
+    if (n)
         std::call_once(once, [] {   // the longest first
             bendAhead();
             sunGroundAhead();
@@ -186,6 +186,7 @@ void announce(int n, bool far) {
             fow::cloudAhead();
             groundOverlayAhead();
         });
+    s_announced.store(n);   // after it: Bend::prepare() waits for what was asked for
 }
 int announced() { return s_announced.load(); }
 void switchOff() { s_on.store(false); }

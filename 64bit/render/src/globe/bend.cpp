@@ -78,6 +78,68 @@ HRESULT compile(const std::string& src, const std::string& pos, const Kind& k, b
     return S_OK;
 }
 
+struct Wanted {
+    Kind kind;
+    const char* outputs;   // a Stage's key
+};
+
+// The stages the renderer's own programs need, as the log names them ("bending stage"), the longest to compile first. One
+// that is missing here is made at its first draw; one too many costs a moment of another thread.
+const Wanted* wanted(size_t& n) {
+    static const Kind ice = {true, true, false, false, true, false}, litGround = {true, true, false, false, false, false},
+                      veil = {true, false, false, false, false, true}, ground = {true, false, false, false, false, false},
+                      seam = {false, false, true, false, false, false}, lit = {false, true, false, false, false, false},
+                      object = {false, false, false, false, false, false}, shadow = {false, false, false, true, false, false};
+    static const char kIce[] = "TEXCOORD0:0:7:3 TEXCOORD1:1:7:3 TEXCOORD2:2:7:3 TEXCOORD3:3:3:3 TEXCOORD4:3:c:3 TEXCOORD5:4:3:3 SV_Position0:5:f:3 ";
+    static const char kWater[] = "SV_Position0:0:f:3 TEXCOORD0:1:3:3 TEXCOORD1:1:c:3 TEXCOORD2:2:3:3 TEXCOORD3:2:c:3 TEXCOORD4:3:7:3 TEXCOORD5:4:7:3 TEXCOORD6:5:f:3 ";
+    static const char kTerrain[] = "SV_POSITION0:0:f:3 NORMAL0:1:7:3 TEXCOORD0:2:f:3 TEXCOORD1:3:f:3 TEXCOORD2:4:7:3 TEXCOORD3:5:3:3 ";
+    static const char kModel[] = "SV_Position0:0:f:3 TEXCOORD0:1:f:3 TEXCOORD1:2:7:3 TEXCOORD2:3:3:3 TEXCOORD3:3:c:3 NORMAL0:4:7:3 ";
+    static const char kUnit[] = "SV_Position0:0:f:3 TEXCOORD0:1:f:3 TEXCOORD1:2:f:3 TEXCOORD2:3:7:3 TEXCOORD3:4:7:3 InstID0:5:1:1 ";
+    static const char kPicture[] = "SV_Position0:0:f:3 TEXCOORD0:1:3:3 TEXCOORD1:1:c:3 ";
+    static const Wanted list[] = {{ice, kIce},
+                                  {litGround, kWater},
+                                  {ground, kTerrain},
+                                  {veil, kPicture},
+                                  {ground, kPicture},
+                                  {ground, "TEXCOORD0:0:3:3 TEXCOORD1:0:c:3 SV_Position0:1:f:3 "},
+                                  {seam, kTerrain},
+                                  {object, "SV_POSITION0:0:f:3 TEXCOORD0:1:f:3 TEXCOORD1:2:7:3 TEXCOORD2:3:3:3 TEXCOORD3:3:c:3 "},
+                                  {lit, kModel},
+                                  {lit, kUnit},
+                                  {shadow, kModel},
+                                  {shadow, kUnit},
+                                  {shadow, kIce},
+                                  {shadow, "SV_Position0:0:f:3 TEXCOORD0:1:7:3 InstanceID0:2:1:1 "}};
+    n = sizeof list / sizeof list[0];
+    return list;
+}
+
+std::vector<Element> elements(const char* p) {   // a key, read back
+    std::vector<Element> e;
+    char name[32];
+    unsigned reg, mask, type;
+    int n = 0;
+    while (std::sscanf(p, "%31[^:]:%u:%x:%u %n", name, &reg, &mask, &type, &n) == 4) {
+        Element o;
+        const size_t end = std::strlen(name) - 1;       // the index is one digit
+        o.name.assign(name, end);
+        o.index = static_cast<UINT>(name[end] - '0');
+        o.reg = reg;
+        o.mask = mask;
+        o.type = type;
+        o.position = o.name == "SV_Position" || o.name == "SV_POSITION";
+        e.push_back(o);
+        p += n;
+    }
+    return e;
+}
+
+struct Fresh {       // a vertex shader whose pairs are still to be drawn
+    ID3D11VertexShader* vs;
+    ID3D11InputLayout* in;
+    Stage* st;
+};
+
 struct Lit {     // a pixel shader that takes the light from the bending stage
     struct Made {
         UINT after;      // the first register after those of what is drawn
@@ -111,7 +173,10 @@ struct Bend::Impl {
         Impl* o = nullptr;
         HRESULT STDMETHODCALLTYPE CreateVertexShader(const void* b, SIZE_T n, ID3D11ClassLinkage* l, ID3D11VertexShader** out) override {
             const HRESULT h = r->CreateVertexShader(b, n, l, out);
-            if (SUCCEEDED(h) && out && *out) o->note(*out, b, n);
+            if (SUCCEEDED(h) && out && *out) {
+                Stage* const st = o->note(*out, b, n);
+                o->wait(*out, *st, b, n);
+            }
             return h;
         }
         HRESULT STDMETHODCALLTYPE CreateDomainShader(const void* b, SIZE_T n, ID3D11ClassLinkage* l, ID3D11DomainShader** out) override {
@@ -193,6 +258,7 @@ struct Bend::Impl {
     std::mutex lock;   // shaders may be made on another thread
     std::unordered_map<ID3D11DeviceChild*, Stage*> stages;
     std::map<std::string, std::unique_ptr<Stage>> bySignature;
+    std::vector<Fresh> fresh;
     ID3D11Buffer *cb = nullptr, *cbShadow = nullptr;
     ID3D11RenderTargetView* rtvShadow = nullptr;
     ID3D11BlendState* over = nullptr;
@@ -214,7 +280,7 @@ struct Bend::Impl {
         log(line);
     }
 
-    void note(ID3D11DeviceChild* shader, const void* code, size_t size) {
+    Stage* note(ID3D11DeviceChild* shader, const void* code, size_t size) {
         ID3D11ShaderReflection* rf = nullptr;
         std::vector<Element> e;
         std::string key;
@@ -246,6 +312,127 @@ struct Bend::Impl {
             st->key = key;
         }
         stages[shader] = st.get();   // an address reused by a later shader is noted again at its creation
+        return st.get();
+    }
+
+    // For prepare(): the shader, and an input layout with all it reads.
+    void wait(ID3D11VertexShader* s, Stage& st, const void* code, size_t size) {
+        size_t n;
+        const Wanted* const list = wanted(n);
+        bool any = false;
+        for (size_t i = 0; i < n; ++i) any = any || st.key == list[i].outputs;
+        ID3D11ShaderReflection* rf = nullptr;
+        if (!any || FAILED(D3DReflect(code, size, __uuidof(ID3D11ShaderReflection), reinterpret_cast<void**>(&rf))) || !rf) return;
+        D3D11_SHADER_DESC d = {};
+        rf->GetDesc(&d);
+        std::vector<D3D11_INPUT_ELEMENT_DESC> e;
+        for (UINT i = 0; i < d.InputParameters; ++i) {
+            D3D11_SIGNATURE_PARAMETER_DESC p = {};
+            if (FAILED(rf->GetInputParameterDesc(i, &p)) || p.SystemValueType != D3D_NAME_UNDEFINED) continue;
+            D3D11_INPUT_ELEMENT_DESC x = {p.SemanticName, p.SemanticIndex, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0};
+            if (p.ComponentType == D3D_REGISTER_COMPONENT_UINT32) x.Format = DXGI_FORMAT_R32G32B32A32_UINT;
+            if (p.ComponentType == D3D_REGISTER_COMPONENT_SINT32) x.Format = DXGI_FORMAT_R32G32B32A32_SINT;
+            e.push_back(x);
+        }
+        Fresh f = {s, nullptr, &st};
+        if (!e.empty() && FAILED(dev.r->CreateInputLayout(e.data(), static_cast<UINT>(e.size()), code, size, &f.in))) {
+            rf->Release();
+            return;   // its pairs are made at their first draw
+        }
+        rf->Release();
+        s->AddRef();   // its address stays its own
+        std::lock_guard<std::mutex> g(lock);
+        fresh.push_back(f);
+    }
+
+    void prepare() {
+        if (!announced() || !dev.r || !ctx.r) return;
+        std::lock_guard<std::mutex> g(lock);
+        if (fresh.empty() || !hlslahead::Idle()) return;
+        LARGE_INTEGER a, b, q;
+        QueryPerformanceCounter(&a);
+        ID3D11Texture2D* t = nullptr;
+        ID3D11DepthStencilView* view = nullptr;
+        const D3D11_TEXTURE2D_DESC td = {4, 4, 1, 1, DXGI_FORMAT_D32_FLOAT, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_DEPTH_STENCIL, 0, 0};
+        if (SUCCEEDED(dev.r->CreateTexture2D(&td, nullptr, &t))) dev.r->CreateDepthStencilView(t, nullptr, &view);
+        int pairs = 0, lights = 0;
+        size_t n;
+        const Wanted* const list = wanted(n);
+        if (view) {
+            ID3D11DeviceContext* const c = ctx.r;
+            ID3D11VertexShader* vs0 = nullptr;
+            ID3D11GeometryShader* gs0 = nullptr;
+            ID3D11PixelShader* ps0 = nullptr;
+            ID3D11InputLayout* in0 = nullptr;
+            D3D11_PRIMITIVE_TOPOLOGY top0;
+            ID3D11RenderTargetView* rt0[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
+            ID3D11DepthStencilView* ds0 = nullptr;
+            D3D11_VIEWPORT vp0[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
+            UINT nvp = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+            c->VSGetShader(&vs0, nullptr, nullptr);
+            c->GSGetShader(&gs0, nullptr, nullptr);
+            c->PSGetShader(&ps0, nullptr, nullptr);
+            c->IAGetInputLayout(&in0);
+            c->IAGetPrimitiveTopology(&top0);
+            c->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rt0, &ds0);
+            c->RSGetViewports(&nvp, vp0);
+            const D3D11_VIEWPORT one = {0, 0, 4, 4, 0, 1};
+            c->OMSetRenderTargets(0, nullptr, view);
+            c->RSSetViewports(1, &one);
+            c->PSSetShader(nullptr, nullptr, 0);
+            c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            for (const Fresh& x : fresh) {
+                UINT after = 0;
+                for (const Element& e : x.st->out) after = std::max(after, e.reg + 1);
+                for (size_t i = 0; i < n; ++i) {
+                    const Kind& k = list[i].kind;
+                    if (x.st->key != list[i].outputs) continue;
+                    ID3D11GeometryShader* const s = shader(*x.st, k.ground, k.light ? after : 0, k.seam ? after : 0, k.shadow, k.ice, k.veil);
+                    if (!s) continue;
+                    c->IASetInputLayout(x.in);
+                    c->VSSetShader(x.vs, nullptr, 0);
+                    c->GSSetShader(s, nullptr, 0);
+                    c->Draw(3, 0);
+                    ++pairs;
+                    if (k.light || k.seam)          // and the pixel shaders that take the light from it
+                        for (auto& l : lit)
+                            if (pixel(l.first, *x.st, k.seam, true)) ++lights;
+                }
+            }
+            c->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rt0, ds0);
+            c->RSSetViewports(nvp, vp0);
+            c->IASetPrimitiveTopology(top0);
+            c->IASetInputLayout(in0);
+            c->PSSetShader(ps0, nullptr, 0);
+            c->GSSetShader(gs0, nullptr, 0);
+            c->VSSetShader(vs0, nullptr, 0);
+            c->Flush();
+            for (ID3D11RenderTargetView* r : rt0)
+                if (r) r->Release();
+            if (ds0) ds0->Release();
+            if (in0) in0->Release();
+            if (ps0) ps0->Release();
+            if (gs0) gs0->Release();
+            if (vs0) vs0->Release();
+            view->Release();
+        }
+        if (t) t->Release();
+        const size_t shaders = fresh.size();
+        dropFresh();
+        QueryPerformanceCounter(&b);
+        QueryPerformanceFrequency(&q);
+        char line[160];
+        std::snprintf(line, sizeof line, "%zu vertex shaders, %d pairs, %d looks for a pixel shader, %.1f ms", shaders, pairs, lights,
+                      1000.0 * static_cast<double>(b.QuadPart - a.QuadPart) / static_cast<double>(q.QuadPart));
+        say("globe: prepared before they are drawn: %s%s", line);
+    }
+
+    void dropFresh() {
+        for (Fresh& f : fresh) {
+            f.vs->Release();
+            if (f.in) f.in->Release();
+        }
+        fresh.clear();
     }
 
     void notePixel(ID3D11PixelShader* s, const void* code, size_t size) {
@@ -271,7 +458,7 @@ struct Bend::Impl {
     }
 
     // the pixel shader for what this stage hands on; null: as the game has it
-    const Lit::Made* pixel(ID3D11PixelShader* s, const Stage& st, bool fade) {
+    const Lit::Made* pixel(ID3D11PixelShader* s, const Stage& st, bool fade, bool ahead = false) {
         const auto i = lit.find(s);
         if (i == lit.end() || !(fade ? i->second.seam : i->second.light)) return nullptr;
         Lit& l = i->second;
@@ -282,6 +469,7 @@ struct Bend::Impl {
         Lit::Made m = {after, fade, false, after, nullptr};
         std::vector<uint8_t> b;
         const Status r = relight(l.code.data(), l.code.size(), l.rows, fade, b, m.reg, m.lit);
+        if (ahead && (!r.ok() || m.reg != after)) return nullptr;   // not one of this stage's
         if (!r.ok()) say("LOUD: globe: a pixel shader keeps its flat light: %s%s", r.str().c_str());
         else if (m.reg != after) say("LOUD: globe: a pixel shader keeps its flat light: more inputs than [%s]%s", st.key.c_str());
         else if (FAILED(dev.r->CreatePixelShader(b.data(), b.size(), nullptr, &m.ps))) {
@@ -425,6 +613,7 @@ struct Bend::Impl {
     }
 
     void release() {
+        dropFresh();
         for (auto& s : bySignature)
             for (ID3D11GeometryShader*& g : s.second->gs) {
                 if (g) g->Release();
@@ -456,57 +645,13 @@ struct Bend::Impl {
     }
 };
 
-// The stages the renderer's own programs need, as the log names them ("bending stage"). One that is missing here is made at
-// its first draw, as before; one too many costs a moment of another thread.
 void bendAhead() {
-    const Kind ice = {true, true, false, false, true, false}, litGround = {true, true, false, false, false, false},
-               veil = {true, false, false, false, false, true}, ground = {true, false, false, false, false, false},
-               seam = {false, false, true, false, false, false}, lit = {false, true, false, false, false, false},
-               object = {false, false, false, false, false, false}, shadow = {false, false, false, true, false, false};
-    static const char kIce[] = "TEXCOORD0:0:7:3 TEXCOORD1:1:7:3 TEXCOORD2:2:7:3 TEXCOORD3:3:3:3 TEXCOORD4:3:c:3 TEXCOORD5:4:3:3 SV_Position0:5:f:3 ";
-    static const char kWater[] = "SV_Position0:0:f:3 TEXCOORD0:1:3:3 TEXCOORD1:1:c:3 TEXCOORD2:2:3:3 TEXCOORD3:2:c:3 TEXCOORD4:3:7:3 TEXCOORD5:4:7:3 TEXCOORD6:5:f:3 ";
-    static const char kTerrain[] = "SV_POSITION0:0:f:3 NORMAL0:1:7:3 TEXCOORD0:2:f:3 TEXCOORD1:3:f:3 TEXCOORD2:4:7:3 TEXCOORD3:5:3:3 ";
-    static const char kModel[] = "SV_Position0:0:f:3 TEXCOORD0:1:f:3 TEXCOORD1:2:7:3 TEXCOORD2:3:3:3 TEXCOORD3:3:c:3 NORMAL0:4:7:3 ";
-    static const char kUnit[] = "SV_Position0:0:f:3 TEXCOORD0:1:f:3 TEXCOORD1:2:f:3 TEXCOORD2:3:7:3 TEXCOORD3:4:7:3 InstID0:5:1:1 ";
-    static const char kPicture[] = "SV_Position0:0:f:3 TEXCOORD0:1:3:3 TEXCOORD1:1:c:3 ";
-    const struct {
-        const Kind& kind;
-        const char* outputs;
-    } list[] = {{ice, kIce},
-                {litGround, kWater},
-                {ground, kTerrain},
-                {veil, kPicture},
-                {ground, kPicture},
-                {ground, "TEXCOORD0:0:3:3 TEXCOORD1:0:c:3 SV_Position0:1:f:3 "},
-                {seam, kTerrain},
-                {object, "SV_POSITION0:0:f:3 TEXCOORD0:1:f:3 TEXCOORD1:2:7:3 TEXCOORD2:3:3:3 TEXCOORD3:3:c:3 "},
-                {lit, kModel},
-                {lit, kUnit},
-                {shadow, kModel},
-                {shadow, kUnit},
-                {shadow, kIce},
-                {shadow, "SV_Position0:0:f:3 TEXCOORD0:1:7:3 InstanceID0:2:1:1 "}};
-    for (const auto& x : list) {
-        std::vector<Element> e;
-        const char* p = x.outputs;
-        char name[32];
-        unsigned reg, mask, type;
-        int n = 0;
-        while (std::sscanf(p, "%31[^:]:%u:%x:%u %n", name, &reg, &mask, &type, &n) == 4) {
-            Element o;
-            const size_t end = std::strlen(name) - 1;       // the index is one digit
-            o.name.assign(name, end);
-            o.index = static_cast<UINT>(name[end] - '0');
-            o.reg = reg;
-            o.mask = mask;
-            o.type = type;
-            o.position = o.name == "SV_Position" || o.name == "SV_POSITION";
-            e.push_back(o);
-            p += n;
-        }
+    size_t n;
+    const Wanted* const list = wanted(n);
+    for (size_t i = 0; i < n; ++i) {
         std::string pos;
-        const std::string src = source(e, x.kind.shadow, pos);
-        compile(src, pos, x.kind, true, nullptr, nullptr, nullptr);
+        const std::string src = source(elements(list[i].outputs), list[i].kind.shadow, pos);
+        compile(src, pos, list[i].kind, true, nullptr, nullptr, nullptr);
     }
 }
 
@@ -525,6 +670,7 @@ void Bend::wrap(ID3D11Device* dev, ID3D11DeviceContext* ctx, LogFn log) {
     if (ctx) ctx->AddRef();
 }
 void Bend::reset() { p_->release(); }
+void Bend::prepare() { p_->prepare(); }
 ID3D11Device* Bend::device() const { return p_->dev.r ? &p_->dev : nullptr; }
 ID3D11DeviceContext* Bend::context() const { return p_->ctx.r ? &p_->ctx : nullptr; }
 long long Bend::draws() const { return p_->draws; }

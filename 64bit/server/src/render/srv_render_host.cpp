@@ -2535,6 +2535,7 @@ bool DrainFeed(Host& h, SrvFeed::Batch& batch, int site)
 void PollScene(Host& h)
 {
 	h.scene.poll();
+	h.bend.prepare();   // globe maps: what the first pictures need, while the map loads
 	// issue 3704, MC #701 (a) / #713, decision 5: a tap that could not install ends the server once (HostConfig::fatal)
 	OverlayFatalStep(h.scene, h.cfg.fatal, h.overlayFatalDone);
 	// issue 3954, decision 4: a fog that could not install ends the server once (the same hook, code 5)

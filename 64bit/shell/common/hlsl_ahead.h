@@ -119,6 +119,15 @@ inline void Ahead(pD3DCompile compile, const void* src, size_t size, const char*
     ReleaseSRWLockExclusive(&s.lock);
 }
 
+// Everything asked for ahead is compiled.
+inline bool Idle() {
+    Store& s = store();
+    AcquireSRWLockExclusive(&s.lock);
+    const bool idle = !s.threads;
+    ReleaseSRWLockExclusive(&s.lock);
+    return idle;
+}
+
 // D3DCompile's answer; both blobs are the caller's to release. waited: the milliseconds this call took.
 inline HRESULT Compile(pD3DCompile compile, const void* src, size_t size, const char* name, const D3D_SHADER_MACRO* mac, const char* entry,
                        const char* target, ID3DBlob** code, ID3DBlob** errors, double* waited = nullptr) {
