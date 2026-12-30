@@ -49,7 +49,7 @@ bool Make(ID3D11Device* dev)
 		for (int g = 0; g < 2; ++g)
 		{
 			const std::string src = std::string(globehlsl::kConstants) + globehlsl::kNet + (t ? kTextured : kPlain) + globehlsl::kMain;
-			const D3D_SHADER_MACRO mac[] = { {"POS", "m0"}, {"GROUND", g ? "1" : "0"}, {"MAXV", g ? "6" : "3"}, {"OVERLAY", "1"}, {"LIT", "0"}, {"SEAM", "0"}, {"VEIL", "0"}, {nullptr, nullptr} };
+			const D3D_SHADER_MACRO mac[] = { {"POS", "m0"}, {"GROUND", g ? "1" : "0"}, {"MAXV", g ? "6" : "3"}, {"OVERLAY", "1"}, {"GRID", t && g ? "1" : "0"}, {"LIT", "0"}, {"SEAM", "0"}, {"VEIL", "0"}, {nullptr, nullptr} };
 			ID3DBlob *b = nullptr, *e = nullptr;
 			HRESULT h = compile(src.data(), src.size(), "globe_overlay.hlsl", mac, nullptr, "main", "gs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &b, &e);
 			if (SUCCEEDED(h)) h = dev->CreateGeometryShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &s_gs[t][g]);

@@ -19,7 +19,8 @@ void GlobeScene_SetFrame(ID3D11Device* dev, uintptr_t exeBase, const GlobeSceneC
 
 // The composite's detours, every context. scene: the scene's picture is bound together with a depth; shadow: the map of
 // shadows is, whose casters are laid out as the unfolded net (kShadow in common/globe_hlsl.h).
-extern volatile LONG g_globeScene;          // a globe is shown
+extern volatile LONG g_globeScene;          // a globe is shown: the contexts are followed
+extern volatile LONG g_globeWorld;          // and this frame's world has its views: from there to the Present its draws are bent. A leader's room has none
 void GlobeScene_OnOMSet(ID3D11DeviceContext* c, bool scene, bool shadow);
 void GlobeScene_OnReset(ID3D11DeviceContext* c);
 bool GlobeScene_Begin(ID3D11DeviceContext* c);   // before a draw; true: the stage is bound, call End after it
@@ -27,7 +28,7 @@ void GlobeScene_End(ID3D11DeviceContext* c);
 struct GlobeSceneDraw
 {
 	ID3D11DeviceContext* c;
-	explicit GlobeSceneDraw(ID3D11DeviceContext* x) : c(g_globeScene && GlobeScene_Begin(x) ? x : nullptr) {}
+	explicit GlobeSceneDraw(ID3D11DeviceContext* x) : c(g_globeWorld && GlobeScene_Begin(x) ? x : nullptr) {}
 	~GlobeSceneDraw() { if (c) GlobeScene_End(c); }
 };
 void GlobeScene_Shutdown();

@@ -6,7 +6,15 @@
 
 include("FLuaVector");
 
-if not Map.IsGlobe or not Map.IsGlobe() then return; end
+if not Map.IsGlobe then
+	-- a game DLL without globes: the map is flat, whatever was chosen for it
+	if Game.IsOption("GAMEOPTION_GLOBE") then
+		print("Globe Maps: the game DLL has no globes. The mod has to be installed by the VP launcher.");
+		UI.AddPopup({ Type = ButtonPopupTypes.BUTTONPOPUP_TEXT, Data1 = 800, Option1 = true, Text = Locale.ConvertTextKey("TXT_KEY_GLOBE_NO_DLL") });
+	end
+	return;
+end
+if not Map.IsGlobe() then return; end
 
 -------------------------------------------------------------------------------
 -- Every script has its own object for Events.SerialEventHexHighlight, and a listener is not told the style of a mark. So the

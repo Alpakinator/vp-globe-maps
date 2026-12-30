@@ -172,9 +172,36 @@ P beside(float3 on, float3 x, float3 y, float2 to, float height) {
 
 P place(float4 clip, float strip, bool given) { return place(clip, strip, given, 0); }
 
+#if GRID
+// The grid's picture is one hexagon, and its six sides are not alike: two are a third thicker. On the flat map each side
+// runs one way everywhere and it hardly shows; across a cut a line would go on as another side and change its width halfway.
+// So all sides of a tile take the same one, the upright, which is alike left and right. One corner of the mesh belongs to
+// two sides, so the picture is turned triangle by triangle: each lies within one side's sixth.
+static float2x2 sGrid = float2x2(1, 0, 0, 1);
+void side(float2 a, float2 b, float2 c, float2 pa, float2 pb, float2 pc) {
+    // the tile's middle, in lattice steps
+    const float2 m = (a + b + c) / 3;
+    float3 h = float3(m, -m.x - m.y), n = round(h), d = abs(n - h);
+    if (d.x > d.y && d.x > d.z) n.x = -n.y - n.z; else if (d.y > d.z) n.y = -n.x - n.z;
+    a -= n.xy; b -= n.xy; c -= n.xy;
+    // a step along r goes half a column aside; upright sides, columns one unit apart
+    a = float2(a.x + 0.5 * a.y, 0.8660254 * a.y); b = float2(b.x + 0.5 * b.y, 0.8660254 * b.y); c = float2(c.x + 0.5 * c.y, 0.8660254 * c.y);
+    const float2 o = a + b + c;
+    float sn, cs;
+    sincos(-round(atan2(o.y, o.x) / 1.0471976) * 1.0471976, sn, cs);
+    // how much wider than high the picture lies on the tile
+    const float2 lies = (abs(pa - 0.5) + abs(pb - 0.5) + abs(pc - 0.5)) / max(abs(a) + abs(b) + abs(c), 1e-6);
+    const float2 flip = float2(1, dot(float3(a.y, b.y, c.y), float3(pa.y, pb.y, pc.y) - 0.5) < 0 ? -1 : 1) * lies;
+    sGrid = float2x2(cs, -sn * flip.x / flip.y, sn * flip.y / flip.x, cs);
+}
+#endif
+
 void put(inout TriangleStream<O> s, V v, P p, float4 cut, float3 fade) {
     O o;
     o.v = v;
+#if GRID
+    o.v.m2.xy = 0.5 + mul(sGrid, v.m2.xy - 0.5);
+#endif
     o.v.POS = p.pos;
 #if LIT
     o.lx = p.lx;
@@ -212,6 +239,9 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
     if (cEyeAt.z > cEyeAt.x) {                            // the grid: one block of its mesh (globe_overlay.cpp)
         const float2 m = (mul(i[0].POS, cUnproj).xy + mul(i[1].POS, cUnproj).xy + mul(i[2].POS, cUnproj).xy) / 3;
         if (any(m < cEyeAt.xy) || any(m >= cEyeAt.zw)) return;
+#if GRID
+        side(a.lat, b.lat, c.lat, i[0].m2.xy, i[1].m2.xy, i[2].m2.xy);
+#endif
     }
 #endif
     // wholly behind the globe
@@ -250,7 +280,7 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
         const float3 q = float3(la.x, lb.x, lc.x), qr = q + float3(la.y, lb.y, lc.y), x2 = q + qr;
         const float j = round(((x2.x + x2.y + x2.z) / 3 - 2 * N) / (2 * N));   // the gap nearest the triangle
         const float axis = 2 * j * N + 2 * N;
-        const float room = OVERLAY || LIT || VEIL ? 0.0005 : 0.02;    // a hair over the cut: the two sides' triangles do not meet at the same points; what is seen through (the overlay, water) would show twice
+        const float room = OVERLAY ? 0.00004 : LIT || VEIL ? 0.0005 : 0.02;    // a hair over the cut: the two sides' triangles do not meet at the same points; what is seen through (the overlay, water) would show twice
         const bool both = max(max(x2.x, x2.y), x2.z) > axis && min(min(x2.x, x2.y), x2.z) < axis;
 #if VEIL
         // The gap ends at a tile with five sides; its edges do not go on below that. What is below comes by itself.
