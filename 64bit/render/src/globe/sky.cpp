@@ -162,7 +162,10 @@ Air air(V v) {
     // round edge the look goes down to its lowest place first.
     float lift = 0;
     if (thing) lift = clamp(to < along ? length(o + d * to) - R : sqrt(h2) - R, 0, 60);
-    return through(o, d, along, h2, to, false, lift);
+    Air a = through(o, d, along, h2, to, false, lift);
+    // What stands above the horizon has the sky behind it: with ever more air before it, it takes the colour of that sky.
+    [branch] if (!ground) a.light.rgb = through(o, d, along, h2, 1e6, true, 0).light.rgb * a.kept.rgb;
+    return a;
 }
 )";
 
