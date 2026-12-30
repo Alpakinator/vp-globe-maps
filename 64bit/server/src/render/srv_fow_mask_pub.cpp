@@ -86,7 +86,10 @@ bool FowMaskPublisher::openSection(uint32_t exePid)
 	m_sec->magic = 0;
 	MemoryBarrier();
 	if(!existed)
+	{
 		memset(m_sec, 0, VPSHELL_FOWMASK_SECTION_BYTES);
+		m_sec->inUseSlot = VPSHELL_FOWMASK_NONE;   // a new section is nobody's: 0 would keep a globe's only slot from ever being written
+	}
 	m_sec->version = VPSHELL_FOWMASK_VERSION;
 	m_sec->sectionBytes = VPSHELL_FOWMASK_SECTION_BYTES;
 	m_sec->slotCount = VPSHELL_FOWMASK_SLOTS;
