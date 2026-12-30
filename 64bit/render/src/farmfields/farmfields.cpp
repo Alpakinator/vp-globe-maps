@@ -19,6 +19,7 @@
 
 #include "c5r/bake/grid.h"
 #include "c5r/farmfields/layout.h"
+#include "c5r/globe/farms.h"
 #include "c5r/forest/crtrand.h"
 
 namespace c5r { namespace farmfields {
@@ -666,6 +667,7 @@ Status layoutFarms(const LayoutInput& in, FarmLayout& out, BlockCache* cache)
             for (const BlockGraph& g : local) graphs.push_back(&g);
         }
     }
+    const std::vector<uint8_t> copies = globe::farmCopies(in);   // a globe's copies beside a cut take their cell's fields below
     std::vector<Candidate> cands;
     for (const auto& b : blocks) {
         const uint32_t g = static_cast<uint32_t>(l.groups.size());
@@ -680,6 +682,7 @@ Status layoutFarms(const LayoutInput& in, FarmLayout& out, BlockCache* cache)
             if (!plotAt(face.cx, face.cy, in.mapW, in.mapH, px, py)) continue;   // off the map: dropped (4.1)
             const int32_t idx = farmAt[static_cast<size_t>(py) * in.mapW + px];
             if (idx < 0) continue;                                                // not on a farm plot: dropped (4.1)
+            if (!copies.empty() && copies[static_cast<size_t>(idx)]) continue;
             uint32_t cat = 0;
             if (!fieldCategory(in.plots[static_cast<size_t>(idx)], cat)) continue;   // a continent outside 1-4: no decal
             Candidate c;
@@ -984,6 +987,7 @@ Status layoutFarms(const LayoutInput& in, FarmLayout& out, BlockCache* cache)
         t.xyuv = std::move(kv.second.xyuv);
         l.tracks.push_back(std::move(t));
     }
+    globe::copyFarms(in, l);
     if (sh != 0.0) {   // ticket 5850: into the field's frame (its margin columns west of the map)
         const float s = static_cast<float>(sh);
         for (FieldPolygon& f : l.fields)
