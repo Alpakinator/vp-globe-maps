@@ -1678,6 +1678,7 @@ void FowScene::handOver(ID3D11DeviceContext* ctx, bool builtNow)
 
 void FowScene::afterWorld(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv, uint32_t w, uint32_t h)
 {
+	m_cloudsDrawn = false;
 	if(m_state != kActive || !m_maskOk || !m_mod)
 		return;
 	if(m_level == 0)
@@ -1709,6 +1710,7 @@ void FowScene::afterWorld(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv,
 	{
 		cloudDraws++;
 		m_lastCloudErr.clear();
+		m_cloudsDrawn = true;
 		drawParticles(ctx, rtv, cloudDepth, w, h);   // ticket 0340: after the planes, on their depth (FOW CULL's zeros)
 		return;
 	}

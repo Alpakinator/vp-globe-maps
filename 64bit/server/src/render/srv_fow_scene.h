@@ -292,6 +292,8 @@ public:
 	                                      const c5r::heightfield::HeightGrid* grid = nullptr);
 	// After the terrain and the water, into the scene's targets: the cloud planes.
 	void afterWorld(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv, uint32_t w, uint32_t h);
+	// globe maps: the world's depth with that of the clouds past the horizon in it; null when afterWorld drew no clouds
+	ID3D11DepthStencilView* cloudedDepth() const { return m_cloudsDrawn ? m_scratchDsv : nullptr; }
 	// ticket 0753 (J3, rule A5): while recording (afterWorld called with a deferred context) the particle draw's GPU timing
 	// is not issued on that context (a deferred context cannot read a query back); recordedTimed() says the recorded draw
 	// wanted it, and listTiming brackets the executed list on the immediate context instead (the "gpu=" of the fog's line
@@ -436,6 +438,7 @@ private:
 	void loud(std::string& last, const std::string& now, const char* fmt, ...);
 	// a copy of the scene's depth for the cloud pass (its FOW CULL writes 0 that the EXE's models must not see)
 	ID3D11DepthStencilView* scratchDepth(ID3D11DeviceContext* ctx, ID3D11DepthStencilView* dsv);
+	bool m_cloudsDrawn = false;
 	ID3D11Texture2D* m_scratchTex = nullptr;
 	ID3D11DepthStencilView* m_scratchDsv = nullptr;
 	D3D11_TEXTURE2D_DESC m_scratchDesc = {};

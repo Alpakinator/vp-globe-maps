@@ -6,6 +6,7 @@
 #include <c5r/fow/fow.h>
 #include <c5r/globe/bend.h>
 #include <c5r/globe/globe.h>
+#include "../globe/inverse.inl"
 
 #include <windows.h>
 #include <d3d11.h>
@@ -107,6 +108,9 @@ int roundSample(float v)
 
 // Stock's constants (fog-of-war.md 7.2) [L: 3951's captures, read by 3955].
 const float kPlaneHeight[3] = {11.2f, 38.25f, 51.0f};   // 0.2 x 56, 0.2 x 191.25, 0.2 x 255
+// The top plane is as high as the highest peak can be (255 x 0.2). On a globe the middle of a square lies lower than its
+// corners, under such a peak: there it goes up by that much.
+float globePlane(int plane) { return kPlaneHeight[plane] + (plane == 2 ? static_cast<float>(1024 / globe::frame().radius) + 0.25f : 0.0f); }
 const float kPlaneAnimScale[3] = {1.0f, 1.5f, 2.0f};    // FOWAnim.zw x s
 const char* const kPlaneFile[3] = {"fogcloudtile_dif_02.dds", "fogcloudtile_dif_03.dds", "fogcloudtile_dif_01.dds"};
 const float kCullHeight = 102.0f;                       // the FOW CULL quads' z (depth is forced to 0 by the VS)
@@ -124,7 +128,7 @@ const uint32_t kCullCbBytes = 1536;                     // FOWDrawMask's own buf
 // come as instances, one draw a plane: a globe shows thousands of them at once.
 const char kGlobeHlsl[] = R"(
 cbuffer Cloud : register(b0) {
-    float4 cHalf;    // half a square's sides
+    float4 cHalf;    // half a square's sides; the depth of what is endlessly far; how high the top plane is
     row_major float4x4 cOverlay;
     float4 cAnim;
     float4 cPlace;   // x, y scale; x, y offset
@@ -148,7 +152,16 @@ Texture2D tCloud : register(t0);
 Texture2D tMask : register(t1);
 SamplerState sCloud : register(s0);
 SamplerState sMask : register(s1);
-float4 ps(V v) : SV_Target {
+// how unknown the ground is where a look past it comes closest to it
+float unknown(float3 at) {
+    const float N = cGlobe.x;
+    const float2 l = latticeOf(normalize(at), N);
+    float2 s = float2(l.x + 0.5 * l.y, l.y);
+    s.x -= 5 * N * floor((s.x + 2) / (5 * N));       // the map's columns begin half a plot west of the first one's middle
+    const float2 uv = mul(float4((s - cPlace.zw) / cPlace.xy, 0, 1), cOverlay).xy * float2(0.5, -0.5) + 0.5;
+    return tMask.SampleLevel(sMask, uv, 0).y;
+}
+float4 ps(V v, out float depth : SV_Depth) : SV_Target {
     const float m = tMask.Sample(sMask, v.uv).y;
     const float3 on = toSphere(v.lat, cGlobe.x), p = on * cGlobe.y;
     // the sphere's own slope across the pixel would jump where two of the net's triangles meet: only its size counts
@@ -162,10 +175,30 @@ float4 ps(V v) : SV_Target {
     clip(m - 0.01);
     // Toward the horizon a look goes far through the clouds: nothing shines through them where the ground ends, and past
     // it the unknown world ends in clouds, softly.
-    const float steep = dot(normalize(cEye.xyz - on * (cGlobe.y + cGlobe.w)), on);
-    const float a = lerp(c.a, 1, smoothstep(2.4, 1.1, steep / cGlobe.z)) * smoothstep(0, 0.35, steep / cGlobe.z);
+    const float3 way = on * (cGlobe.y + cGlobe.w) - cEye.xyz;
+    const float far = length(way), steep = -dot(way / far, on);
+    float a = lerp(c.a, 1, smoothstep(2.4, 1.1, steep / cGlobe.z));
+    const float3 d = way / far;
+    const float along = -dot(cEye.xyz, d);
+    const float top = cGlobe.y + cHalf.w, first = along - sqrt(max(0, top * top - dot(cEye.xyz, cEye.xyz) + along * along));
+    // Past the horizon a look meets the planes far from each other, over other ground each: they would hang in the sky as
+    // thin rings. The top one covers all of it there and stands alone, where the horizon below is unknown too.
+    [branch] if (steep < cGlobe.z) {
+        clip(cGlobe.w - cHalf.w + 0.5);
+        const float s = steep / cGlobe.z;            // 1 at the horizon; its square falls evenly to 0 at the clouds' upper edge
+        a *= smoothstep(0, 1, s * s) * lerp(1, unknown(cEye.xyz + d * along), smoothstep(1, 0.95, s));
+    }
     // the air is laid over what has a depth (sky.cpp): the clouds past the ground get theirs, or the haze would end there
-    if (cEye.w > 0) clip(min(cGlobe.z * 1.01 - steep, m * a - 0.5));
+    if (cEye.w > 0) clip(min(cGlobe.z * 1.01 - steep, m * a - 0.02));
+    // No peak of the unknown world cuts a hole into the planes below it: they are as near as the top one, on whose way the
+    // look comes to them. A peak is a plot wide, so no more than that.
+    // Past the ground they stand where the look comes closest to it: the air before them is then the horizon's, without a
+    // step; the thinner they get, the farther before that place, where the air is thin too.
+    depth = max(0, cHalf.z - (cHalf.z - v.pos.z) * far / (along - (1 - m * a) * min(900, along * 0.7)));
+    if (cEye.w == 0) {
+        const float nearer = clamp(far - first, 0, min(100, far * 0.5)) * m / far;
+        depth = max(0, cHalf.z - (cHalf.z - v.pos.z) / (1 - nearer));
+    }
     return float4(c.rgb, m * a);
 }
 )";
@@ -267,7 +300,7 @@ struct CloudRenderer::Impl {
     {
         if (globeTried) return;
         globeTried = true;
-        const std::string src = std::string(globe::netShader()) + kGlobeHlsl;
+        const std::string src = std::string(globe::netShader()) + kInverse + kGlobeHlsl;
         ID3DBlob *v = nullptr, *q = nullptr;
         if (SUCCEEDED(D3DCompile(src.data(), src.size(), "globe_cloud.hlsl", nullptr, nullptr, "vs", "vs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &v, nullptr)) &&
             SUCCEEDED(D3DCompile(src.data(), src.size(), "globe_cloud.hlsl", nullptr, nullptr, "ps", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &q, nullptr))) {
@@ -353,12 +386,12 @@ Status CloudRenderer::Impl::drawGlobe(ID3D11DeviceContext* ctx, const CloudInput
     for (int gx = 0; gx < W; gx += kGroup)
         for (int gy = -1; gy < H + 1; gy += kGroup) {
             const int ex = std::min(W, gx + kGroup), ey = std::min(H + 1, gy + kGroup);
-            if (globe::boxHidden(middleX(gx) - 32, middleX(ex - 1) + 32, middleY(gy) - 32, middleY(ey - 1) + 32, 0, kPlaneHeight[2])) continue;
+            if (globe::boxHidden(middleX(gx) - 32, middleX(ex - 1) + 32, middleY(gy) - 32, middleY(ey - 1) + 32, 0, globePlane(2))) continue;
             for (int bx = gx; bx < ex; ++bx)
                 for (int by = gy; by < ey; ++by) {
                     if (clear(bx, by)) continue;
                     const float cx = middleX(bx), cy = middleY(by);
-                    if (globe::boxHidden(cx - 32, cx + 32, cy - 32, cy + 32, 0, kPlaneHeight[2])) continue;
+                    if (globe::boxHidden(cx - 32, cx + 32, cy - 32, cy + 32, 0, globePlane(2))) continue;
                     squares.push_back(cx);
                     squares.push_back(cy);
                 }
@@ -395,14 +428,17 @@ Status CloudRenderer::Impl::drawGlobe(ID3D11DeviceContext* ctx, const CloudInput
         ctx->PSSetShaderResources(0, 2, srv);
         const float s = kPlaneAnimScale[plane];
         for (uint32_t v = 0; v < in.geometry.numViews; ++v) {
-            GlobeCb cb = {{hx, hy, 0, 0},
+            const float* vp = in.geometry.views[v].viewProj;
+            int k = 0;                       // the depth is this less a share of 1 / w: read where the axes' w is largest
+            for (int i = 1; i < 3; ++i) if (std::fabs(vp[i * 4 + 3]) > std::fabs(vp[k * 4 + 3])) k = i;
+            GlobeCb cb = {{hx, hy, vp[k * 4 + 2] / vp[k * 4 + 3], globePlane(2)},
                           {0},
                           {in.fowAnim[0], in.fowAnim[1], in.fowAnim[2] * s, in.fowAnim[3] * s},
                           {static_cast<float>(1 / (64 * at.sx)), static_cast<float>(1 / (64 * at.sy)),
                            static_cast<float>((at.ox / at.sx - 32) / 64 - GlobeNet::MARGIN * 0.5),
                            static_cast<float>((at.oy / at.sy - 128) / 64) - GlobeNet::MARGIN},
                           {static_cast<float>(f.n), static_cast<float>(f.radius),
-                           static_cast<float>(std::sqrt(2 * kPlaneHeight[plane] / f.radius)), kPlaneHeight[plane]},
+                           static_cast<float>(std::sqrt(2 * globePlane(plane) / f.radius)), globePlane(plane)},
                           {eye(f.east.x, f.north.x, f.up.x), eye(f.east.y, f.north.y, f.up.y), eye(f.east.z, f.north.z, f.up.z), 0},
                           {0}};
             std::memcpy(cb.overlay, in.geometry.views[v].overlayProj, 64);
@@ -411,7 +447,7 @@ Status CloudRenderer::Impl::drawGlobe(ID3D11DeviceContext* ctx, const CloudInput
             ctx->DrawIndexedInstanced(6, n, 0, 0, 0);
             ++draws;
             if (stats) stats->planeQuads[plane] += n;
-            if (plane) continue;
+            if (plane < 2) continue;         // the top one reaches over the others
             cb.eye[3] = 1;
             C5R_TRY(upload(ctx, cbGlobe, reinterpret_cast<const uint8_t*>(&cb), sizeof cb));
             ctx->OMSetBlendState(blendCull, blendFactor, 0xFFFFFFFFu);

@@ -536,7 +536,9 @@ Status ParticleSim::emit(const float viewProj[16], const float fpMin[2], const f
             if (!all && !(m_awake[static_cast<size_t>(y) * m_cx + x] & 1)) continue;
             for (Particle& p : m_cells[static_cast<size_t>(y) * m_cx + x]) {
                 const float half = p.size * e0 * 1.5f;
-                if (globe::on() && globe::boxHidden(p.x - half, p.x + half, p.y - half, p.y + half, p.z, p.z)) continue;
+                // The places between the net's pieces are nobody's and count as unexplored: their puffs would come down on
+                // ground that others lie on, explored or with puffs of its own.
+                if (globe::on() && (globe::onCopy(p.x, p.y) || globe::boxHidden(p.x - half, p.x + half, p.y - half, p.y + half, p.z, p.z))) continue;
                 if (out.size() >= kMaxParticleSprites) {
                     m_stats.spritesDropped++;
                     continue;
