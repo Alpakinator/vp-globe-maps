@@ -708,7 +708,7 @@ static Constants constants() {
     };
     put(c.east, f.east, 0);
     put(c.north, f.north, 0);
-    put(c.up, f.up, 0);
+    put(c.up, f.up, f.flat);
     put(c.eyeDir, f.eyeDir, f.cosHorizon);
     for (int i = 0; i < 3; ++i) c.eyeAt[i] = static_cast<float>(f.eye[i]);
     c.touch[0] = static_cast<float>(f.tx);

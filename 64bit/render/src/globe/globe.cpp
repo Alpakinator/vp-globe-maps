@@ -3,6 +3,8 @@
 #include "c5r/globe/globe.h"
 #include "c5r/globe/ahead.h"
 
+#include "../../../shell/common/globe_flat.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -21,6 +23,7 @@ const double kTallest = 90.0;   // nothing on the ground stands higher (world un
 
 std::atomic<int> s_announced{0};
 std::atomic<bool> s_on{false};
+std::atomic<double> s_flatter{0.0};
 Frame s_f;
 
 // per plot of the storage grid (height(N) + the engine's 4 margin rows): the sphere point of its centre, how many steps
@@ -142,6 +145,17 @@ inline void fromSphereAxes(const Frame& f, const Vec& p, double h, double out[3]
     out[2] = GlobeNet::dot(p, f.up) * k - f.radius;
 }
 
+// A place on the globe -> on the ball. On the ball ground is stretched across the way from the middle, by up to 1.6 where any
+// can be in view; on the far side of the globe without end, and only a bound for its angle from the camera is known.
+inline Vec onBall(const Frame& f, const Vec& p) { return GlobeFlat_Turned(p, f.up, f.flat); }
+inline double stretch(const Frame& f) { return f.flat < 1 ? 1.6 : 1; }
+inline bool farSide(const Frame& f, const Vec& p) { return f.flat < 1 && GlobeNet::dot(p, f.up) < -0.5; }
+// the cosine of the least angle from the camera's direction
+inline double leastAway(const Frame& f, const Vec& p) {
+    const auto angle = [](double c) { return std::acos(std::max(-1.0, std::min(1.0, c))); };
+    return std::cos(std::max(0.0, angle(GlobeNet::dot(p, f.up)) * f.flat - angle(GlobeNet::dot(f.eyeDir, f.up))));
+}
+
 // What boxHidden finds for every box of the size above on a whole square of plots, found once a frame: most of a globe is
 // behind it or beside the picture, and everything on it is asked about.
 void darken(const Frame& f) {
@@ -150,18 +164,19 @@ void darken(const Frame& f) {
         const double* b = &t.ball[k * 4];
         t.dark[k] = -1;
         if (b[3] >= 1) continue;
-        const Vec p = GlobeNet::vec(b[0], b[1], b[2]);
-        const double c = GlobeNet::dot(p, f.eyeDir);
+        const Vec p = onBall(f, GlobeNet::vec(b[0], b[1], b[2]));
+        const bool behind = farSide(f, GlobeNet::vec(b[0], b[1], b[2]));
+        const double c = behind ? leastAway(f, GlobeNet::vec(b[0], b[1], b[2])) : GlobeNet::dot(p, f.eyeDir);
         double low[3], high[3];
         fromSphereAxes(f, p, kLow, low);
         fromSphereAxes(f, p, kHigh, high);
         for (const double flat : kFlat) {      // boxHidden's own test, for the farthest plot and the tallest box
-            const double reach = (flat + 40) * 1.25, lean = reach / f.radius, tall = (kHigh - kLow) * 0.5;
+            const double reach = (flat + 40) * 1.25 * stretch(f), lean = reach / f.radius, tall = (kHigh - kLow) * 0.5;
             if (lean >= 1) break;
             const double edge = f.horizon + lean * 1.05 + b[3];
             bool no = edge < GlobeNet::PI && c < std::cos(edge);
             const double ball = std::sqrt(reach * reach + tall * tall) + reach * lean * 0.5 + (f.radius + kHigh) * b[3];
-            for (const double* q : f.planes)
+            if (!behind) for (const double* q : f.planes)
                 no = no || std::max(q[0] * low[0] + q[1] * low[1] + q[2] * low[2], q[0] * high[0] + q[1] * high[1] + q[2] * high[2]) + q[3] < -ball;
             if (!no) break;
             t.dark[k] = static_cast<float>(flat * flat);
@@ -188,6 +203,7 @@ void announce(int n, bool far) {
         });
     s_announced.store(n);   // after it: Bend::prepare() waits for what was asked for
 }
+void flatter(double share) { s_flatter.store(share); }
 int announced() { return s_announced.load(); }
 void switchOff() { s_on.store(false); }
 bool on() { return s_on.load(std::memory_order_relaxed); }
@@ -223,6 +239,9 @@ bool beginFrame(const heightfield::HeightGrid& g, const float view[16], const fl
     }
     // the ray through the middle of the view meets the ground
     const double ex = iv[12], ey = iv[13], ez = iv[14];
+    const double larger = GlobeFlat_Factor(s_flatter.load(), ez, f.radius);
+    f.radius *= larger;
+    f.flat = 1 / larger;
     double dx = iv[8], dy = iv[9], dz = iv[10];
     if (dz > 0) { dx = -dx; dy = -dy; dz = -dz; }
     const double s = dz < -1e-3 ? ez / -dz : 0;
@@ -282,11 +301,12 @@ bool beginFrame(const heightfield::HeightGrid& g, const float view[16], const fl
     return true;
 }
 
+Vec ofBall(const Vec& p) { return GlobeFlat_Turned(p, s_f.up, 1 / s_f.flat); }
 void bend(double x, double y, double z, double out[3]) {
     const Frame& f = s_f;
     double q, r;
     f.place.toLattice(x, y, q, r);
-    fromSphereAxes(f, GlobeNet::toSphere(f.n, q, r), z, out);
+    fromSphereAxes(f, onBall(f, GlobeNet::toSphere(f.n, q, r)), z, out);
     out[0] += f.tx;
     out[1] += f.ty;
 }
@@ -320,12 +340,14 @@ bool boxHidden(float x0, float x1, float y0, float y1, float z0, float z1) {
     const double flat = std::sqrt(flat2);
     const size_t i = plotAt(f, (x0 + x1) * 0.5, (y0 + y1) * 0.5);
     if (s_t.away[i] > 1 + flat / 55.0) return true;   // wholly in a gap of the net
-    const Vec p = GlobeNet::vec(s_t.p[i * 3], s_t.p[i * 3 + 1], s_t.p[i * 3 + 2]);
+    const Vec own = GlobeNet::vec(s_t.p[i * 3], s_t.p[i * 3 + 1], s_t.p[i * 3 + 2]);
+    const Vec p = onBall(f, own);
+    const bool behind = farSide(f, own);
     // the box as a ball around its plot's centre: up to 40 from the box's middle, and hexes are stretched up to a fifth
-    const double reach = (flat + 40.0) * 1.25;
+    const double reach = (flat + 40.0) * 1.25 * stretch(f);
     const double lean = reach / f.radius;
     if (lean < 1) {
-        const double c = GlobeNet::dot(p, f.eyeDir);
+        const double c = behind ? leastAway(f, own) : GlobeNet::dot(p, f.eyeDir);
         const double horizon = f.horizon + lean * 1.05;
         if (horizon < GlobeNet::PI) {
             thread_local double last = -1, edge = 0;   // boxes of one size come in rows
@@ -333,6 +355,7 @@ bool boxHidden(float x0, float x1, float y0, float y1, float z0, float z1) {
             if (c < edge) return true;
         }
     } else return false;
+    if (behind) return false;
     double b[3];
     fromSphereAxes(f, p, (z0 + z1) * 0.5, b);
     const double ball = std::sqrt(reach * reach + hz * hz) + reach * lean * 0.5;
@@ -406,7 +429,7 @@ float facing(double x, double y) {
     if (!on()) return 0;
     double q, r;
     s_f.place.toLattice(x, y, q, r);
-    const Vec up = GlobeNet::toSphere(s_f.n, q, r), ahead = GlobeNet::toSphere(s_f.n, q + 0.01, r);
+    const Vec up = onBall(s_f, GlobeNet::toSphere(s_f.n, q, r)), ahead = onBall(s_f, GlobeNet::toSphere(s_f.n, q + 0.01, r));
     // the flat x and y of that ground, and the picture's own x laid onto it
     const double d = GlobeNet::dot(ahead, up);
     const Vec along = GlobeNet::vec(ahead.x - up.x * d, ahead.y - up.y * d, ahead.z - up.z * d);
@@ -468,7 +491,7 @@ const Ways& ways() {
                     const double sx = x + dx * i / 4, sy = y + dy * j / 4;
                     double e[3], c[4];
                     const float* at = &s_t.fine[(static_cast<size_t>(4 * py + j) * (4 * s_t.w + 1) + 4 * px + i) * 3];
-                    const Vec v = GlobeNet::vec(at[0], at[1], at[2]);
+                    const Vec v = onBall(f, GlobeNet::vec(at[0], at[1], at[2]));
                     if (GlobeNet::dot(v, f.eyeDir) < f.cosHorizon) continue;
                     fromSphereAxes(f, v, 0, e);
                     for (int l = 0; l < 4; ++l) c[l] = e[0] * f.proj[l] + e[1] * f.proj[4 + l] + e[2] * f.proj[8 + l] + f.proj[12 + l];

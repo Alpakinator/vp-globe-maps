@@ -134,8 +134,9 @@ cbuffer Cloud : register(b0) {
     row_major float4x4 cOverlay;
     float4 cAnim;
     float4 cPlace;   // x, y scale; x, y offset
-    float4 cGlobe;   // N; radius; how steeply the ground's horizon is seen through this plane; the plane's height
+    float4 cGlobe;   // N; the ball's radius; how steeply the ground's horizon is seen through this plane; the plane's height
     float4 cEye;     // the camera, from the globe's middle; w 1: only the depth of what stands past the ground's horizon
+    float4 cUp;      // the globe's point in the middle of the view; w an angle on the ball per one on the globe (globe_flat.h)
     row_major float4x4 cViewProj;
 };
 struct V { float4 pos : SV_Position; float2 lat : TEXCOORD0; float2 uv : TEXCOORD1; };
@@ -157,7 +158,7 @@ SamplerState sMask : register(s1);
 // how unknown the ground is where a look past it comes closest to it
 float unknown(float3 at) {
     const float N = cGlobe.x;
-    const float2 l = latticeOf(normalize(at), N);
+    const float2 l = latticeOf(turned(normalize(at), cUp.xyz, 1 / cUp.w), N);
     float2 s = float2(l.x + 0.5 * l.y, l.y);
     s.x -= 5 * N * floor((s.x + 2) / (5 * N));       // the map's columns begin half a plot west of the first one's middle
     const float2 uv = mul(float4((s - cPlace.zw) / cPlace.xy, 0, 1), cOverlay).xy * float2(0.5, -0.5) + 0.5;
@@ -165,11 +166,11 @@ float unknown(float3 at) {
 }
 float4 ps(V v, out float depth : SV_Depth) : SV_Target {
     const float m = tMask.Sample(sMask, v.uv).y;
-    const float3 on = toSphere(v.lat, cGlobe.x), p = on * cGlobe.y;
+    const float3 globe = toSphere(v.lat, cGlobe.x), on = turned(globe, cUp.xyz, cUp.w), p = globe * (cGlobe.y * cUp.w);
     // the sphere's own slope across the pixel would jump where two of the net's triangles meet: only its size counts
     const float2 lx = ddx(v.lat), ly = ddy(v.lat);
     const float3 dx = length(float2(lx.x + 0.5 * lx.y, 0.866 * lx.y)) * 64 * cAnim.x, dy = length(float2(ly.x + 0.5 * ly.y, 0.866 * ly.y)) * 64 * cAnim.x;
-    float3 w = pow(abs(on), 5);
+    float3 w = pow(abs(globe), 5);
     w /= w.x + w.y + w.z;
     const float4 c = w.x * tCloud.SampleGrad(sCloud, (p.yz + cAnim.zw) * cAnim.xy, dx.yz, dy.yz) +
                      w.y * tCloud.SampleGrad(sCloud, (p.xz * float2(-1, 1) + cAnim.zw) * cAnim.xy, dx.xz, dy.xz) +
@@ -205,7 +206,7 @@ float4 ps(V v, out float depth : SV_Depth) : SV_Target {
 }
 )";
 struct GlobeCb {
-    float half[4], overlay[16], anim[4], place[4], globe[4], eye[4], viewProj[16];
+    float half[4], overlay[16], anim[4], place[4], globe[4], eye[4], up[4], viewProj[16];
 };
 static_assert(sizeof(GlobeCb) % 16 == 0, "constant buffer rows");
 
@@ -451,6 +452,7 @@ Status CloudRenderer::Impl::drawGlobe(ID3D11DeviceContext* ctx, const CloudInput
                           {static_cast<float>(f.n), static_cast<float>(f.radius),
                            static_cast<float>(std::sqrt(2 * globePlane(plane) / f.radius)), globePlane(plane)},
                           {eye(f.east.x, f.north.x, f.up.x), eye(f.east.y, f.north.y, f.up.y), eye(f.east.z, f.north.z, f.up.z), 0},
+                          {static_cast<float>(f.up.x), static_cast<float>(f.up.y), static_cast<float>(f.up.z), static_cast<float>(f.flat)},
                           {0}};
             std::memcpy(cb.overlay, in.geometry.views[v].overlayProj, 64);
             std::memcpy(cb.viewProj, in.geometry.views[v].viewProj, 64);

@@ -15,8 +15,9 @@
 
 // The window of a frame. (q, r): the cell of GP(n,0) nearest the middle of the view. proj: the bent space at the touching
 // point (axes east, north, up; x, y, height) -> the picture's clip space. sphere: a point of the unit sphere, 1 -> the same.
-// eye: the sphere point under the camera, w the horizon's cosine.
-struct GlobeOverlayWindow { int n, q, r; float proj[16], sphere[16], east[3], north[3], up[3], eye[4]; };
+// eye: the sphere point under the camera, w the horizon's cosine. up[3]: an angle on the ball the ground lies on per one on
+// the globe (common/globe_flat.h); proj, sphere and eye are the ball's.
+struct GlobeOverlayWindow { int n, q, r; float proj[16], sphere[16], east[3], north[3], up[4], eye[4]; };
 
 // Once, while a globe's map loads: its programs are compiled on other threads (common/hlsl_ahead.h).
 void GlobeOverlay_Ahead();

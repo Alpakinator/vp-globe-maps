@@ -884,7 +884,7 @@ static void Work(const OverlayTapEnv& env)
 	{
 		memcpy(m->overlayProj[2], gw.sphere, sizeof(gw.sphere));
 		float* g = m->overlayProj[3];
-		g[0] = VPSHELL_OVERLAY_GLOBE; g[1] = (float)gw.n; memcpy(g + 4, gw.eye, sizeof(gw.eye));
+		g[0] = VPSHELL_OVERLAY_GLOBE; g[1] = (float)gw.n; memcpy(g + 4, gw.eye, sizeof(gw.eye)); memcpy(g + 8, gw.up, sizeof(gw.up));
 	}
 	m->presentCount = (uint64_t)pc;
 	LARGE_INTEGER q; QueryPerformanceCounter(&q); m->copiedQpc = q.QuadPart;

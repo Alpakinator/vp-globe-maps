@@ -9,6 +9,7 @@
 #include "globe_overlay.h"
 #include "globe_scene.h"
 #include "../common/exe_camera.h"
+#include "../common/globe_flat.h"
 #include "../common/globe_pick.h"
 #include "../../../CvGameCoreDLL_Expansion2/CvGlobeNet.h"
 
@@ -49,6 +50,7 @@ struct State
 	float box[4], wide[4];
 	int n;
 	double radius, sx, sy, ox, oy, width;
+	double ball, flat;             // the ground lies on a larger ball close up: its radius, and an angle on it per one on the globe
 	Vec at, goal;                  // sphere points
 	double ax, ay, gx, gy;         // their flat ground points as last left in the EXE
 	double tx, ty;                 // this frame's touching point, and the sphere's axes there
@@ -143,13 +145,17 @@ bool PlotCentre(double x, double y)
 	return fabs(cx - x) < 1.0 && fabs(cy - y) < 1.0;
 }
 
+// the ball's point of a flat place, and the globe's point of one of the ball
+Vec Ball(double x, double y) { return GlobeFlat_Turned(Sphere(x, y), s.up, s.flat); }
+Vec OfBall(const Vec& p) { return GlobeFlat_Turned(p, s.up, 1 / s.flat); }
+
 void Bend(const float* v, double out[3])
 {
-	const Vec p = Sphere(v[0], v[1]);
-	const double k = s.radius + v[2];
+	const Vec p = Ball(v[0], v[1]);
+	const double k = s.ball + v[2];
 	out[0] = s.tx + GlobeNet::dot(p, s.east) * k;
 	out[1] = s.ty + GlobeNet::dot(p, s.north) * k;
-	out[2] = GlobeNet::dot(p, s.up) * k - s.radius;
+	out[2] = GlobeNet::dot(p, s.up) * k - s.ball;
 }
 
 float* WINAPI Project(float* out, const float* v, const void* viewport, const float* proj, const float* view, const float* world)
@@ -160,7 +166,7 @@ float* WINAPI Project(float* out, const float* v, const void* viewport, const fl
 	const float f[3] = { (float)b[0], (float)b[1], (float)b[2] };
 	s_project(out, f, viewport, proj, s.view0, world);
 	// behind the globe: well off the screen, where the EXE hides it
-	if (GlobeNet::dot(Sphere(v[0], v[1]), s.eyeDir) < s.cosHorizon) out[0] = out[1] = -100000.0f;
+	if (GlobeNet::dot(Ball(v[0], v[1]), s.eyeDir) < s.cosHorizon) out[0] = out[1] = -100000.0f;
 	if (s.projected) s.projected(v, out);
 	return out;
 }
@@ -175,7 +181,7 @@ struct Heights
 
 	double operator()(const double p[3], double l) const
 	{
-		const Vec v = Mix(Mix(s.east, p[0] / l, s.north, p[1] / l), 1, s.up, p[2] / l);
+		const Vec v = OfBall(Mix(Mix(s.east, p[0] / l, s.north, p[1] / l), 1, s.up, p[2] / l));
 		double q, r;
 		GlobeNet::fromSphere(s.n, v, q, r);
 		const double Y = r + GlobeNet::MARGIN;
@@ -217,7 +223,7 @@ bool Meet(const double d[3], double level, double& t)
 		{
 			LARGE_INTEGER a, b, f;
 			QueryPerformanceCounter(&a);
-			const bool met = GlobePick::FirstGround(s.eye, d, s.radius, level, 65535 * h.step, h, t, steps);
+			const bool met = GlobePick::FirstGround(s.eye, d, s.ball, level, 65535 * h.step, h, t, steps);
 			QueryPerformanceCounter(&b);
 			QueryPerformanceFrequency(&f);
 			static uint32_t s_picks, s_steps;
@@ -236,7 +242,7 @@ bool Meet(const double d[3], double level, double& t)
 	if (!s_told) s.log("globe camera: LOUD: the height field is not where it should be: the mouse takes the ground as level");
 	s_told = true;
 	struct Level { double z; double operator()(const double*, double) const { return z; } } flat = { level };
-	return GlobePick::FirstGround(s.eye, d, s.radius, level, level, flat, t, steps);
+	return GlobePick::FirstGround(s.eye, d, s.ball, level, level, flat, t, steps);
 }
 
 float* WINAPI Line(float* out, const float* plane, const float* p1, const float* p2)
@@ -248,22 +254,22 @@ float* WINAPI Line(float* out, const float* plane, const float* p1, const float*
 	const double h = -plane[3];
 	// from the camera through whichever of the two points is farther from it: their order changes
 	const double* o = s.eye;
-	const double a1[3] = { p1[0] - s.tx - o[0], p1[1] - s.ty - o[1], p1[2] + s.radius - o[2] };
-	const double a2[3] = { p2[0] - s.tx - o[0], p2[1] - s.ty - o[1], p2[2] + s.radius - o[2] };
+	const double a1[3] = { p1[0] - s.tx - o[0], p1[1] - s.ty - o[1], p1[2] + s.ball - o[2] };
+	const double a2[3] = { p2[0] - s.tx - o[0], p2[1] - s.ty - o[1], p2[2] + s.ball - o[2] };
 	const bool first = a1[0] * a1[0] + a1[1] * a1[1] + a1[2] * a1[2] > a2[0] * a2[0] + a2[1] * a2[1] + a2[2] * a2[2];
 	double d[3] = { first ? a1[0] : a2[0], first ? a1[1] : a2[1], first ? a1[2] : a2[2] };
 	const double l = sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
 	if (!(l > 0)) return s_line(out, plane, p1, p2);
 	for (int i = 0; i < 3; ++i) d[i] /= l;
 	// the EXE asks in every frame: the same line from the same place meets the same ground
-	static struct { double eye[3], d[3], h; Vec up; uint32_t map; float x, y; } s_last;
-	if (s_last.map == s.maps && s_last.h == h && !memcmp(s_last.eye, o, sizeof(s_last.eye)) && !memcmp(s_last.d, d, sizeof(d)) && !memcmp(&s_last.up, &s.up, sizeof(Vec)))
+	static struct { double eye[3], d[3], h, flat; Vec up; uint32_t map; float x, y; } s_last;
+	if (s_last.map == s.maps && s_last.h == h && s_last.flat == s.flat && !memcmp(s_last.eye, o, sizeof(s_last.eye)) && !memcmp(s_last.d, d, sizeof(d)) && !memcmp(&s_last.up, &s.up, sizeof(Vec)))
 	{
 		out[0] = s_last.x; out[1] = s_last.y; out[2] = (float)h;
 		return out;
 	}
 	memcpy(s_last.eye, o, sizeof(s_last.eye)); memcpy(s_last.d, d, sizeof(d));
-	s_last.h = h; s_last.up = s.up; s_last.map = s.maps;
+	s_last.h = h; s_last.flat = s.flat; s_last.up = s.up; s_last.map = s.maps;
 	double t;
 	out[2] = (float)h;
 	if (!Meet(d, h, t))
@@ -275,7 +281,7 @@ float* WINAPI Line(float* out, const float* plane, const float* p1, const float*
 		return out;
 	}
 	const double x = o[0] + d[0] * t, y = o[1] + d[1] * t, z = o[2] + d[2] * t;
-	const Vec p = GlobeNet::unit(Mix(Mix(s.east, x, s.north, y), 1, s.up, z));
+	const Vec p = OfBall(GlobeNet::unit(Mix(Mix(s.east, x, s.north, y), 1, s.up, z)));
 	double q, r;
 	GlobeNet::fromSphere(s.n, p, q, r);
 	// the hex under it; beside a cut its cell may be stored across, then the cell's own middle stands for it
@@ -361,7 +367,7 @@ bool GlobeCam_Place(const float place[3], double out[3], double eye[3], double m
 {
 	if (!s.on) return false;
 	Bend(place, out);
-	eye[0] = s.tx + s.eye[0]; eye[1] = s.ty + s.eye[1]; eye[2] = s.eye[2] - s.radius;
+	eye[0] = s.tx + s.eye[0]; eye[1] = s.ty + s.eye[1]; eye[2] = s.eye[2] - s.ball;
 	middle[0] = s.tx; middle[1] = s.ty; middle[2] = 0;
 	for (int i = 0; i < 3; ++i) back[i] = s.cam[8 + i];
 	return true;
@@ -433,7 +439,7 @@ bool GlobeCam_SceneConstants(GlobeSceneConstants& c)
 	c.latInt[0] = (float)floor(q);
 	c.latInt[1] = (float)floor(r);
 	c.latInt[2] = (float)s.n;
-	c.latInt[3] = (float)s.radius;
+	c.latInt[3] = (float)s.ball;
 	c.lat[0] = (float)(q - floor(q));
 	c.lat[1] = (float)(r - floor(r));
 	c.lat[2] = (float)(1 / (64.0 * s.sx));
@@ -441,12 +447,39 @@ bool GlobeCam_SceneConstants(GlobeSceneConstants& c)
 	auto put = [](float* o, const Vec& a, double k) { o[0] = (float)a.x; o[1] = (float)a.y; o[2] = (float)a.z; o[3] = (float)k; };
 	put(c.east, s.east, 0);
 	put(c.north, s.north, 0);
-	put(c.up, s.up, 0);
+	put(c.up, s.up, s.flat);
 	const double l = sqrt(s.eye[0] * s.eye[0] + s.eye[1] * s.eye[1] + s.eye[2] * s.eye[2]);
-	put(c.eyeDir, s.eyeDir, l > s.radius ? cos(acos(s.radius / l) + acos(s.radius / (s.radius + 90.0))) : -1);
+	put(c.eyeDir, s.eyeDir, l > s.ball ? cos(acos(s.ball / l) + acos(s.ball / (s.ball + 90.0))) : -1);
 	c.touch[0] = (float)s.tx;
 	c.touch[1] = (float)s.ty;
 	return true;
+}
+
+// How much of the overlay's picture the screen takes. There is some room around it: a tree at the screen's edge stands on
+// ground beyond it. And the picture is laid on the ground a few frames later, when a gliding camera has gone on: the ground
+// that has come into view by then must be in it already. So the room grows with the way of the last frames.
+static float OverlayRoom(const float proj[16])
+{
+	const int BACK = 4;
+	static struct { Vec up; double height; int n; } past[BACK];
+	const double height = sqrt(s.eye[0] * s.eye[0] + s.eye[1] * s.eye[1] + s.eye[2] * s.eye[2]) - s.ball;
+	double x[2] = {}, y[2] = {}, grown = 1;
+	const auto& old = past[BACK - 1];
+	bool seen = old.n == s.n && old.height > 1;
+	for (int i = 0; i < 2 && seen; ++i)
+	{
+		const Vec p = i ? GlobeFlat_Turned(old.up, s.up, s.flat) : s.up;
+		const double v[4] = { GlobeNet::dot(p, s.east) * s.ball, GlobeNet::dot(p, s.north) * s.ball, (GlobeNet::dot(p, s.up) - 1) * s.ball, 1 };
+		double c[4] = {};
+		for (int m = 0; m < 4; ++m) for (int k = 0; k < 4; ++k) c[k] += v[m] * proj[m * 4 + k];
+		if (c[3] < 1) { seen = false; break; }
+		x[i] = c[0] / c[3]; y[i] = c[1] / c[3];
+	}
+	// the ground before the camera passes faster than that in the middle of the view
+	if (seen) grown = (1 + 2 * fmax(fabs(x[1] - x[0]), fabs(y[1] - y[0]))) * fmax(1, height / old.height);
+	for (int i = BACK - 1; i > 0; --i) past[i] = past[i - 1];
+	past[0].up = s.up; past[0].height = height; past[0].n = s.n;
+	return (float)fmin(0.88, fmax(0.5, 0.97 / grown));
 }
 
 void GlobeCam_OverlayWindow(GlobeOverlayWindow& w, double& perX, double& perY, double& flatX, double& flatY)
@@ -462,13 +495,13 @@ void GlobeCam_OverlayWindow(GlobeOverlayWindow& w, double& perX, double& perY, d
 	ToWorld(w.q, w.r, flatX, flatY);
 	perX = 1 / (64.0 * s.sx);
 	perY = 1 / (64.0 * s.sy);
-	// the camera's picture with some room: a tree at the screen's edge stands on ground beyond it
-	const float room = 0.88f;
+	const float room = OverlayRoom(c.proj);
 	for (int i = 0; i < 16; ++i) w.proj[i] = c.proj[i] * (i % 4 < 2 ? room : 1);
 	const float* axis[3] = { c.east, c.north, c.up };
 	float* const to[3] = { w.east, w.north, w.up };
 	for (int k = 0; k < 3; ++k) memcpy(to[k], axis[k], 12);
-	const float R = (float)s.radius;
+	w.up[3] = c.up[3];
+	const float R = (float)s.ball;
 	for (int j = 0; j < 4; ++j)
 	{
 		for (int i = 0; i < 3; ++i)
@@ -477,7 +510,7 @@ void GlobeCam_OverlayWindow(GlobeOverlayWindow& w, double& perX, double& perY, d
 	}
 	memcpy(w.eye, c.eyeDir, 12);
 	const double l = sqrt(s.eye[0] * s.eye[0] + s.eye[1] * s.eye[1] + s.eye[2] * s.eye[2]);
-	w.eye[3] = l > s.radius ? (float)(s.radius / l) : 1;
+	w.eye[3] = l > s.ball ? (float)(s.ball / l) : 1;
 }
 
 void GlobeCam_Uninstall()
@@ -551,7 +584,7 @@ void GlobeCam_Ear(float* ear)
 		if (!(l > 0.98f && l < 1.02f)) return;                    // not set yet, or not what it is taken for
 		ear[0] = (float)(s.tx + s.eye[0]);
 		ear[1] = (float)(s.ty + s.eye[1]);
-		ear[2] = (float)(s.eye[2] - s.radius);
+		ear[2] = (float)(s.eye[2] - s.ball);
 		for (int i = 0; i < 3; ++i) ear[3 + i] = -s.cam[8 + i];
 	}
 	__except (EXCEPTION_EXECUTE_HANDLER) {}
@@ -779,13 +812,16 @@ void GlobeCam_OnViews(const GlobeCamEnv& e)
 	s.tx = s.ax; s.ty = s.ay;
 	s.up = Sphere(s.tx, s.ty);
 	Axes(s.up, s.east, s.north);
-	const double cx = pos[0] - s.tx, cy = pos[1] - s.ty, cz = pos[2] + s.radius, cl = sqrt(cx * cx + cy * cy + cz * cz);
+	const double larger = GlobeFlat_Factor(e.angles.flatter / 100.0, pos[2], s.radius);
+	s.ball = s.radius * larger;
+	s.flat = 1 / larger;
+	const double cx = pos[0] - s.tx, cy = pos[1] - s.ty, cz = pos[2] + s.ball, cl = sqrt(cx * cx + cy * cy + cz * cz);
 	s.eye[0] = cx; s.eye[1] = cy; s.eye[2] = cz;
 	memcpy(s.cam, m, sizeof(s.cam));
 	s.fresh = true;
 	s.eyeDir = GlobeNet::unit(Mix(Mix(s.east, cx, s.north, cy), 1, s.up, cz));
 	// a mark shows while its tile does: up to the tile's middle being half a tile behind the horizon. How high the mark
 	// stands does not count, or marks of hidden tiles hang in the sky and over nearer ground
-	const double rise = 40.0 / s.radius;
-	s.cosHorizon = cl > s.radius ? cos(acos(s.radius / cl) + rise) : -1;
+	const double rise = 40.0 / s.ball;
+	s.cosHorizon = cl > s.ball ? cos(acos(s.ball / cl) + rise) : -1;
 }

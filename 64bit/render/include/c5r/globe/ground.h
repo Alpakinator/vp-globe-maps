@@ -18,6 +18,7 @@ public:
         ID3D11ShaderResourceView* picture = nullptr;   // premultiplied
         float sphere[16] = {};                         // a point of the unit sphere, 1 -> the picture's clip space
         float eye[4] = {};                             // the sphere point under its camera, the horizon's cosine
+        float up[4] = {0, 0, 1, 1};                    // the globe's point in its middle; an angle on its ball per one on the globe
         ID3D11ShaderResourceView* fog = nullptr;       // the fog's mask of the flat map (green: never seen), in fogProj's window
         const float* fogProj = nullptr;                // 16 floats, world -> its NDC
         float waterZ = 0;                              // the sea's height: ground below it is marked on the water

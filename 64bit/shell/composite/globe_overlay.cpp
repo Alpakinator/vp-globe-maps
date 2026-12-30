@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "../common/globe_flat.h"
 #include "../common/globe_hlsl.h"
 #include "../common/hlsl_ahead.h"
 #include "../../../CvGameCoreDLL_Expansion2/CvGlobeNet.h"
@@ -144,19 +145,37 @@ bool GridTexture(ID3D11DeviceContext* c)
 // The grid's mesh lies on the hexes of the EXE's flat window. Its part on the map, a block of whole columns and pairs of
 // rows, is laid side by side over the map; the blocks in view are drawn. k.eyeAt: the block, as offsets from the cell (q, r).
 struct Part { float q, r; };
+// The mesh is made ahead of the draw, for the window of a frame or two before. While the camera glides it holds only what the
+// last windows have in common; without the newest frames' neighbours a strip along each block would lack its lines.
+struct Rect { double x0, y0, x1, y1; };
+const int WINDOWS = 4;
+Rect s_windows[WINDOWS];                        // flat places; [0] the newest
+UINT s_windowFrame;
+Rect Common(const Rect& now, double col, double row)
+{
+	Rect c = now;
+	for (const Rect& w : s_windows)
+	{
+		const Rect t = { fmax(c.x0, w.x0), fmax(c.y0, w.y0), fmin(c.x1, w.x1), fmin(c.y1, w.y1) };
+		if (t.x1 - t.x0 < 5 * col || t.y1 - t.y0 < 5 * row) break;               // a jump, or a turn around the map
+		c = t;
+	}
+	return c;
+}
 const int HEXES = 1024;                         // 12 points each, in a buffer of 12,288
-void GridParts(const GlobeOverlayWindow& w, Constants& k, const float p[16], std::vector<Part>& out)
+// has: the part of the EXE's window its mesh surely covers; rows: of the tallest window it can be of;
+// skipped: columns it may hold to the left of that part
+void GridParts(const GlobeOverlayWindow& w, Constants& k, const Rect& has, double rows, double skipped, std::vector<Part>& out)
 {
 	const double col = 1 / k.lat[2], row = 1 / k.lat[3], r3 = -3 - w.r;
 	const double mapX = (r3 * 0.5 - w.q) * col, mapY = r3 * row;                // plot (0, 0)
-	const double cx = k.unproj[12], cy = k.unproj[13], hx = fabs(k.unproj[0]), hy = fabs(k.unproj[5]);
 	// A cell whose middle lies outside the window is missing from the mesh, and the first and last row and the last column
 	// inside have a part of it: they are left to the next block.
-	const double x0 = fmax(cx - hx, mapX + 0.5 * col), x1 = fmin(cx + hx - col, mapX + (5 * w.n - 0.5) * col);
-	const double y0 = fmax(cy - hy + row, mapY), y1 = fmin(cy + hy - row, mapY + (3 * w.n + 6) * row);
+	const double x0 = fmax(has.x0, mapX + 0.5 * col), x1 = fmin(has.x1 - col, mapX + (5 * w.n - 0.5) * col);
+	const double y0 = fmax(has.y0 + row, mapY), y1 = fmin(has.y1 - row, mapY + (3 * w.n + 6) * row);
 	// The EXE fills its mesh from the left, whole columns of the rows in view, and stops at HEXES: from far out it lacks the
 	// columns to the right. The first starts up to a column and a half before the block.
-	const int whole = HEXES / ((int)ceil((y1 - y0) / row) + 3) - 2;
+	const int whole = HEXES / ((int)ceil(rows) + 1) - 2 - (int)ceil(skipped);
 	const int a = (int)fmin(floor((x1 - x0) / col), whole), b = (int)floor((y1 - y0) / (2 * row));
 	if (a < 1 || b < 1) return;
 	const double W = a * col, H = 2 * b * row;
@@ -173,7 +192,7 @@ void GridParts(const GlobeOverlayWindow& w, Constants& k, const float p[16], std
 				{
 					const double x = x0 + (i + u / (nx - 1.0)) * W, y = y0 + (j + v / (ny - 1.0)) * H, r = w.r + y / row;
 					if (r < -0.5 || r > 3 * w.n + 0.5) continue;
-					const Vec s = GlobeNet::toSphere(w.n, w.q + x / col - 0.5 * y / row, r);
+					const Vec s = GlobeFlat_Turned(GlobeNet::toSphere(w.n, w.q + x / col - 0.5 * y / row, r), GlobeNet::vec(w.up[0], w.up[1], w.up[2]), w.up[3]);
 					const double at[4] = { s.x, s.y, s.z, 1 };
 					if (at[0] * w.eye[0] + at[1] * w.eye[1] + at[2] * w.eye[2] < w.eye[3] - 0.1) continue;
 					double c[4] = {};
@@ -201,7 +220,7 @@ void GlobeOverlay_SetFrame(ID3D11Device* dev, const GlobeOverlayWindow& w, doubl
 	Constants c = {};
 	memcpy(c.east, w.east, 12);
 	memcpy(c.north, w.north, 12);
-	memcpy(c.up, w.up, 12);
+	memcpy(c.up, w.up, 16);
 	memcpy(c.eyeDir, w.eye, 16);
 	memcpy(c.proj, w.proj, 64);
 	int q = w.q % (5 * w.n);
@@ -210,7 +229,7 @@ void GlobeOverlay_SetFrame(ID3D11Device* dev, const GlobeOverlayWindow& w, doubl
 	c.touch[2] = (float)(w.q - q);
 	c.latInt[1] = (float)w.r;
 	c.latInt[2] = (float)w.n;
-	c.latInt[3] = (float)GlobeNet::radius(w.n);
+	c.latInt[3] = (float)(GlobeNet::radius(w.n) / w.up[3]);
 	c.lat[2] = (float)perX;
 	c.lat[3] = (float)perY;
 	AcquireSRWLockExclusive(&s_lock);
@@ -243,6 +262,7 @@ bool GlobeOverlay_Draw(PFN_GoDrawII tr, ID3D11DeviceContext* c, UINT indices, UI
 	Constants k = s_constants;
 	const double flatX = s_flatX, flatY = s_flatY;
 	const GlobeOverlayWindow w = s_window;
+	const UINT frame = s_frame;
 	ReleaseSRWLockExclusive(&s_lock);
 
 	const bool borders = Borders(c);
@@ -262,7 +282,22 @@ bool GlobeOverlay_Draw(PFN_GoDrawII tr, ID3D11DeviceContext* c, UINT indices, UI
 		if (grid)
 		{
 			std::vector<Part> parts;
-			GridParts(w, k, p, parts);
+			const double cx = k.unproj[12] + flatX, cy = k.unproj[13] + flatY, hx = fabs(k.unproj[0]), hy = fabs(k.unproj[5]);
+			const double col = 1 / k.lat[2], row = 1 / k.lat[3];
+			const Rect now = { cx - hx, cy - hy, cx + hx, cy + hy };
+			AcquireSRWLockExclusive(&s_lock);
+			if (s_windowFrame != frame) { memmove(s_windows + 1, s_windows, sizeof(Rect) * (WINDOWS - 1)); s_windowFrame = frame; }
+			s_windows[0] = now;
+			Rect has = Common(now, col, row);
+			double rows = 0, left = has.x0;
+			for (const Rect& a : s_windows)
+			{
+				rows = fmax(rows, (a.y1 - a.y0) / row);
+				if (fabs(a.x0 - has.x0) < 20 * col) left = fmin(left, a.x0);
+			}
+			ReleaseSRWLockExclusive(&s_lock);
+			has.x0 -= flatX; has.x1 -= flatX; has.y0 -= flatY; has.y1 -= flatY;
+			GridParts(w, k, has, rows, (has.x0 + flatX - left) / col, parts);
 			c->GSSetShader(s_gs[1][1], nullptr, 0);
 			c->GSSetConstantBuffers(0, 1, &s_cb);
 			const float q = k.latInt[0], r = k.latInt[1];

@@ -3,15 +3,28 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+// GlobeFlat_Turned (globe_flat.h): p with its angle from `up` times f
+#define GLOBEHLSL_TURNED R"(
+float3 turned(float3 p, float3 up, float f) {
+    if (f == 1) return p;
+    const float c = dot(p, up);
+    const float3 e = p - up * c;
+    const float s = length(e);
+    if (s < 1e-7) return p;
+    const float t = atan2(s, c) * f;
+    return e * (sin(t) / s) + up * cos(t);
+}
+)"
+
 namespace globehlsl {
 
 static const char kConstants[] = R"(
 cbuffer Globe : register(b0) {
     row_major float4x4 cUnproj;    // clip -> offset from the touching point (x, y), height, 1
     row_major float4x4 cProj;      // the same space, bent -> clip
-    float4 cLatInt;                // whole part of the touching point's lattice place (q, r); N; radius
+    float4 cLatInt;                // whole part of the touching point's lattice place (q, r); N; the ball's radius
     float4 cLat;                   // its fraction; lattice units per world unit in x and y
-    float4 cEast, cNorth, cUp;     // the sphere's axes at the touching point
+    float4 cEast, cNorth, cUp;     // the sphere's axes at the touching point; cUp.w: an angle on the ball per one on the globe (globe_flat.h)
     float4 cEyeDir;                // the sphere point under the camera; w the horizon's cosine
     float4 cEyeAt;                 // the camera in the bent space
     float4 cTouch;                 // the touching point in the world, x y; z whole turns to the map's own q; w the sea's height
@@ -19,7 +32,7 @@ cbuffer Globe : register(b0) {
 )";
 
 // resolve() and toSphere() are CvGlobeNet.h's, in shader form; keep the two alike.
-static const char kNet[] = R"(
+static const char kNet[] = GLOBEHLSL_TURNED R"(
 static const float PI = 3.14159265358979;
 static const float EDGE = 1.10714871779409;
 
@@ -133,7 +146,7 @@ P place(float4 clip, float strip, bool given, float down) {
     float4 w = mul(clip, cUnproj);
     float3 at = w.xyz / w.w;
     p.lat = lattice(at);
-    p.on = toSphereOf(p.lat, cLatInt.z, strip, given);
+    p.on = turned(toSphereOf(p.lat, cLatInt.z, strip, given), cUp.xyz, cUp.w);
     float k = cLatInt.w + at.z - down;
 #if SEAM
     k += 0.6;                                            // over the ground of the other side
@@ -141,7 +154,7 @@ P place(float4 clip, float strip, bool given, float down) {
     float3 b = float3(dot(p.on, cEast.xyz) * k, dot(p.on, cNorth.xyz) * k, dot(p.on, cUp.xyz) * k - cLatInt.w);
     p.pos = mul(float4(b, 1), cProj);
 #if LIT
-    const float3 ahead = toSphereOf(p.lat + float2(0.02, 0), cLatInt.z, strip, given);
+    const float3 ahead = turned(toSphereOf(p.lat + float2(0.02, 0), cLatInt.z, strip, given), cUp.xyz, cUp.w);
     const float3 x = normalize(ahead - p.on * dot(ahead, p.on)), y = cross(p.on, x);
     const float3 d = cEyeAt.xyz - b, w3 = d.x * cEast.xyz + d.y * cNorth.xyz + d.z * cUp.xyz;
     const float3 eye = at + float3(cTouch.xy, 0) + float3(dot(w3, x), dot(w3, y), dot(w3, p.on));
@@ -161,10 +174,10 @@ float3 flatly(float4 clip) { const float4 w = mul(clip, cUnproj); return w.xyz /
 // a place at the way (to) from the sphere point on, whose east and north are x and y
 P beside(float3 on, float3 x, float3 y, float2 to, float height) {
     P p;
-    const float l = length(to), t = l / cLatInt.w, k = cLatInt.w + height;
+    const float l = length(to), t = l / (cLatInt.w * cUp.w), k = cLatInt.w + height;   // the angle on the globe itself
     p.lat = 0;
     p.front = 1;
-    p.on = l > 0 ? on * cos(t) + (x * to.x + y * to.y) / l * sin(t) : on;
+    p.on = turned(l > 0 ? on * cos(t) + (x * to.x + y * to.y) / l * sin(t) : on, cUp.xyz, cUp.w);
     p.pos = mul(float4(dot(p.on, cEast.xyz) * k, dot(p.on, cNorth.xyz) * k, dot(p.on, cUp.xyz) * k - cLatInt.w, 1), cProj);
     return p;
 }

@@ -9,6 +9,7 @@
 #include <cstring>
 #include <string>
 
+#include "../../../shell/common/globe_hlsl.h"
 #include "c5r/globe/globe.h"
 
 namespace c5r {
@@ -20,10 +21,11 @@ namespace {
 const char kHlslHead[] = R"(
 cbuffer Ground : register(b0) {
     row_major float4x4 cUnproj;     // clip -> offset from the touching point, height, 1
-    float4 cEye;                    // the camera there; w the globe's radius
-    float4 cEast, cNorth, cUp;      // the globe's axes there
+    float4 cEye;                    // the camera there; w the ball's radius
+    float4 cEast, cNorth, cUp;      // the globe's axes there; cUp.w: an angle on the globe per one on the ball (globe_flat.h)
     row_major float4x4 cPicture;    // a point of the unit sphere -> the picture's clip space
     float4 cPEye;                   // the sphere point under the picture's camera; w the horizon's cosine
+    float4 cPUp;                    // the middle of the picture; w an angle on its ball per one on the globe
     float4 cScreen;                 // 2/w, 2/h, the sea's height; w 1 with the fog
     float4 cNet;                    // N
     float4 cFog, cFog2;             // the fog mask's u and v from the lattice place (q, r, 1)
@@ -64,12 +66,13 @@ float4 ps(float4 pos : SV_Position) : SV_Target {
         if (q > 0) { at = eye + d * (-b - sqrt(q)); sky = false; }
     }
     const float3 l = normalize(at);
-    const float3 p = l.x * cEast.xyz + l.y * cNorth.xyz + l.z * cUp.xyz;
-    const float4 on = mul(float4(p, 1), cPicture);
+    const float3 p = turned(l.x * cEast.xyz + l.y * cNorth.xyz + l.z * cUp.xyz, cUp.xyz, cUp.w);
+    const float3 there = turned(p, cPUp.xyz, cPUp.w);
+    const float4 on = mul(float4(there, 1), cPicture);
     const float2 uv = on.xy / on.w * float2(0.5, -0.5) + 0.5;
     const float2 dx = ddx(uv), dy = ddy(uv);
     if (sky) discard;
-    if (on.w <= 0 || any(uv < 0) || any(uv > 1) || dot(p, cPEye.xyz) < cPEye.w) discard;
+    if (on.w <= 0 || any(uv < 0) || any(uv > 1) || dot(there, cPEye.xyz) < cPEye.w) discard;
     float4 c = Picture.SampleGrad(Smooth, uv, dx, dy);
     if (cScreen.w > 0) {
         const float2 cell = latticeOf(p, cNet.x);
@@ -83,10 +86,10 @@ float4 ps(float4 pos : SV_Position) : SV_Target {
 }
 )";
 
-const std::string kHlsl = std::string(kHlslHead) + kInverse + kHlslRest;
+const std::string kHlsl = std::string(kHlslHead) + GLOBEHLSL_TURNED + kInverse + kHlslRest;
 
 struct Constants {
-    float unproj[16], eye[4], east[4], north[4], up[4], picture[16], pEye[4], screen[4], net[4], fog[4], fog2[4];
+    float unproj[16], eye[4], east[4], north[4], up[4], picture[16], pEye[4], pUp[4], screen[4], net[4], fog[4], fog2[4];
 };
 
 template <class T> void rel(T*& p) {
@@ -216,9 +219,10 @@ struct GroundOverlay::Impl {
             c.eye[3] = static_cast<float>(f.radius);
             put(c.east, f.east, 0);
             put(c.north, f.north, 0);
-            put(c.up, f.up, 0);
+            put(c.up, f.up, 1 / f.flat);
             std::memcpy(c.picture, in.sphere, sizeof c.picture);
             std::memcpy(c.pEye, in.eye, sizeof c.pEye);
+            std::memcpy(c.pUp, in.up, sizeof c.pUp);
             c.net[0] = static_cast<float>(f.n);
             c.screen[2] = in.waterZ;
             c.screen[0] = 2.0f / static_cast<float>(w);
