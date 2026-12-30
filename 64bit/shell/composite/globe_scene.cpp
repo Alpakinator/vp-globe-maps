@@ -96,7 +96,7 @@ ID3D11GeometryShader* Make(const void* code, SIZE_T size, bool shadow, char* wha
 	_snprintf_s(what, whatN, _TRUNCATE, "%s", names.c_str());
 	if (pos.empty()) return nullptr;
 	const std::string src = std::string(globehlsl::kConstants) + globehlsl::kNet + v + (shadow ? globehlsl::kShadow : globehlsl::kMain);
-	const D3D_SHADER_MACRO mac[] = { {"POS", pos.c_str()}, {"GROUND", "0"}, {"MAXV", "3"}, {"OVERLAY", "0"}, {"LIT", "0"}, {"SEAM", "0"}, {"SCREEN", "1"}, {nullptr, nullptr} };
+	const D3D_SHADER_MACRO mac[] = { {"POS", pos.c_str()}, {"GROUND", "0"}, {"MAXV", "3"}, {"OVERLAY", "0"}, {"LIT", "0"}, {"SEAM", "0"}, {"SCREEN", "1"}, {"VEIL", "0"}, {nullptr, nullptr} };
 	ID3DBlob *b = nullptr, *e = nullptr;
 	HRESULT h = s_compile(src.data(), src.size(), "globe_scene.hlsl", mac, nullptr, "main", "gs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &b, &e);
 	ID3D11GeometryShader* gs = nullptr;

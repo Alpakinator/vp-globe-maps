@@ -114,11 +114,25 @@ float4 space(V v) : SV_Target {
     }
     return float4(c, 1);
 }
+// With several samples to a pixel: 1 all of a pixel at once, where its samples lie together, 2 the others, each by itself.
 #if MULTI
+bool together(int2 at) {
+    uint w, h, n;
+    tDepth.GetDimensions(w, h, n);
+    float low = 1, high = 0;
+    [loop] for (uint i = 0; i < n; i++) { const float z = tDepth.Load(at, i); low = min(low, z); high = max(high, z); }
+    return high - low <= 0.03 * (1 - high) || low == high;       // the distance goes with 1 / (1 - depth)
+}
+#endif
+#if MULTI == 2
 Air air(V v, uint one : SV_SampleIndex) {
+    if (together(int2(v.pos.xy))) discard;
 #else
 Air air(V v) {
     const uint one = 0;
+#if MULTI
+    if (!together(int2(v.pos.xy))) discard;
+#endif
 #endif
     const float3 d = ray(v.at), o = cEye.xyz + float3(0, 0, cEye.w);
     const float R = cEye.w, along = -dot(o, d), h2 = dot(o, o) - along * along;     // nearest approach to the middle
@@ -152,8 +166,8 @@ template <class T> void rel(T*& p) {
     p = nullptr;
 }
 
-ID3DBlob* compile(const char* entry, const char* target, bool multi = false) {
-    const D3D_SHADER_MACRO mac[] = {{"MULTI", multi ? "1" : "0"}, {nullptr, nullptr}};
+ID3DBlob* compile(const char* entry, const char* target, int multi = 0) {
+    const D3D_SHADER_MACRO mac[] = {{"MULTI", multi == 2 ? "2" : multi ? "1" : "0"}, {nullptr, nullptr}};
     ID3DBlob *b = nullptr, *e = nullptr;
     if (FAILED(D3DCompile(kHlsl, sizeof(kHlsl) - 1, "globe_sky.hlsl", mac, nullptr, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &b, &e))) rel(b);
     rel(e);
@@ -164,7 +178,7 @@ ID3DBlob* compile(const char* entry, const char* target, bool multi = false) {
 
 struct Sky::Impl {
     ID3D11VertexShader* vs = nullptr;
-    ID3D11PixelShader *space = nullptr, *air = nullptr, *airMulti = nullptr;
+    ID3D11PixelShader *space = nullptr, *air = nullptr, *airMulti[2] = {};
     ID3D11Buffer* cb = nullptr;
     ID3D11BlendState *solid = nullptr, *over = nullptr;
     ID3D11DepthStencilState* flat = nullptr;
@@ -217,17 +231,19 @@ struct Sky::Impl {
         ID3D11Device* dev = nullptr;
         ctx->GetDevice(&dev);
         if (!dev) return false;
-        ID3DBlob *v = compile("vs", "vs_5_0"), *s = compile("space", "ps_5_0"), *a = compile("air", "ps_5_0"), *m = compile("air", "ps_5_0", true);
-        if (v && s && a && m) {
+        ID3DBlob *v = compile("vs", "vs_5_0"), *s = compile("space", "ps_5_0"), *a = compile("air", "ps_5_0"), *m = compile("air", "ps_5_0", 1), *m2 = compile("air", "ps_5_0", 2);
+        if (v && s && a && m && m2) {
             dev->CreateVertexShader(v->GetBufferPointer(), v->GetBufferSize(), nullptr, &vs);
             dev->CreatePixelShader(s->GetBufferPointer(), s->GetBufferSize(), nullptr, &space);
             dev->CreatePixelShader(a->GetBufferPointer(), a->GetBufferSize(), nullptr, &air);
-            dev->CreatePixelShader(m->GetBufferPointer(), m->GetBufferSize(), nullptr, &airMulti);
+            dev->CreatePixelShader(m->GetBufferPointer(), m->GetBufferSize(), nullptr, &airMulti[0]);
+            dev->CreatePixelShader(m2->GetBufferPointer(), m2->GetBufferSize(), nullptr, &airMulti[1]);
         }
         rel(v);
         rel(s);
         rel(a);
         rel(m);
+        rel(m2);
         D3D11_BUFFER_DESC bd = {};
         bd.ByteWidth = sizeof(Constants);
         bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
@@ -252,7 +268,7 @@ struct Sky::Impl {
         r.DepthClipEnable = TRUE;
         dev->CreateRasterizerState(&r, &raster);
         dev->Release();
-        return ready = vs && space && air && airMulti && cb && solid && over && flat && raster;
+        return ready = vs && space && air && airMulti[0] && airMulti[1] && cb && solid && over && flat && raster;
     }
 
     void draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv, unsigned w, unsigned h, bool back) {
@@ -301,16 +317,21 @@ struct Sky::Impl {
         ctx->DSSetShader(nullptr, nullptr, 0);
         ctx->GSSetShader(nullptr, nullptr, 0);
         ctx->VSSetShader(vs, nullptr, 0);
-        ctx->PSSetShader(back ? space : z && of.SampleDesc.Count > 1 ? airMulti : air, nullptr, 0);
+        const bool multi = !back && z && of.SampleDesc.Count > 1;
+        ctx->PSSetShader(back ? space : multi ? airMulti[0] : air, nullptr, 0);
         ctx->VSSetConstantBuffers(0, 1, &cb);
         ctx->PSSetConstantBuffers(0, 1, &cb);
         ctx->Draw(3, 0);
+        if (multi) {
+            ctx->PSSetShader(airMulti[1], nullptr, 0);
+            ctx->Draw(3, 0);
+        }
         z = nullptr;
         ctx->PSSetShaderResources(0, 1, &z);
     }
 
     ~Impl() {
-        rel(depth); rel(copy); rel(vs); rel(space); rel(air); rel(airMulti); rel(cb); rel(solid); rel(over); rel(flat); rel(raster);
+        rel(depth); rel(copy); rel(vs); rel(space); rel(air); rel(airMulti[0]); rel(airMulti[1]); rel(cb); rel(solid); rel(over); rel(flat); rel(raster);
     }
 };
 

@@ -67,6 +67,8 @@ inline float hazeScale() { return on() ? 0.0f : 1.0f; }
 void bend(double x, double y, double z, double out[3]);
 // True when nothing in the box of flat ground can be seen.
 bool boxHidden(float x0, float x1, float y0, float y1, float z0, float z1);
+// True when none of the ground there runs on over a cut (Layer::Seam draws nothing of it).
+bool offSeams(float x0, float x1, float y0, float y1);
 // True when the nearest plot is a copy beside a cut (its object is drawn at the cell itself).
 bool onCopy(float x, float y);
 // The way from plot (x0, y0) to plot (x1, y1) in the flat world, walking on over a cut: what is drawn along it is in the
@@ -76,7 +78,7 @@ bool wayTo(int x0, int y0, int x1, int y1, float& dx, float& dy);
 // How the ground at a sample of the height field is turned against north: a flat direction (x, y) is
 // (x c - y s, x s + y c) to the east and to the north. For what is lit before it is drawn: the pieces of the net then take
 // the sun from the same side. False on a flat map (c = 1, s = 0).
-bool groundTurn(const heightfield::HeightGrid& g, double sampleX, double sampleY, float& c, float& s, float* polar = nullptr);   // polar: the sine of the latitude, no sign
+bool groundTurn(const heightfield::HeightGrid& g, double sampleX, double sampleY, float& c, float& s);
 
 // Where the flat place (x, y) comes to lie when the net is unfolded around the middle of the view (kShadow in
 // globe_hlsl.h): the way there for its surroundings, a matrix for row vectors. False: it lies where it is.

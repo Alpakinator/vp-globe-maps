@@ -25,7 +25,7 @@ struct GroundLight {
     uint32_t gridW = 0, gridH = 0;
     const heightfield::HeightGrid* ground = nullptr;
     std::vector<float> turn;                        // per point: cosine and sine of the flat axes against east and north
-    std::vector<float> plain;                       // per point: how level the paint takes the ground (sunground.h); empty: not at all
+    bool level = false;                             // the ground is painted as if it were level (sunground.h)
     // the game's normals of the same grid (3 floats each) turned to east and north
     void turnNormals(std::vector<float>& normals) const;
 };

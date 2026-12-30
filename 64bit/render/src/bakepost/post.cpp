@@ -262,7 +262,7 @@ struct BakePost::Impl {
     ComPtr<ID3D11VertexShader> normalVs, shadowVs, cacheVs, compressVs;
     ComPtr<ID3D11PixelShader> normalPs, shadowPs, cachePs1, cachePs2, compressPs;
     ComPtr<ID3D11InputLayout> quadLayout, shadowLayout, cacheLayout, compressLayout;
-    ComPtr<ID3D11BlendState> blendOff, blendAdd;
+    ComPtr<ID3D11BlendState> blendOff, blendAdd, blendSecond;   // the last: the second target alone
     ComPtr<ID3D11DepthStencilState> depthOff;
     ComPtr<ID3D11RasterizerState> raster;
     ComPtr<ID3D11SamplerState> sampA, sampB;  // linear wrap (id 0), linear clamp (id 5)
@@ -384,6 +384,15 @@ Status BakePost::init(ID3D11Device* device, const shaders::ShaderSection& exe, c
     bd.RenderTarget[0].BlendEnable = TRUE;
     bd.RenderTarget[0].DestBlend = bd.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
     C5R_TRY(hrOk(device->CreateBlendState(&bd, &p->blendAdd), "CreateBlendState (add)"));
+    bd = {};
+    bd.IndependentBlendEnable = TRUE;
+    for (D3D11_RENDER_TARGET_BLEND_DESC& t : bd.RenderTarget) {
+        t.SrcBlend = t.SrcBlendAlpha = D3D11_BLEND_ONE;
+        t.DestBlend = t.DestBlendAlpha = D3D11_BLEND_ZERO;
+        t.BlendOp = t.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    }
+    bd.RenderTarget[1].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    C5R_TRY(hrOk(device->CreateBlendState(&bd, &p->blendSecond), "CreateBlendState (second)"));
     D3D11_DEPTH_STENCIL_DESC dd = {};
     dd.DepthEnable = FALSE;
     dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
@@ -809,6 +818,15 @@ Status BakePost::runBody(ID3D11DeviceContext* ctx, const PostInputs& in, PostOut
         ctx->VSSetShader(p.cacheVs.Get(), nullptr, 0);
         ctx->PSSetShader(two ? p.cachePs2.Get() : p.cachePs1.Get(), nullptr, 0);
         ctx->DrawIndexed(gridIndices, 0, 0);
+        if (two && in.shineNormals) {   // the shine once more, as the slopes are: level ground shines most
+            std::vector<CacheVertex> own;
+            buildCacheGrid(in.shineNormals, in.sizeClass, in.gridW, in.gridH, own);
+            if (upload(ctx, p.cacheVb.Get(), own.data(), own.size() * sizeof(CacheVertex)).ok()) {
+                ctx->OMSetBlendState(p.blendSecond.Get(), zero4, 0xffffffff);
+                ctx->DrawIndexed(gridIndices, 0, 0);
+            }
+            (void)upload(ctx, p.cacheVb.Get(), cg.data(), cg.size() * sizeof(CacheVertex));
+        }
         ctx->OMSetRenderTargets(8, noRt, nullptr);
     };
     if (nearSize) {

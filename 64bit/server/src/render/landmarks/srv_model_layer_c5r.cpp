@@ -58,6 +58,7 @@
 #include "c5r/landmarks/tap.h"
 #include "c5r/cities/catalogue.h"
 #include "c5r/gamefs/gamefiles.h"
+#include "c5r/globe/globe.h"
 #include "c5models/art.h"
 #include "extras/srv_extras.h"   // ticket 0808: RoadLayout's bridge placer (header only)
 
@@ -2060,6 +2061,16 @@ private:
 		if(keptIds)
 			for(const Keep::Entry* e : sel)
 				keptIds->insert(e->id);
+		// globe maps: the box of the ground in view is the whole map there, so what cannot be seen is left out here (a wonder's
+		// model stands on up to seven plots)
+		if(c5r::globe::on())
+		{
+			sel.erase(std::remove_if(sel.begin(), sel.end(), [](const Keep::Entry* e) {
+				return c5r::globe::boxHidden(e->x - 110, e->x + 110, e->y - 110, e->y + 110, -20, 160);
+			}), sel.end());
+			if(sel.empty())
+				return 0;
+		}
 		ps.kept.frameSeq = m_scene.frameSeq;
 		ps.kept.targets = m_scene.targets;
 		std::unordered_map<const ConstBlock*, uint32_t> consts;

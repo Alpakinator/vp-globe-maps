@@ -128,14 +128,18 @@ cbuffer Cloud : register(b0) {
     row_major float4x4 cOverlay;
     float4 cAnim;
     float4 cPlace;   // x, y scale; x, y offset
-    float4 cGlobe;   // N; radius
+    float4 cGlobe;   // N; radius; how steeply the ground's horizon is seen through this plane; the plane's height
+    float4 cEye;     // the camera, from the globe's middle; w 1: only the depth of what stands past the ground's horizon
+    row_major float4x4 cViewProj;
 };
 struct V { float4 pos : SV_Position; float2 lat : TEXCOORD0; float2 uv : TEXCOORD1; };
 V vs(float3 p : POSITION, float3 n : NORMAL) {
     const uint slot = (uint)(n.z + 0.5);
     V v;
-    v.pos = mul(float4(p, 1), cWvp[slot]);
-    const float4 at = mul(float4(p, 1), cWorld[slot]);
+    float4 at = mul(float4(p, 1), cWorld[slot]);
+    // neighbours get a corner they share from the same numbers: no pinholes between them
+    at.xy = (round((at.xy * cPlace.xy + cPlace.zw) * 2) * 0.5 - cPlace.zw) / cPlace.xy;
+    v.pos = mul(at, cViewProj);
     v.uv = mul(at, cOverlay).xy * float2(0.5, -0.5) + 0.5;
     const float2 s = at.xy * cPlace.xy + cPlace.zw;
     v.lat = float2(s.x - 0.5 * s.y, s.y);
@@ -157,7 +161,13 @@ float4 ps(V v) : SV_Target {
                      w.y * tCloud.SampleGrad(sCloud, (p.xz * float2(-1, 1) + cAnim.zw) * cAnim.xy, dx.xz, dy.xz) +
                      w.z * tCloud.SampleGrad(sCloud, (p.xy + cAnim.zw) * cAnim.xy, dx.xy, dy.xy);
     clip(m - 0.01);
-    return float4(c.rgb, m * c.a);
+    // Toward the horizon a look goes far through the clouds: nothing shines through them where the ground ends, and past
+    // it the unknown world ends in clouds, softly.
+    const float steep = dot(normalize(cEye.xyz - on * (cGlobe.y + cGlobe.w)), on);
+    const float a = lerp(c.a, 1, smoothstep(2.4, 1.1, steep / cGlobe.z)) * smoothstep(0, 0.35, steep / cGlobe.z);
+    // the air is laid over what has a depth (sky.cpp): the clouds past the ground get theirs, or the haze would end there
+    if (cEye.w > 0) clip(min(cGlobe.z * 1.01 - steep, m * a - 0.5));
+    return float4(c.rgb, m * a);
 }
 )";
 const uint32_t kOffPlace = 0xC50;
@@ -577,7 +587,7 @@ Status CloudRenderer::draw(ID3D11DeviceContext* ctx, const CloudInput& in, Cloud
         const bool round = globe::on();
         if (round) p->buildGlobe();
         const bool own = round && p->vsGlobe && p->psGlobe;
-        globe::LayerScope layer(globe::Layer::Ground);
+        globe::LayerScope layer(own ? globe::Layer::Veil : globe::Layer::Ground);
         ctx->VSSetShader(own ? p->vsGlobe : p->vsBase, nullptr, 0);
         ctx->PSSetShader(own ? p->psGlobe : p->psBase, nullptr, 0);
         ctx->VSSetConstantBuffers(0, 1, &p->cbBase);
@@ -625,15 +635,30 @@ Status CloudRenderer::draw(ID3D11DeviceContext* ctx, const CloudInput& in, Cloud
                     if (own) {
                         const globe::Frame& f = globe::frame();
                         const globe::Place& at = f.place;
-                        const float mine[8] = {static_cast<float>(1 / (64 * at.sx)), static_cast<float>(1 / (64 * at.sy)),
+                        const auto eye = [&f](double e, double n, double u) { return static_cast<float>(e * f.eye[0] + n * f.eye[1] + u * (f.eye[2] + f.radius)); };
+                        const float mine[12] = {static_cast<float>(1 / (64 * at.sx)), static_cast<float>(1 / (64 * at.sy)),
                                                static_cast<float>((at.ox / at.sx - 32) / 64 - GlobeNet::MARGIN * 0.5),
                                                static_cast<float>((at.oy / at.sy - 128) / 64) - GlobeNet::MARGIN,
-                                               static_cast<float>(f.n), static_cast<float>(f.radius), 0, 0};
+                                               static_cast<float>(f.n), static_cast<float>(f.radius),
+                                               static_cast<float>(std::sqrt(2 * kPlaneHeight[plane] / f.radius)), kPlaneHeight[plane],
+                                               eye(f.east.x, f.north.x, f.up.x), eye(f.east.y, f.north.y, f.up.y), eye(f.east.z, f.north.z, f.up.z), 0};
                         std::memcpy(cb.data() + kOffPlace, mine, sizeof mine);
+                        std::memcpy(cb.data() + kOffPlace + sizeof mine, vpm, 64);
                     }
                     C5R_TRY(p->upload(ctx, p->cbBase, cb.data(), kBaseCbBytes));
                     ctx->DrawIndexed(6 * n, 0, 0);
                     ++draws;
+                    if (own && plane == 0) {
+                        const float one = 1;
+                        std::memcpy(cb.data() + kOffPlace + 44, &one, 4);
+                        C5R_TRY(p->upload(ctx, p->cbBase, cb.data(), kBaseCbBytes));
+                        ctx->OMSetBlendState(p->blendCull, blendFactor, 0xFFFFFFFFu);
+                        ctx->OMSetDepthStencilState(p->depthCull, 0);
+                        ctx->DrawIndexed(6 * n, 0, 0);
+                        ++draws;
+                        ctx->OMSetBlendState(p->blendPlane, blendFactor, 0xFFFFFFFFu);
+                        ctx->OMSetDepthStencilState(p->depthPlane, 0);
+                    }
                 }
             }
         }
