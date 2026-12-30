@@ -156,8 +156,16 @@ void DrawAnchor(int slot, char* o, void* to, const float* pos, const float* alph
 		// Drawn in the world, at a size that goes with the depth of its place: that place on the sphere, moved along the
 		// ray from the camera until its depth is what its distance was. It covers the same point of the screen.
 		double p[3], eye[3], middle[3], back[3];
-		if (GlobeCam_Place(&At<float>(o, ANCHOR_WORLD), p, eye, middle, back))
+		const float* const place = &At<float>(o, ANCHOR_WORLD);
+		const float ground[3] = { place[0], place[1], 0 };
+		double low[3];
+		if (GlobeCam_Place(place, p, eye, middle, back) && GlobeCam_Place(ground, low, eye, middle, back))
 		{
+			// Seen from the side, near the globe's edge, its height above the ground would put it on the sky: down to the ground.
+			double up = 0, high = 0, far2 = 0;
+			for (int i = 0; i < 3; ++i) { const double h = p[i] - low[i], t = eye[i] - low[i]; up += h * t; high += h * h; far2 += t * t; }
+			const double steep = high > 1e-6 ? fabs(up) / sqrt(high * far2) : 1, k = steep < 0.35 ? steep / 0.35 : 1;
+			for (int i = 0; i < 3; ++i) p[i] = low[i] + (p[i] - low[i]) * k;
 			if (s_on)
 			{
 				double d[3], dist = 0, deep = 0, mid = 0;
