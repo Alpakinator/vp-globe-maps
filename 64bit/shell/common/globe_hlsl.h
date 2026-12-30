@@ -346,6 +346,10 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
         const float up = h.y - 2 * N, k = floor((2 * h.x + h.y - 2 * N) / (2 * N));
         const float room = min(h.x - k * N, (k + 3) * N - h.x - h.y);
         const bool cut = up > -reach && (up < reach || room < reach), large = tiles > 1;
+        // A strip stretched along its emitter's speed (a boat's wake): where the emitter goes over a cut its place on the net
+        // jumps, and the strip of that moment lies across the whole net. It is no part of the picture.
+        const float2 ea = pb.xy - pa.xy, eb = pc.xy - pa.xy;
+        if (cut && tiles > 3 && abs(ea.x * eb.y - ea.y * eb.x) < 0.1 * l * l) return;
         if (cut || large) {
             const float3 on = toSphereOf(m, N, 0, false), e = toSphereOf(m + float2(0.02, 0), N, 0, false);
             const float3 x = normalize(e - on * dot(e, on)), y = cross(on, x);
