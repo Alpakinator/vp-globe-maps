@@ -868,7 +868,7 @@ bool CvPlot::isAdjacentToArea(int iAreaID) const
 //	--------------------------------------------------------------------------------
 bool CvPlot::isAdjacentToArea(const CvArea* pArea) const
 {
-	return isAdjacentToArea(pArea->GetID());
+	return pArea && isAdjacentToArea(pArea->GetID());
 }
 
 //	--------------------------------------------------------------------------------
@@ -2507,7 +2507,7 @@ bool CvPlot::canHaveResource(ResourceTypes eResource, bool bIgnoreLatitude, bool
 		return true;
 	}
 
-	if(getResourceType() != NO_RESOURCE)
+	if(getResourceType() != NO_RESOURCE || GC.getMap().isVoidPlot(this))
 	{
 		return false;
 	}
@@ -5617,7 +5617,7 @@ bool CvPlot::canHaveFeature(FeatureTypes eFeature) const
 		return true;
 	}
 
-	if(getFeatureType() != NO_FEATURE)
+	if(getFeatureType() != NO_FEATURE || GC.getMap().isVoidPlot(this))
 	{
 		return false;
 	}

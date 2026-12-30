@@ -27,6 +27,14 @@
 //safety measure against illegal pointers passed from lua
 #define CHECK_PLOT_VALID(p) if (!p || !GC.getMap().isPlot(p->getX(), p->getY()) || (p < GC.getMap().plotByIndexUnchecked(0)) || (p > GC.getMap().plotByIndexUnchecked(GC.getMap().numPlots() - 1))) return 0;
 
+//A globe's grid has places without a tile. They stay empty sea without an area, whatever a script that walks over all plots
+//writes there: land or a resource on one would be counted, and asked for its area, though it can never be seen.
+static bool isVoidForScripts(lua_State* L)
+{
+	const CvPlot* pkPlot = CvLuaPlot::GetInstance(L);
+	return pkPlot && GC.getMap().isVoidPlot(pkPlot);
+}
+
 //An improvement index passed from Lua names an improvement only inside [0, number of improvements).
 //NO_IMPROVEMENT (-1) and other out-of-range values must not reach GC.getImprovementInfo(), whose precondition stops the game.
 static bool IsValidImprovementIndex(int iImprovement)
@@ -461,6 +469,8 @@ int CvLuaPlot::lIsBlockaded(lua_State* L)
 int CvLuaPlot::lSetFeatureType(lua_State* L)
 {
 	CvPlot* pkPlot = GetInstance(L); CHECK_PLOT_VALID(pkPlot);
+	if (isVoidForScripts(L))
+		return 0;
 	const int featureType = lua_tointeger(L, 2);
 
 	pkPlot->setFeatureType((FeatureTypes)featureType);
@@ -471,6 +481,8 @@ int CvLuaPlot::lSetTerrainType(lua_State* L)
 {
 	CvPlot* pkPlot = GetInstance(L); CHECK_PLOT_VALID(pkPlot);
 
+	if (isVoidForScripts(L))
+		return 0;
 	const int terrainType = lua_tointeger(L, 2);
 	const bool bRecalculate = lua_toboolean(L, 3);
 	const bool bRebuildGraphics = lua_toboolean(L, 4);
@@ -1543,6 +1555,8 @@ int CvLuaPlot::lIsMountain(lua_State* L)
 //void setPlotType(PlotTypes eNewValue, bool bRecalculate, bool bRebuildGraphics, bool bEraseUnitsIfWater);
 int CvLuaPlot::lSetPlotType(lua_State* L)
 {
+	if (isVoidForScripts(L))
+		return 0;
 	return BasicLuaMethod(L, &CvPlot::setPlotType);
 }
 //------------------------------------------------------------------------------
@@ -1582,6 +1596,8 @@ int CvLuaPlot::lGetNonObsoleteResourceType(lua_State* L)
 //void setResourceType(ResourceTypes eNewValue, int iNumResource);
 int CvLuaPlot::lSetResourceType(lua_State* L)
 {
+	if (isVoidForScripts(L))
+		return 0;
 	return BasicLuaMethod(L, &CvPlot::setResourceType);
 }
 //------------------------------------------------------------------------------
@@ -1637,6 +1653,8 @@ int CvLuaPlot::lSetImprovementType(lua_State* L)
 	//NO_IMPROVEMENT removes the improvement; any other value outside the improvements is ignored, as CvPlot::setImprovementType intends
 	const int iImprovement = (int)lua_tointeger(L, 2);
 	if (iImprovement != NO_IMPROVEMENT && !IsValidImprovementIndex(iImprovement))
+		return 0;
+	if (isVoidForScripts(L))
 		return 0;
 	return BasicLuaMethod(L, &CvPlot::setImprovementType);
 }
