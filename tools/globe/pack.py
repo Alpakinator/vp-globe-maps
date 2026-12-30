@@ -53,6 +53,10 @@ def main():
                       ('Core Files/Overrides/SetCivNames.lua', 1), ('Core Files/New Lua/WorldShape.lua', 1), ('Core Files/New Lua/WorldShape.xml', 1)):
         name = 'Lua/' + Path(path).name
         (out / 'Lua').mkdir(exist_ok=True)
+        if name.endswith('.dds'):  # an uncompressed picture shorter than its header says: the game draws other memory for the rest (a button's hover)
+            data = (CP / path).read_bytes()
+            height, width = (int.from_bytes(data[i:i + 4], 'little') for i in (12, 16))
+            assert len(data) == 128 + width * height * 4, f'{path}: {len(data)} bytes for {width}x{height}'
         shutil.copyfile(CP / path, out / name)
         files.append((name, vfs))
     changes = CP / 'Database Changes'
