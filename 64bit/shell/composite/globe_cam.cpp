@@ -449,6 +449,33 @@ bool GlobeCam_SceneConstants(GlobeSceneConstants& c)
 	return true;
 }
 
+// How much of the overlay's picture the screen takes. There is some room around it: a tree at the screen's edge stands on
+// ground beyond it. And the picture is laid on the ground a few frames later, when a gliding camera has gone on: the ground
+// that has come into view by then must be in it already. So the room grows with the way of the last frames.
+static float OverlayRoom(const float proj[16])
+{
+	const int BACK = 4;
+	static struct { Vec up; double height; int n; } past[BACK];
+	const double height = sqrt(s.eye[0] * s.eye[0] + s.eye[1] * s.eye[1] + s.eye[2] * s.eye[2]) - s.radius;
+	double x[2] = {}, y[2] = {}, grown = 1;
+	const auto& old = past[BACK - 1];
+	bool seen = old.n == s.n && old.height > 1;
+	for (int i = 0; i < 2 && seen; ++i)
+	{
+		const Vec p = i ? old.up : s.up;
+		const double v[4] = { GlobeNet::dot(p, s.east) * s.radius, GlobeNet::dot(p, s.north) * s.radius, (GlobeNet::dot(p, s.up) - 1) * s.radius, 1 };
+		double c[4] = {};
+		for (int m = 0; m < 4; ++m) for (int k = 0; k < 4; ++k) c[k] += v[m] * proj[m * 4 + k];
+		if (c[3] < 1) { seen = false; break; }
+		x[i] = c[0] / c[3]; y[i] = c[1] / c[3];
+	}
+	// the ground before the camera passes faster than that in the middle of the view
+	if (seen) grown = (1 + 2 * fmax(fabs(x[1] - x[0]), fabs(y[1] - y[0]))) * fmax(1, height / old.height);
+	for (int i = BACK - 1; i > 0; --i) past[i] = past[i - 1];
+	past[0].up = s.up; past[0].height = height; past[0].n = s.n;
+	return (float)fmin(0.88, fmax(0.5, 0.97 / grown));
+}
+
 void GlobeCam_OverlayWindow(GlobeOverlayWindow& w, double& perX, double& perY, double& flatX, double& flatY)
 {
 	memset(&w, 0, sizeof(w));
@@ -462,8 +489,7 @@ void GlobeCam_OverlayWindow(GlobeOverlayWindow& w, double& perX, double& perY, d
 	ToWorld(w.q, w.r, flatX, flatY);
 	perX = 1 / (64.0 * s.sx);
 	perY = 1 / (64.0 * s.sy);
-	// the camera's picture with some room: a tree at the screen's edge stands on ground beyond it
-	const float room = 0.88f;
+	const float room = OverlayRoom(c.proj);
 	for (int i = 0; i < 16; ++i) w.proj[i] = c.proj[i] * (i % 4 < 2 ? room : 1);
 	const float* axis[3] = { c.east, c.north, c.up };
 	float* const to[3] = { w.east, w.north, w.up };
