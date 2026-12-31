@@ -57,6 +57,7 @@ struct State
 	double ball, flat;             // the ground lies on a larger ball close up: its radius, and an angle on it per one on the globe
 	Vec at, goal;                  // sphere points
 	double ax, ay, gx, gy;         // their flat ground points as last left in the EXE
+	double mx, my;                 // the goal's move in the last frame
 	double tx, ty;                 // this frame's touching point, and the sphere's axes there
 	Vec east, north, up;
 	double eye[3], cosHorizon;     // the camera from the middle of the sphere, along east, north, up
@@ -141,13 +142,13 @@ Vec Between(const Vec& a, const Vec& b, double k)
 	if (t > GlobeNet::PI - 1e-4) return k < 1 ? a : b;
 	return GlobeNet::unit(Mix(a, sin((1 - k) * t), b, sin(k * t)));
 }
-// the middle of a plot, to within a unit: what a look at a plot sets
+// the middle of a plot: what a look at a plot sets
 bool PlotCentre(double x, double y)
 {
 	double q, r, cx, cy;
 	ToLattice(x, y, q, r);
 	ToWorld(floor(q + 0.5), floor(r + 0.5), cx, cy);
-	return fabs(cx - x) < 1.0 && fabs(cy - y) < 1.0;
+	return fabs(cx - x) < 0.4 && fabs(cy - y) < 0.4;
 }
 
 // the ball's point of a flat place, and the globe's point of one of the ball
@@ -879,6 +880,7 @@ void GlobeCam_OnViews(const GlobeCamEnv& e)
 		s.on = true;
 		s.maps++;
 		s.since = GetTickCount();
+		s.mx = s.my = 0;
 		e.log("globe camera: on, GP(%d,0), radius %.1f", n, s.radius);
 	}
 	else
@@ -886,7 +888,10 @@ void GlobeCam_OnViews(const GlobeCamEnv& e)
 		const double dx = WrapX(gx - s.gx), dy = gy - s.gy, d = sqrt(dx * dx + dy * dy);
 		if (d > 0.02)
 		{
-			const bool place = d > 40 && PlotCentre(gx, gy);
+			// A pan goes on in its direction frame after frame, and one of its steps may end on the middle of a plot by chance.
+			const double m = sqrt(s.mx * s.mx + s.my * s.my);
+			const bool pan = m > 0.02 && dx * s.mx + dy * s.my > 0.99 * d * m;
+			const bool place = d > 40 && !pan && PlotCentre(gx, gy);
 			Vec to;
 			if (d > kJump || place) { to = Sphere(gx, gy); s.jumps++; }
 			else { to = Move(s.goal, dx, dy); s.moves++; }
@@ -897,6 +902,8 @@ void GlobeCam_OnViews(const GlobeCamEnv& e)
 			const bool free_ = place || (nothing && (d > kJump || GetTickCount() - s.since > 10000));
 			s.goal = free_ ? to : e.known ? GlobeKnown_Kept(*e.known, s.goal, to, 64.0 / s.radius) : s.goal;
 		}
+		s.mx = d > 0.02 ? dx : 0;
+		s.my = d > 0.02 ? dy : 0;
 		// how much of its way to the goal the EXE let the camera go
 		const double vx = WrapX(gx - s.ax), vy = gy - s.ay, w = vx * vx + vy * vy;
 		const double ex = WrapX(ax - s.ax), ey = ay - s.ay;
