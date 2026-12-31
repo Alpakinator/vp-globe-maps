@@ -952,7 +952,8 @@ struct VPShellMinimapLive   // in the main section at VPSHELL_MMLIVE_OFFSET
 	volatile uint32_t pulseWaits;   // pulses given after kMmPulseWaitFrames without the server's picture of that boxGen
 	volatile uint32_t rePulses;     // pulses extended because the box changed again inside the pulse frame
 	volatile uint32_t liveLosses;   // LIVE -> not LIVE while the bit was cleared (the bit set back)
-	uint32_t reservedP[3];
+	uint32_t ownBox;                // 1: the EXE has no box of this map for the active slot; the server finds it from the plots
+	uint32_t reservedP[2];
 	// ---- server, seqlock seqS (offset 96) ----
 	volatile uint32_t seqS;
 	uint32_t serverPid;
