@@ -753,17 +753,17 @@ struct MinimapPass::Impl
 		std::vector<uint8_t> e(cellPlot.size());
 		for(size_t i = 0; i < e.size(); ++i)
 			e[i] = (size_t)cellPlot[i] < from.plots.size() && (from.plots[cellPlot[i]].flags & mm::kExplored) ? 1 : 0;
-		const bool far = c5r::globe::announcedFar();
-		const bool other = e != explored || far != knownFar;
+		const bool unlocked = c5r::globe::announcedFar();
+		const bool other = e != explored || unlocked != knownFar;
 		if(other)
 		{
 			explored.swap(e);
-			knownFar = far;
+			knownFar = unlocked;
 			knownAt.clear();
 			for(size_t i = 0; i < explored.size(); ++i)
 				if(explored[i])
 					knownAt.push_back(cellAt[i]);
-			knownFinder.find(n, [&](int x, int y) { return (from.plots[(size_t)y * from.map.width + x].flags & mm::kExplored) != 0; }, far);
+			knownFinder.find(n, [&](int x, int y) { return (from.plots[(size_t)y * from.map.width + x].flags & mm::kExplored) != 0; }, unlocked);
 		}
 		const GlobeKnown& known = knownFinder.out;
 		bool snap = QpcToMs(now - snapQpc) < 1500.0;
