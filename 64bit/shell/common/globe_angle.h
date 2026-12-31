@@ -11,7 +11,7 @@
 struct GlobeAngles { int close, middle, far_, flatter; };
 
 static const int GLOBE_ANGLE_LEAST = 40, GLOBE_ANGLE_MOST = 80;
-static const GlobeAngles GLOBE_ANGLES_SUGGESTED = { 55, 0, 58, 0 };
+static const GlobeAngles GLOBE_ANGLES_SUGGESTED = { 45, 0, 60, 0 };
 
 inline int GlobeAngle_Clamp(int a) { return a < GLOBE_ANGLE_LEAST ? GLOBE_ANGLE_LEAST : a > GLOBE_ANGLE_MOST ? GLOBE_ANGLE_MOST : a; }
 inline uint32_t GlobeAngles_Pack(const GlobeAngles& a)
