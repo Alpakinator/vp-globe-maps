@@ -504,6 +504,51 @@ namespace {
 
 const int64_t kStatsEveryMs = 60000;
 
+// The box around the explored plots, as the EXE keeps one for a player it knows: on a map that wraps the columns may run
+// past the last one, so that the widest gap lies outside. Nothing explored: the whole map.
+mm::Box ExploredBox(const mm::Inputs& in)
+{
+	const int w = in.map.width, h = in.map.height;
+	mm::Box box;
+	box.highCol = w - 1;
+	box.highRow = h - 1;
+	std::vector<char> column((size_t)w, 0);
+	int low = h, high = -1;
+	for(int y = 0; y < h; ++y)
+		for(int x = 0; x < w; ++x)
+			if(in.plots[(size_t)y * w + x].flags & mm::kExplored)
+			{
+				column[x] = 1;
+				low = std::min(low, y);
+				high = y;
+			}
+	if(high < 0)
+		return box;
+	box.lowRow = low;
+	box.highRow = high;
+	int first = 0, last = w - 1;
+	while(!column[first]) ++first;
+	while(!column[last]) --last;
+	box.lowCol = first;
+	box.highCol = last;
+	if(in.map.wrapX)
+	{
+		int gap = first + w - last - 1;
+		for(int x = first, seen = first; x <= last; ++x)
+			if(column[x])
+			{
+				if(x - seen - 1 > gap)
+				{
+					gap = x - seen - 1;
+					box.lowCol = x;
+					box.highCol = seen + w;
+				}
+				seen = x;
+			}
+	}
+	return box;
+}
+
 // A 4 x 4 affine inverse (row vectors, D3DX: the last column 0, 0, 0, 1): the rotation transposed, the translation turned.
 void InvertAffine(const float m[16], float out[16])
 {
@@ -1356,6 +1401,8 @@ void MinimapPass::tick(ID3D11Device* dev, ID3D11DeviceContext* ctx, VPShellHeade
 	in.box.lowRow = pl.lowRow;
 	in.box.highCol = pl.highCol;
 	in.box.highRow = pl.highRow;
+	if(pl.ownBox)
+		in.box = ExploredBox(in);
 	if(s.loadColours() || !s.playerColours.empty())
 		s.fillColours();
 	in.cities.clear();
