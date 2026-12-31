@@ -196,8 +196,9 @@ float4 ps(V v, out float depth : SV_Depth) : SV_Target {
     // No peak of the unknown world cuts a hole into the planes below it: they are as near as the top one, on whose way the
     // look comes to them. A peak is a plot wide, so no more than that.
     // Past the ground they stand where the look comes closest to it: the air before them is then the horizon's, without a
-    // step; the thinner they get, the farther before that place, where the air is thin too.
-    depth = max(0, cHalf.z - (cHalf.z - v.pos.z) * far / (along - (1 - m * a) * min(900, along * 0.7)));
+    // step; the thinner their upper edge gets, the farther before that place, where the air is thin too. Not so their edge
+    // toward seen ground: that ground shows through it, and would lose the air before it.
+    depth = max(0, cHalf.z - (cHalf.z - v.pos.z) * far / (along - (1 - a) * min(900, along * 0.7)));
     if (cEye.w == 0) {
         const float nearer = clamp(far - first, 0, min(100, far * 0.5)) * m / far;
         depth = max(0, cHalf.z - (cHalf.z - v.pos.z) / (1 - nearer));
