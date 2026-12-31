@@ -9,6 +9,7 @@
 #include "c5r/heightfield/heightfield.h"
 #include "c5r/units/placement.h"
 #include "c5r/units/unit_scene.h"
+#include "srv_net_detour.h"
 #include "units/srv_fight_seam.h"   // globe maps
 
 namespace srvextras {
@@ -209,6 +210,20 @@ RebaseChoice ChooseRebase(const UnitExtraUnit& u, bool flying, AirTeam team, boo
 	}
 	c.kind = RebaseChoice::Flying;
 	return c;
+}
+
+bool NetIsDetour(int from, int to)
+{
+	const int n = c5r::globe::announced();
+	if(!n || from < 0 || to < 0)
+		return false;
+	const int w = GlobeNet::width(n);
+	int aq, ar, bq, br;
+	GlobeNet::toLattice(from % w, from / w, aq, ar);
+	GlobeNet::toLattice(to % w, to / w, bq, br);
+	const double dq = bq - aq, dr = br - ar, net = std::sqrt(dq * dq + dq * dr + dr * dr);
+	const double c = GlobeNet::dot(GlobeNet::toSphere(n, aq, ar), GlobeNet::toSphere(n, bq, br));
+	return net > 1.4 * std::acos(c > 1 ? 1 : c < -1 ? -1 : c) * GlobeNet::radius(n) / 64 + 0.5;
 }
 
 std::string RouteRefusal(int32_t from, int32_t to, uint32_t width, uint32_t height)

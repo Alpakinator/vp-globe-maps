@@ -7,6 +7,7 @@
 // IsGameCoreExecuting (false). Everything else of the engine interfaces crosses (send* included: the engine loops
 // them back; the direct server's loopback does not run in remote mode).
 #include "srv_remote.h"
+#include "extras/units/srv_net_detour.h"   // globe maps
 #include "srv_remote_feed.h"   // issue 3303: the renderer's event feed
 #include "feed/srv_feed.h"
 #include "render/srv_minimap.h"   // ticket 5207: the minimap's dot calls
@@ -390,7 +391,12 @@ namespace
 		void GameplayUnitRebased(ICvUnit1* pThisUnit, ICvPlot1* pOldPlot, ICvPlot1* pThisPlot) override
 		{
 			SrvRemoteFeed::OnUnitPlot(SrvFeed::kUnitRebased, pThisUnit, pOldPlot, pThisPlot);
-			RemoteGen_ICvEngineUtility4::GameplayUnitRebased(pThisUnit, pOldPlot, pThisPlot);
+			// Globe maps: the EXE takes the unit's ring and flag straight over the net, which across a cut leads around the
+			// horizon. They go to the new base at once there; the aircraft itself is the server's (srv_unit_rebase.cpp).
+			if(pOldPlot && pThisPlot && srvextras::NetIsDetour(pOldPlot->GetPlotIndex(), pThisPlot->GetPlotIndex()))
+				RemoteGen_ICvEngineUtility4::GameplayUnitTeleported(pThisUnit, pThisPlot);
+			else
+				RemoteGen_ICvEngineUtility4::GameplayUnitRebased(pThisUnit, pOldPlot, pThisPlot);
 		}
 		void GameplayUnitResetAnimationState(ICvUnit1* pThisUnit) override
 		{
