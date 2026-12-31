@@ -31,7 +31,7 @@
 
 namespace GlobeNet
 {
-	enum { MARGIN = 3, MIN_N = 4, MAX_N = 44 };
+	enum { MARGIN = 3, MIN_N = 4, MAX_N = 45 };
 
 	inline int width(int N) { return 5 * N; }
 	inline int height(int N) { return 3 * N + 1 + 2 * MARGIN; }
