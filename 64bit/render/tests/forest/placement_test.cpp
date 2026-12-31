@@ -673,11 +673,38 @@ C5R_TEST(placement_records_and_blocks)
     CHECK_OK(pl.blocks(g, EmptyCut(), 3, 4, &again));
     CHECK(again == pb);
     CHECK_EQ(pl.builtCount(), 1u);
-    // a cut generation change rebuilds
+    // a new cut generation that cuts the same trees keeps the blocks and their version
+    const uint64_t v = pb->version;
+    CHECK_EQ(pl.builtVersion(3, 4), v);
     DenseCut cut;
     CHECK_OK(cut.set(4, 4, std::vector<uint8_t>(16, 0), g.ox, g.oy));
     CHECK_OK(pl.blocks(g, cut, 3, 4, &pb));
     CHECK_EQ(pb->cutGeneration, 1u);
+    CHECK_EQ(pb->version, v);
+    // one that cuts a tree builds them again, equal to a build from nothing; so does the way back
+    {
+        const uint32_t cw = 4096, ch = 4096;
+        std::vector<uint8_t> cells(static_cast<size_t>(cw) * ch, 0);
+        const DrawnTree t = pb->drawn[7];
+        const CutCell c = cutCell(t.worldX, t.worldY, g.ox, g.oy);
+        CHECK(c.col >= 0 && c.row >= 0 && c.col < 4096 && c.row < 4096);
+        cells[static_cast<size_t>(c.row) * cw + static_cast<uint32_t>(c.col)] = 0x04;
+        CHECK_OK(cut.set(cw, ch, cells, g.ox, g.oy));
+        for (int k = 0; k < 2; ++k) {
+            const uint64_t before = pb->version;
+            CHECK_OK(pl.blocks(g, cut, 3, 4, &pb));
+            CHECK(pb->version != before);
+            PlotBlocks f;
+            CHECK_OK(buildPlot(g, pl.params(), pl.layouts()[want], *pl.record(3, 4), cut, BuildOptions(), f));
+            CHECK_EQ(pb->counts.cut, f.counts.cut);
+            CHECK_EQ(pb->counts.drawn, f.counts.drawn);
+            CHECK((f.counts.cut > 0) == (k == 0));
+            CHECK(pb->cut == f.cut);
+            CHECK(std::memcmp(pb->instances.data(), f.instances.data(), f.instances.size() * sizeof(Instance)) == 0);
+            cells.assign(cells.size(), 0x08);   // not a tree bit
+            CHECK_OK(cut.set(cw, ch, cells, g.ox, g.oy));
+        }
+    }
     pl.invalidate(3, 4);
     CHECK_EQ(pl.builtCount(), 0u);
     // hills: the kind changes, a new layout is drawn

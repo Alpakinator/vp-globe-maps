@@ -3,6 +3,7 @@
 #include "c5r/forest/placement.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -451,6 +452,7 @@ Status buildPlot(const heightfield::HeightGrid& g, const ForestParams& params, c
     PlotBlocks b;
     b.blocks = n / kTreesPerBlock;
     b.instances.resize(n);
+    b.cut.assign(n, 0);
     b.cutGeneration = cut.generation();
     const bool hills = isHills(rec.kind);
     const float factor = hills ? kHillScale : 1.0f;
@@ -478,7 +480,7 @@ Status buildPlot(const heightfield::HeightGrid& g, const ForestParams& params, c
         in.z = z;
         in.scale = 0.0f;
         if (t.size == 0.0f) { ++b.counts.sizeZero; continue; }
-        if ((cut.bitsAt(wx, wy) & kCutTreeBits) != 0) { ++b.counts.cut; continue; }
+        if ((cut.bitsAt(wx, wy) & kCutTreeBits) != 0) { ++b.counts.cut; b.cut[i] = 1; continue; }
         if (water > z) { ++b.counts.water; continue; }
         if (opt.slopeRule) {
             const int32_t nc = std::isfinite(sx) && std::fabs(sx) < 1e9f ? static_cast<int32_t>(sx) : 0;
@@ -599,6 +601,18 @@ std::vector<PlotRecord> Placement::records() const
     return v;
 }
 
+// Whether a changed mask still cuts exactly the trees it cut when the blocks were built. The mask is the only thing of a
+// build that its generation stands for, so equal bits at every tree mean equal blocks.
+static bool sameCut(const PlotBlocks& b, const Layout& layout, const CutSource& cut)
+{
+    if (b.cut.size() != b.instances.size() || layout.size() < b.instances.size()) return false;
+    for (size_t i = 0; i < b.instances.size(); ++i) {
+        if (layout[i].size == 0.0f) continue;
+        if (((cut.bitsAt(b.instances[i].x, b.instances[i].y) & kCutTreeBits) != 0) != (b.cut[i] != 0)) return false;
+    }
+    return true;
+}
+
 Status Placement::blocks(const heightfield::HeightGrid& g, const CutSource& cut, int32_t x, int32_t y,
                          const PlotBlocks** out, const BuildOptions& opt)
 {
@@ -608,9 +622,13 @@ Status Placement::blocks(const heightfield::HeightGrid& g, const CutSource& cut,
     if (it == records_.end())
         return Status::fail(Err::NotFound, "placement: no record at " + std::to_string(x) + "," + std::to_string(y));
     Entry& e = it->second;
+    if (e.built && e.blocks.cutGeneration != cut.generation() && sameCut(e.blocks, layouts_[e.rec.layout], cut))
+        e.blocks.cutGeneration = cut.generation();   // the mask changed elsewhere: the blocks and their version stay
     if (!e.built || e.blocks.cutGeneration != cut.generation()) {
         PlotBlocks b;
         C5R_TRY(buildPlot(g, params_, layouts_[e.rec.layout], e.rec, cut, opt, b));
+        static std::atomic<uint64_t> builds{0};
+        b.version = ++builds;
         e.blocks = std::move(b);
         e.built = true;
     }
@@ -632,6 +650,12 @@ void Placement::invalidate(int32_t x, int32_t y)
     if (it == records_.end()) return;
     it->second.built = false;
     it->second.blocks = PlotBlocks();
+}
+
+uint64_t Placement::builtVersion(int32_t x, int32_t y) const
+{
+    auto it = records_.find(key(x, y));
+    return it == records_.end() || !it->second.built ? 0 : it->second.blocks.version;
 }
 
 size_t Placement::builtCount() const

@@ -1918,10 +1918,10 @@ bool CaseCutTapRebuild(std::string& why)
 	CHECK(s.ok() && before > 1000 && decals == st.builtNow && decals > 0, "frame with an empty cut: " + S(before) + " pixels");
 	std::vector<DecalChange> ch;
 	r.f->takeDecalChanges(ch);
-	// the same content again (generation 2, nothing cut): every built plot rebuilt, no decal changed
+	// the same content again (generation 2, nothing cut): no built plot built again, no decal changed
 	CHECK(p.good(2, 0x00), "image 2");
 	CHECK(r.f->poll(), "generation 2 was not taken");
-	CHECK(r.f->cutRebuilds == (int64_t)st.builtNow && r.f->shadowCount() == decals, "an unchanged grid changed the decals");
+	CHECK(r.f->cutRebuilds == 0 && r.f->shadowCount() == decals, "an unchanged grid changed the decals");
 	ch.clear();
 	CHECK(!r.f->takeDecalChanges(ch), "an unchanged grid made a decal change");
 	// every cell cut (bits 0-2): every built plot rebuilt with no drawn tree, its decal dropped
