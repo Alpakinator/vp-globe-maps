@@ -883,6 +883,8 @@ void LiveOptionsGlobe(bool globe)
 	InterlockedExchange(&g_liveForce, 1);
 }
 
+bool LiveOptionsOnGlobe() { return g_globe; }
+
 void LiveOptionsValues(Vp64Opt::Options* out, unsigned* revision)
 {
 	LiveLock lock;

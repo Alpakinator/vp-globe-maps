@@ -48,6 +48,7 @@
 #include "proxy_uidraw.h"
 #include "proxy_livereload.h"   // ticket 0586
 #include "proxy_live_apply.h"   // ticket 5731: ProxyLive::Refuse
+#include "proxy_options.h"      // globe maps: LiveOptionsOnGlobe
 #include "proxy_name_trim.h"    // ticket 5860
 namespace ProxyCombatHold  // proxy_combat_hold.cpp (ticket 4773, route S): its drop runs in the bridge's frame hook
 {
@@ -662,7 +663,8 @@ void OverlayFrame(int o)
 	UiBridge::OverlayOwnerIn in;
 	in.option = g.option;
 	in.ready = OverlayReady(o);
-	in.shown = s.shown;
+	// On a globe the server owns it from the load on, before the game can show it: nothing seen yet is hidden.
+	in.shown = s.shown < 0 && ProxyRtInt::LiveOptionsOnGlobe() ? 0 : s.shown;
 	in.events = s.events;
 	in.now = GetTickCount();
 	const UiBridge::OverlayOwnerSay say = g.owner.Step(in);
