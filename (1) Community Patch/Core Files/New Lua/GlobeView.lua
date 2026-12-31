@@ -46,6 +46,29 @@ local function TakeHighlights()
 			marked[meta] = meta.__call;
 			meta.__call = WithStandIns(meta.__call);
 		end
+		event = Map.GetGridSize() > 181 and type(events) == "table" and events.ClearHexHighlights;
+		meta = type(event) == "table" and Scripts.GetMetatable(event);
+		if meta and meta.__call and not marked[meta] then
+			marked[meta] = meta.__call;
+			meta.__call = ClearAll;
+		end
+	end
+end
+-- The engine clears all marks by writing over width x width places of its 32,768: on a map wider than 181 it writes on past
+-- them, and the game crashes. There the marks are cleared style by style, which stays within them.
+local function ClearAll(event)
+	for _, style in ipairs({ "", "AMRBorder", "BoostedResourcePlot", "BuyFill", "BuyOutline", "CityLimits", "CityOverlap", "Culture",
+		"EditorHexStyle1", "EditorHexStyle2", "EditorHexStyle3", "EnemyFill", "EnemyOutline", "FireRangeBorder", "GUHB",
+		"GroupBorder", "InfluenceBorder", "MovementRangeBorder", "OverlapFill", "OverlapOutline", "OwnedFill", "OwnedOutline",
+		"RPPCR", "RangedAttackPreview", "RoutePlannerCityConnection", "RoutePlannerExclude", "RoutePlannerInclude",
+		"SampleFilledHex", "SampleHexModel", "SampleStaticTexture", "SquadsBoxSelect", "SquadsGroupMovement", "SquadsHomeBase",
+		"SquadsHomeBaseInvalid", "SquadsHomeBasePlace", "SquadsHomeBaseRemove", "TempBorder", "TradeRoute", "VacantFill",
+		"VacantOutline", "ValidFireTargetBorder", "WorkedFill", "WorkedOutline",
+		"WorkerPlanAssigned", "WorkerPlanBlocked", "WorkerPlanBuilt", "WorkerPlanChanged", "WorkerPlanInProgress",
+		"WorkerPlanLocked", "WorkerPlanNotYet", "WorkerPlanPriority", "WorkerPlanQueuedHigh", "WorkerPlanQueuedLow",
+		"WorkerPlanRouteMain", "WorkerPlanRouteNoBuild", "WorkerPlanRoutePlan", "WorkerPlanRoutePriority", "WorkerPlanRouteShortcut",
+		"WorkerPlanRouteStrategic", "WorkerPlanSelected" }) do
+		Events.ClearHexHighlightStyle(style);
 	end
 end
 TakeHighlights();
