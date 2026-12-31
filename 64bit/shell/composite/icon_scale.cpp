@@ -528,6 +528,8 @@ const char kSmooth[] =
 	"    float2 from = at - h, to = at + h;\n"
 	"    from = abs(from - round(from)) < 0.002 ? round(from) : from;\n"
 	"    to = abs(to - round(to)) < 0.002 ? round(to) : to;\n"
+	// the stretched middle of a grid may cover next to nothing of its picture, right between two texels
+	"    to = max(to, from + 0.001);\n"
 	"    const float2 lo = floor(part.xy * size + 0.01), hi = max(lo, ceil(part.zw * size - 0.01) - 1.0);\n"
 	"    const float2 first = floor(from), last = min(ceil(to) - 1.0, first + 8.0);\n"
 	"    float4 plain = 0;\n"
