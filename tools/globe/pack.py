@@ -51,7 +51,8 @@ def main():
     for path, vfs in (('Core Files/New Lua/GlobeView.lua', 0), ('Core Files/New Lua/GlobeCamera.lua', 0), ('Core Files/New Lua/GlobeCamera.xml', 0), ('Assets/UI/DC45_GlobeCamera.dds', 1),
                       ('Core Files/New Lua/MinimapShape.lua', 0), ('Core Files/New Lua/MinimapShape.xml', 0),
                       ('Core Files/Overrides/Includes/GlobeMaps.lua', 1), ('Core Files/Overrides/Includes/MapGenerator.lua', 1),
-                      ('Core Files/Overrides/SetCivNames.lua', 1), ('Core Files/New Lua/WorldShape.lua', 1), ('Core Files/New Lua/WorldShape.xml', 1)):
+                      ('Core Files/Overrides/SetCivNames.lua', 1), ('Core Files/New Lua/WorldShape.lua', 1), ('Core Files/New Lua/WorldShape.xml', 1),
+                      ('Core Files/New Lua/WorldShapeScript.lua', 1), ('Core Files/New Lua/WorldShapeScript.xml', 1)):
         name = 'Lua/' + Path(path).name
         (out / 'Lua').mkdir(exist_ok=True)
         if name.endswith('.dds'):  # an uncompressed picture shorter than its header says: the game draws other memory for the rest (a button's hover)

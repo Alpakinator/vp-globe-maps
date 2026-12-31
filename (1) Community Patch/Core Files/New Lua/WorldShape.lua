@@ -10,59 +10,15 @@ local g_pullDown, g_fixed, g_label;	-- the choice this screen shows, the words i
 local g_scripts = {};	-- file name -> what a map script says of its map, see ReadScript
 local g_shown;
 
--- The makers of land, terrain and start places. They are for a running game, and no script needs them to tell its
--- grid, so here they are left out; scripts change functions in the tables they make, so those are there.
-local GAME_FILES, GAME_TABLES = {}, { "MultilayeredFractal", "FractalWorld", "TerrainGenerator", "FeatureGenerator", "AssignStartingPlots" };
--- a table in which every name is a function or another such table
-local ANYTHING = {};
-setmetatable(ANYTHING, { __index = function() return ANYTHING; end, __call = function() return ANYTHING; end });
-for _, name in ipairs({ "mapgenerator", "fractalworld", "multilayeredfractal", "terraingenerator", "featuregenerator", "islandmaker", "assignstartingplots", "mapmakerutilities", "naturalwondersmethods", "vpui_core", "cpk.lua", "cpk" }) do GAME_FILES[name] = true; end
-
-local SCREEN = debug.getfenv(function() end);	-- the globals of this screen; the front end has no _G and no getfenv
-
--- Runs a function of a map script with the script's own globals, and then puts this screen's back: whatever the function
--- made or changed goes to the script's. Returns what pcall does.
-local function Inside(globals, action, ...)
-	local before = {};
-	for name, value in pairs(SCREEN) do before[name] = value; end
-	for name, value in pairs(globals) do SCREEN[name] = value; end
-	local ok, result = pcall(action, ...);
-	for name, value in pairs(SCREEN) do
-		if before[name] ~= value then globals[name] = value; end
-	end
-	for name in pairs(globals) do SCREEN[name] = before[name]; end
-	return ok, result;
-end
-
--- Runs a map script's file, not the script: only its functions get defined, away from this screen's own. Returns its
--- globals, with GetMapInitData if it has one (else the game takes the size's own grid, wrapping from east to west), or
--- nil if the file cannot be read here.
+-- A map script is read in a screen of its own (WorldShapeScript.lua), so what it defines stays out of this one. Returns
+-- what that screen found, or nil if the file cannot be read here.
 local function ReadScript(file)
-	local own = { rolled = false };
-	local defaults = {};
-	for row in DB.Query("select OptionID, DefaultValue from MapScriptOptions where FileName = ?", file) do
-		defaults[tonumber(row.OptionID)] = row.DefaultValue;
-	end
-	local map = setmetatable({}, { __index = function() return function() return 0; end; end });
-	map.GetCustomOption = function(id)
-		local value = PreGame.GetMapOption(id);
-		if value ~= nil and value ~= -1 then return value; end
-		return defaults[id];
-	end
-	map.Rand = function() own.rolled = true; return 0; end
-	local include = include;
-	local globals = { Map = map, CPK = ANYTHING };
-	globals.GameInfoTypes = setmetatable({}, { __index = function(_, name) local size = GameInfo.Worlds[name]; return size and size.ID or -1; end });
-	globals.VP = setmetatable({ GameInfoTypes = globals.GameInfoTypes, GameInfoCache = GameInfo }, getmetatable(ANYTHING));
-	globals.include = function(name)
-		if not GAME_FILES[string.lower(Path.GetFileNameWithoutExtension(name))] then return include(name); end
-	end
-	for _, name in ipairs(GAME_TABLES) do globals[name] = {}; end
-	-- include takes a pattern and the first file whose path has it, so it gets the whole path
-	local ok = Inside(globals, include, (string.gsub(string.gsub(file, "/", "\\"), "%W", "%%%0")));
-	if not (ok and globals.GetMapScriptInfo) then return nil; end	-- every map script has this one
-	own.globals = globals;
-	return own;
+	local found;
+	local function Ask(take) take(file, function(script) found = script; end); end
+	LuaEvents.WorldShapeScript.Add(Ask);
+	ContextPtr:LoadNewContext("WorldShapeScript");
+	LuaEvents.WorldShapeScript.Remove(Ask);
+	return found;
 end
 
 -- What the map chosen now can be: { can = may it be a globe, tiles = tiles when flat, globe = tiles of the globe,
@@ -80,8 +36,8 @@ local function Look()
 	local size = GameInfo.Worlds[PreGame.GetWorldSize()] or GameInfo.Worlds[0];
 	local w, h, flat = size.GridWidth, size.GridHeight, false;
 	script.rolled = false;
-	if script.globals.GetMapInitData then
-		local ok, data = Inside(script.globals, script.globals.GetMapInitData, size.ID);
+	if script.init then
+		local ok, data = script.init(size.ID);
 		if not ok then return { can = true, maybe = true }; end
 		if type(data) == "table" then
 			flat = not data.WrapX;

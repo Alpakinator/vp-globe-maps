@@ -33,20 +33,18 @@ local function WithStandIns(call)
 	end
 end
 
+-- What the game's debug library would be for; the 64-bit patch brings it, as players have that library switched off.
+local Scripts = VP64Globe;
+
 local function TakeHighlights()
-	if not debug or not debug.getregistry then return; end
-	local seen = {};
-	for _, value in pairs(debug.getregistry()) do
-		local env = type(value) == "function" and debug.getfenv(value);
-		if type(env) == "table" and not seen[env] then
-			seen[env] = true;
-			local events = env.Events;
-			local event = type(events) == "table" and events.SerialEventHexHighlight;
-			local meta = type(event) == "table" and debug.getmetatable(event);
-			if meta and meta.__call and not marked[meta] then
-				marked[meta] = meta.__call;
-				meta.__call = WithStandIns(meta.__call);
-			end
+	if not Scripts then return; end
+	for _, env in ipairs(Scripts.GetScripts()) do
+		local events = env.Events;
+		local event = type(events) == "table" and events.SerialEventHexHighlight;
+		local meta = type(event) == "table" and Scripts.GetMetatable(event);
+		if meta and meta.__call and not marked[meta] then
+			marked[meta] = meta.__call;
+			meta.__call = WithStandIns(meta.__call);
 		end
 	end
 end
@@ -79,22 +77,21 @@ local function PlotsInView(cam, plots)
 end
 
 local function TakeCameraView()
-	for _, value in pairs(debug.getregistry()) do
-		local env = type(value) == "function" and debug.getfenv(value);
-		if type(env) == "table" and env.CountViewportPlots then
+	for _, env in ipairs(Scripts.GetScripts()) do
+		if env.CountViewportPlots then
 			local timer = env.ContextPtr[env.CPK.Util.Timer.Symbol];
 			for _, task in pairs(timer and timer.entries or {}) do
 				local place = {};
 				for i = 1, 60 do
-					local name = debug.getupvalue(task.callback, i);
+					local name = Scripts.GetUpvalue(task.callback, i);
 					if not name then break; end
 					place[name] = i;
 				end
 				if place.update_3d_view and place.should_update then
-					debug.setupvalue(task.callback, place.update_3d_view, PlotsInView);
-					debug.setupvalue(task.callback, place.should_update, true);
+					Scripts.SetUpvalue(task.callback, place.update_3d_view, PlotsInView);
+					Scripts.SetUpvalue(task.callback, place.should_update, true);
 					Events.CameraViewChanged.Add(function()
-						debug.setupvalue(task.callback, place.should_update, true);
+						Scripts.SetUpvalue(task.callback, place.should_update, true);
 					end);
 					return true;
 				end
@@ -105,7 +102,7 @@ local function TakeCameraView()
 end
 
 -- its timer starts some time after the scripts are loaded, later than LoadScreenClose
-if Map.GetGlobePlotsInView and debug and debug.getregistry then
+if Map.GetGlobePlotsInView and Scripts then
 	local wait, tries = 0, 0;
 	ContextPtr:SetUpdate(function(seconds)
 		wait = wait + seconds;
