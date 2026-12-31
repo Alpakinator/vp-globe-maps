@@ -2481,6 +2481,82 @@ void AddSetupTable(lua_State* L)
 	lua_setfield(L, LUA_GLOBALSINDEX, "VP64Setup");
 }
 
+// Globe maps: the global table VP64Globe, for GlobeView.lua and WorldShape.lua. These scripts reach into other scripts of the
+// screen (their marks on the map, the list of plots in view), and need what the Lua debug library has for that. The game has
+// that library only with EnableLuaDebugLibrary = 1 in config.ini; the default is 0. Plain C functions: a Lua error longjmps.
+int GlobeGetGlobals(lua_State* L)  // VP64Globe.GetGlobals(): the globals of the script that asks
+{
+	lua_pushvalue(L, LUA_GLOBALSINDEX);
+	return 1;
+}
+int GlobeGetScripts(lua_State* L)  // VP64Globe.GetScripts(): the globals of every script that left a function with the game
+{
+	lua_settop(L, 0);
+	lua_newtable(L);  // 1: the answer
+	lua_newtable(L);  // 2: the ones already in it
+	int count = 0;
+	lua_pushnil(L);
+	while (lua_next(L, LUA_REGISTRYINDEX))
+	{
+		if (lua_isfunction(L, -1))
+		{
+			lua_getfenv(L, -1);
+			lua_pushvalue(L, -1);
+			lua_rawget(L, 2);
+			const bool isNew = lua_isnil(L, -1) && lua_istable(L, -2);
+			lua_pop(L, 1);
+			if (isNew)
+			{
+				lua_pushvalue(L, -1);
+				lua_pushboolean(L, 1);
+				lua_rawset(L, 2);
+				lua_pushvalue(L, -1);
+				lua_rawseti(L, 1, ++count);
+			}
+			lua_pop(L, 1);
+		}
+		lua_pop(L, 1);
+	}
+	lua_settop(L, 1);
+	return 1;
+}
+int GlobeGetMetatable(lua_State* L)  // VP64Globe.GetMetatable(value): the table itself, or nil
+{
+	luaL_checkany(L, 1);
+	if (!lua_getmetatable(L, 1)) lua_pushnil(L);
+	return 1;
+}
+int GlobeGetUpvalue(lua_State* L)  // VP64Globe.GetUpvalue(function, i): its name, or nil past the last
+{
+	luaL_checktype(L, 1, LUA_TFUNCTION);
+	const char* name = lua_getupvalue(L, 1, (int)luaL_checkinteger(L, 2));
+	lua_pushstring(L, name);  // nil for NULL
+	return 1;
+}
+int GlobeSetUpvalue(lua_State* L)  // VP64Globe.SetUpvalue(function, i, value)
+{
+	luaL_checktype(L, 1, LUA_TFUNCTION);
+	luaL_checkany(L, 3);
+	lua_settop(L, 3);
+	lua_setupvalue(L, 1, (int)luaL_checkinteger(L, 2));
+	return 0;
+}
+void AddGlobeTable(lua_State* L)
+{
+	lua_createtable(L, 0, 5);
+	lua_pushcfunction(L, GlobeGetGlobals);
+	lua_setfield(L, -2, "GetGlobals");
+	lua_pushcfunction(L, GlobeGetScripts);
+	lua_setfield(L, -2, "GetScripts");
+	lua_pushcfunction(L, GlobeGetMetatable);
+	lua_setfield(L, -2, "GetMetatable");
+	lua_pushcfunction(L, GlobeGetUpvalue);
+	lua_setfield(L, -2, "GetUpvalue");
+	lua_pushcfunction(L, GlobeSetUpvalue);
+	lua_setfield(L, -2, "SetUpvalue");
+	lua_setfield(L, LUA_GLOBALSINDEX, "VP64Globe");
+}
+
 // Replaces the functions of the Exe table the DLL registered in L (nothing when there is none): upstream's 11 names.
 void ReplaceExeTable(lua_State* L)
 {
@@ -2692,6 +2768,7 @@ void ProxyHook_ICvScriptSystemUtility1_RegisterScriptLibraries(Proxy_ICvScriptSy
 			InterlockedExchange(&g_exeUiThread, (LONG)GetCurrentThreadId());
 		ReplaceExeTable(L);
 		AddSetupTable(L);  // ticket 5436
+		AddGlobeTable(L);
 	}
 	// Issue 0178: the Lua bridge reads its switches here and learns the main thread (vpproxy.ini ui_bridge=1; nothing
 	// otherwise); it installs later, from FuncThunk, into the in-game context (proxy_ui_bridge.h).
