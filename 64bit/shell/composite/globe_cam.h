@@ -12,6 +12,7 @@
 #include <stdint.h>
 
 #include "../common/globe_angle.h"
+#include "../common/globe_known.h"
 
 struct GlobeCamEnv
 {
@@ -25,6 +26,7 @@ struct GlobeCamEnv
 	GlobeAngles angles;              // how steeply the camera looks down, by zoom
 	double slope;                    // a fixed angle in place of those (a setting for tests), 0 none
 	volatile uint32_t* look;         // gets the angle and zoom of this frame (GlobeLook_Pack)
+	const GlobeKnown* known;         // what the player knows of the globe: the middle of the view stays near it
 	void (*log)(const char* fmt, ...);
 	void (*projected)(const float* v, const float* out);   // hears of every place the EXE has projected, and where to
 };

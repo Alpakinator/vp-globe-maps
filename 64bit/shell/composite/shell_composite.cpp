@@ -1597,6 +1597,35 @@ static inline bool LsRows() { return g_lsOn && g_cfg.lockstepProbe; }
 static volatile LONG g_lkWant;           // the render thread's verdict at its last Present: publish at UpdateViews
 static void SafeLkPublishAtUv();         // below (lockstep section)
 
+// Globe maps: the part of the globe the player knows, as the server last wrote it (VPShellGlobeKnown).
+static const GlobeKnown* GlobeKnownNow(int n)
+{
+	static GlobeKnown s_known;
+	static uint32_t s_seq, s_what;
+	const VPShellGlobeKnown* const b = VPSHELL_GLOBEKNOWN(g_hdr);
+	for (int tries = 0; tries < 3 && n; ++tries)
+	{
+		const uint32_t seq = b->seq;
+		if (seq == s_seq) break;
+		if (seq & 1) continue;                          // being written: last frame's still stands
+		VPShellGlobeKnown c;
+		MemoryBarrier();
+		memcpy(&c, (const void*)b, sizeof(c));
+		MemoryBarrier();
+		if (b->seq != seq) continue;
+		s_seq = seq;
+		s_what = c.what;
+		s_known.state = (int)(c.what >> 16 & 255);
+		s_known.wide = (c.what >> 24 & 1) != 0;
+		if (s_known.wide) memcpy(s_known.land, c.land, sizeof(s_known.land));
+		else
+			for (int i = 0; i < GLOBE_KNOWN_SIDES; ++i)
+				s_known.side[i] = GlobeNet::vec(c.side[i][0] / 32767.0, c.side[i][1] / 32767.0, c.side[i][2] / 32767.0);
+	}
+	static const GlobeKnown s_nothing = GlobeKnown();
+	return (int)(s_what & 0xFFFF) == n ? &s_known : &s_nothing;   // another map's counts for nothing
+}
+
 // Globe maps: the camera moved on the sphere (globe_cam.h), after the EXE wrote its views and before it uses them.
 static void GlobeOnViews()
 {
@@ -1615,7 +1644,7 @@ static void GlobeOnViews()
 		if (n && !GlobeCam_Install(g_exeBase, Log)) { s_dead = true; return; }
 		GlobeCamEnv e = { gvs, (float*)CamA(VPCAM_VA_VIEW), (const float*)CamA(VPCAM_VA_PROJ), (const float*)(grid + VPCAM_GRID_SX),
 			CamRd<uint32_t>(grid + VPCAM_GRID_SAMPLES_X), CamRd<uint32_t>(grid + VPCAM_GRID_SAMPLES_Y), n, (globe & VPSHELL_GLOBE_FAR) != 0,
-			GlobeAngles_Unpack(g_hdr->globeAngles), g_cfg.globeSlope, &g_hdr->globeLook, Log, IconScale_OnProject };
+			GlobeAngles_Unpack(g_hdr->globeAngles), g_cfg.globeSlope, &g_hdr->globeLook, GlobeKnownNow(n), Log, IconScale_OnProject };
 		// Near the net's edge the EXE has copies of its view, one map width to a side. They move with the view, or the
 		// camera is refused as inconsistent and the world's picture stands still while the camera moves there.
 		const uint32_t views = CamRd<uint32_t>(CamA(VPCAM_VA_NUMVIEWS));

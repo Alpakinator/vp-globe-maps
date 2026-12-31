@@ -852,6 +852,7 @@ public:
 	// or the later begin place); joinFrameJobs() joins whatever is still forked (the host after DrawFrame on every path,
 	// R3; releaseDevice, setUnits and the destructor too). Nothing to do without a unit scene.
 	void globeFrame(const SceneFrame& f);
+	void globeKnown(int n, bool far_);
 	bool stitchGlobe();
 	bool m_globeStitched = false;   // globe maps: this frame's globe, before anything is culled
 	void forkFrameJobs(const SceneFrame& f);

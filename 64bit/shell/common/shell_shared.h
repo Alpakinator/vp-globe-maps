@@ -185,6 +185,27 @@ static inline bool VPCamNoWorld(uint32_t status, bool hookOn, bool hookOnAtPrev,
 // Camera block of a mapped section.
 #define VPSHELL_CAMERA(hdrPtr) ((VPShellCamera*)((char*)(hdrPtr) + VPSHELL_CAMERA_OFFSET))
 
+// Globe maps: the part of the globe the active player knows (globe_known.h), for the camera's limit. The server writes it when
+// it changes, under the seqlock `seq` (odd while writing, 0 = never written). In unused, zero-filled bytes after the camera
+// block, so VPSHELL_VERSION stays.
+#define VPSHELL_GLOBEKNOWN_OFFSET 1736u
+struct VPShellGlobeKnown
+{
+	volatile uint32_t seq;
+	uint32_t what;                 // the globe's N, the GlobeKnownState << 16, wide << 24
+	union
+	{
+		int16_t side[32][3];       // GlobeKnown::side, each number times 32767
+		uint8_t land[288];         // with wide: GlobeKnown::land
+	};
+};
+#define VPSHELL_GLOBEKNOWN(hdrPtr) ((VPShellGlobeKnown*)((char*)(hdrPtr) + VPSHELL_GLOBEKNOWN_OFFSET))
+#ifdef __cplusplus
+static_assert(sizeof(VPShellGlobeKnown) == 296, "layout");
+static_assert(VPSHELL_CAMERA_OFFSET + sizeof(VPShellCamera) <= VPSHELL_GLOBEKNOWN_OFFSET, "camera block overlaps the globe's known part");
+static_assert(VPSHELL_GLOBEKNOWN_OFFSET + sizeof(VPShellGlobeKnown) <= VPSHELL_TAP_OFFSET, "the globe's known part overlaps the tap block");
+#endif
+
 // =====================================================================================================================
 // Version 3 (epic 3200, the terrain surface; layout committed by the team lead before the workers start). Block owners
 // inside this file: VPShellTap and VPShellDepth = issue 3203/3208 (W2), VPShellBakeTap and the manifest = issue 3204
@@ -952,7 +973,8 @@ struct VPShellMinimapLive   // in the main section at VPSHELL_MMLIVE_OFFSET
 	volatile uint32_t pulseWaits;   // pulses given after kMmPulseWaitFrames without the server's picture of that boxGen
 	volatile uint32_t rePulses;     // pulses extended because the box changed again inside the pulse frame
 	volatile uint32_t liveLosses;   // LIVE -> not LIVE while the bit was cleared (the bit set back)
-	uint32_t reservedP[3];
+	uint32_t ownBox;                // 1: the EXE has no box of this map for the active slot; the server finds it from the plots
+	uint32_t reservedP[2];
 	// ---- server, seqlock seqS (offset 96) ----
 	volatile uint32_t seqS;
 	uint32_t serverPid;

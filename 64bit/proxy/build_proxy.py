@@ -99,6 +99,17 @@ LLVM_BIN = Path(tc.CLANG).parent
 LLVM_LIB = LLVM_BIN / 'llvm-lib.exe'
 READOBJ = LLVM_BIN / 'llvm-readobj.exe'
 SDK_MT = Path(r'C:\Program Files\Microsoft SDKs\Windows\v6.0A\bin\mt.exe')
+# Linux cross build (2026-11-27): Linux LLVM tools; the manifest goes in as an llvm-rc resource (step 5).
+LINUX = tc.LINUX
+if LINUX:
+    LLVM_LIB = LLVM_BIN / 'llvm-lib'
+    READOBJ = Path('/usr/bin/llvm-readobj')
+    SDK_MT = Path.home() / '.local/share/civ5vp-installer/toolchain-cache/winsdk-7.0/Program Files/Microsoft SDKs/Windows/v7.0/Bin/mt.exe'
+    WINEPREFIX = os.environ.get('VP_WINEPREFIX', str(Path.home() / '.cache/vp64-linux/wineprefix'))  # own prefix, own wineserver: never a game's
+
+
+def wine_path(p):
+    return 'Z:' + str(Path(p).resolve()).replace('/', '\\')
 VPIPC_DEFS = ['WIN32_LEAN_AND_MEAN', 'NOMINMAX', '_WIN32_WINNT=0x0601', '_CRT_SECURE_NO_WARNINGS']
 DLL_NAME = 'CvGameCore_Expansion2.dll'
 # Imports the proxy may have: the CRT (msvcr90 and msvcp90, the VC9 STL: both in the Microsoft.VC90.CRT assembly the
@@ -578,6 +589,10 @@ def full_purity_test(src, info, dll, out, skip):
 
 
 def capture_env(bat):
+    if LINUX:
+        e = tc.linux_toolchain.env()
+        e.update(tc._VC9_ENV)
+        return e
     cp = subprocess.run('cmd /d /s /c ""%s" >NUL && set"' % bat, capture_output=True, text=True, errors='replace')
     env = {}
     for line in cp.stdout.splitlines():
@@ -590,6 +605,9 @@ def capture_env(bat):
 
 
 def run(cmd, env, cwd=None):
+    if LINUX and cmd and str(cmd[0]) == tc.CLANG and env.get('INCLUDE') == tc._VC9_ENV['INCLUDE']:
+        # Linux: clang-cl finds no VC9 to take its version from (vsvars32 on Windows); name it, MSVC 15.00
+        cmd = [cmd[0], '-fms-compatibility-version=15.00'] + list(cmd[1:])
     cp = subprocess.run(cmd, capture_output=True, text=True, errors='replace', env=env, cwd=cwd)
     out = '\n'.join(l for l in (cp.stdout + cp.stderr).splitlines()
                     if l.strip() and 'vswhere.exe' not in l and l.strip() != 'operable program or batch file.')
@@ -911,14 +929,25 @@ def main():
         mtext = manifest.read_text(errors='replace')
         if 'Microsoft.VC90.CRT' not in mtext:
             raise BuildError('the manifest has no Microsoft.VC90.CRT dependency:\n' + mtext)
-        if not SDK_MT.exists():
+        if not LINUX and not SDK_MT.exists():
             raise BuildError('SDK v6.0A mt.exe not found at %s' % SDK_MT)
-        rc, o = run([str(SDK_MT), '-nologo', '-manifest', str(manifest), '-outputresource:%s;#2' % dll], env)
+        if LINUX:
+            # The SDK 7.0 mt.exe faults under Wine. The same resource another way: the linker's manifest as an RT_MANIFEST
+            # (type 24) resource with id 2, compiled by llvm-rc, and the link run again with it.
+            rcf = obj / 'proxy_manifest.rc'
+            rcf.write_text('2 24 "%s"\n' % manifest.name, encoding='ascii')
+            rc, o = run([str(LLVM_BIN / 'llvm-rc'), '/nologo', '/fo', 'proxy_manifest.res', rcf.name], env,
+                        cwd=str(obj))
+            if rc == 0:
+                rc, o = run(largs + [lp(obj / 'proxy_manifest.res')], env, cwd=str(obj))
+        else:
+            rc, o = run([str(SDK_MT), '-nologo', '-manifest', str(manifest), '-outputresource:%s;#2' % dll], env)
         if rc:
             LOG.append(o)
-            raise BuildError('mt.exe exited %d: %s' % (rc, o[-2000:]))
+            raise BuildError('%s exited %d: %s' % ('llvm-rc/lld-link' if LINUX else 'mt.exe', rc, o[-2000:]))
         dep = re.search(r"name='Microsoft\.VC90\.CRT' version='([^']+)'", mtext)
-        log('[manifest] embedded as resource id 2 with %s (Microsoft.VC90.CRT %s)' % (SDK_MT, dep.group(1) if dep else '?'))
+        log('[manifest] embedded as resource id 2 with %s (Microsoft.VC90.CRT %s)'
+            % ('llvm-rc and a second link' if LINUX else SDK_MT, dep.group(1) if dep else '?'))
 
         # 5b. helper (issue 3520): the error popup vp64helper.exe, shipped beside the DLL
         helper = build_helper(env, obj, bin_, opt, repro, a.config)

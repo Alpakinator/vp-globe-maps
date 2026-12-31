@@ -1,5 +1,5 @@
-Globe Maps for Civilization V with Vox Populi
-=============================================
+Globe for VP: a globe map for Civilization V with Vox Populi
+============================================================
 
 By Alpakinator. Version {VERSION}, made from commit {HEAD} on {DATE}.
 

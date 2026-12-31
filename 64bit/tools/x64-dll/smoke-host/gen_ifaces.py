@@ -190,7 +190,7 @@ def generate(src: Path) -> str:
         methods = []
         typedefs = {}
         for header, cls in chain:
-            path = src / header
+            path = src / header.replace('\\', '/')   # Linux cross build: the names are Windows-style
             if path not in cache:
                 cache[path] = strip_comments(path.read_text(encoding='latin-1'))
             for st in statements(class_body(cache[path], cls)):
