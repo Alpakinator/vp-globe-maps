@@ -31,7 +31,9 @@
 
 namespace GlobeNet
 {
-	enum { MARGIN = 3, MIN_N = 4, MAX_N = 45 };
+	// The engine keeps rivers and other things of the map in tables with room for 200 columns; those past it would be
+	// drawn in the row above. N = 40 has exactly 200.
+	enum { MARGIN = 3, MIN_N = 4, MAX_N = 40 };
 
 	inline int width(int N) { return 5 * N; }
 	inline int height(int N) { return 3 * N + 1 + 2 * MARGIN; }

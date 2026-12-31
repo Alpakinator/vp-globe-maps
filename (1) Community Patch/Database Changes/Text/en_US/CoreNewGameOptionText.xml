@@ -32,11 +32,8 @@
 		<Row Tag="TXT_KEY_WORLD_SHAPE_GIANT">
 			<Text>Giant</Text>
 		</Row>
-		<Row Tag="TXT_KEY_WORLD_SHAPE_LARGEST">
-			<Text>Largest</Text>
-		</Row>
 		<Row Tag="TXT_KEY_WORLD_SHAPE_BIG_HELP">
-			<Text>Giant and Largest: globes of a size of their own, whatever the map size says. The number of players still follows the map size. They need a strong graphics card and much memory, and turns take long.</Text>
+			<Text>Giant: the largest globe there is, whatever the map size says. The number of players still follows the map size. It needs a strong graphics card and much memory, and turns take long.</Text>
 		</Row>
 		<Row Tag="TXT_KEY_WORLD_SHAPE_MAYBE">
 			<Text>Globe: a round world of hexes and twelve pentagons. It is used if the map wraps from east to west; other maps stay flat.</Text>

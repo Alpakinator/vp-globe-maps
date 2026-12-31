@@ -36,7 +36,7 @@ public:
 		CHART_RADIUS = 12,
 		CHART_SIZE = 1 + 3 * CHART_RADIUS * (CHART_RADIUS + 1), // cells of a hexagon of that radius: 469
 		MIN_N = GlobeNet::MIN_N,
-		MAX_N = GlobeNet::MAX_N,  // 20,252 cells: the game has room for 32,768 plots, and this net takes 31,950
+		MAX_N = GlobeNet::MAX_N,  // 16,002 cells
 	};
 
 	CvGlobeTopology();

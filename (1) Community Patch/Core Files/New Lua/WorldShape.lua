@@ -5,7 +5,7 @@ include("GlobeMaps");
 
 local OPTION = "GAMEOPTION_GLOBE";
 -- The option's values: 0 flat, 1 a globe of the map's size, more a globe of that size whatever the map's: 10 n^2 + 2 tiles.
-local BIG = { { 40, "TXT_KEY_WORLD_SHAPE_GIANT" }, { 45, "TXT_KEY_WORLD_SHAPE_LARGEST" } };
+local BIG = { { 40, "TXT_KEY_WORLD_SHAPE_GIANT" } };
 local g_pullDown, g_fixed, g_label;	-- the choice this screen shows, the words in its place for a map that has none, its name
 local g_scripts = {};	-- file name -> what a map script says of its map, see ReadScript
 local g_shown;
