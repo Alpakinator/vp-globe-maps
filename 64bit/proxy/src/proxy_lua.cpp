@@ -32,6 +32,7 @@
 #include "vp64_options.h"  // ticket 5242: [Performance] PlotYieldsOneCrossing
 #include "proxy_live_apply.h"  // ticket 5670: ProxyLiveEntry::LuaSweep
 #include "proxy_name_trim.h"  // ticket 5860
+#include "proxy_options.h"  // globe maps: LiveOptionsGlobe
 // Issue 3518: the Lua 5.1 C API is included here, not taken from the DLL's precompiled header. Lua/CvLuaSupport.h
 // included <lua.h>, <lualib.h> and <lauxlib.h> up to Release-5.4.8; on upstream master it no longer does.
 extern "C" {
@@ -2541,9 +2542,16 @@ int GlobeSetUpvalue(lua_State* L)  // VP64Globe.SetUpvalue(function, i, value)
 	lua_setupvalue(L, 1, (int)luaL_checkinteger(L, 2));
 	return 0;
 }
+int GlobeSetShown(lua_State* L)  // VP64Globe.SetShown(isGlobe): the map of this game is a globe, or it is flat
+{
+	ProxyRtInt::LiveOptionsGlobe(lua_toboolean(L, 1) != 0);
+	return 0;
+}
 void AddGlobeTable(lua_State* L)
 {
-	lua_createtable(L, 0, 5);
+	lua_createtable(L, 0, 6);
+	lua_pushcfunction(L, GlobeSetShown);
+	lua_setfield(L, -2, "SetShown");
 	lua_pushcfunction(L, GlobeGetGlobals);
 	lua_setfield(L, -2, "GetGlobals");
 	lua_pushcfunction(L, GlobeGetScripts);
