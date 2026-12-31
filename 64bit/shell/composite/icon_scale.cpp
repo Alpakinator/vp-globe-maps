@@ -34,8 +34,10 @@ const uint32_t PULL_OPEN = 0x400000;       // while it is, the UI draws it itsel
 const int PULL_PLACE = 0x494;
 const int UI_MOUSE = 0x654, UI_LIST = 0x6F0;
 const int LIST_BASE = 0x24, LIST_USED = 0x40, BATCH_BASE = 0x134, BATCH_USED = 0x138;    // the constants of what is drawn
-const uint32_t TEXT_CONSTANTS = 0x90;
-const float TEXT_MARK = 7351.0f;           // beside the scale in a text's constants
+// the constants of a text, an image and a grid, and a place in each that no program of the EXE reads
+const uint32_t TEXT_CONSTANTS = 0x90, IMAGE_CONSTANTS = 0xF0, GRID_CONSTANTS = 0x160;
+const int TEXT_FREE = 0x04, IMAGE_FREE = 0x58, GRID_FREE = 0x148;
+const float MARK = 7351.0f;                // there: this one is drawn at another size than its own
 
 enum Kind { ANCHOR, LABEL, GRID, RAW, LINE, PULLDOWN, CONTAINER, KINDS };
 const uint32_t kType[KINDS] = { 0x12, 0x03, 0x0A, 0x0E, 0x19, 0x17, 0x08 };
@@ -49,7 +51,8 @@ typedef bool(__fastcall* InputFn)(char* o, void*, uint32_t msg, uint32_t wp, uin
 
 DWORD* s_slot[KINDS][SLOTS];
 DWORD s_own[KINDS][SLOTS];
-DWORD *s_imageSlot[4], s_imageOwn[4];      // the drawable: batch, list, and both with a clip
+const int IMAGES = 6;                      // the drawable: batch, list, both with a clip, both in the world
+DWORD *s_imageSlot[IMAGES], s_imageOwn[IMAGES];
 const DWORD* s_anchor;                     // the anchors' table
 char** s_ui;                               // the EXE's variable that points to its UI manager
 bool s_installed, s_dead;
@@ -59,7 +62,7 @@ bool s_globe;
 void (*s_log)(const char* fmt, ...);
 uintptr_t s_base;
 
-struct Frame { bool on; float s, x, y; };  // everything is scaled by s around x, y
+struct Frame { bool on; float s, x, y, dx, dy; };  // everything is scaled by s around x, y and moved by dx, dy
 __declspec(thread) Frame t_f;
 
 template <class T> T& At(void* o, int offset) { return *reinterpret_cast<T*>((char*)o + offset); }
@@ -67,13 +70,20 @@ template <class T> T& At(void* o, int offset) { return *reinterpret_cast<T*>((ch
 struct Scope
 {
 	Frame was;
-	Scope(bool on, float s = 1, float x = 0, float y = 0) : was(t_f) { t_f.on = on; t_f.s = s; t_f.x = x; t_f.y = y; }
+	Scope(bool on, float s = 1, float x = 0, float y = 0, float dx = 0, float dy = 0) : was(t_f) { const Frame f = { on, s, x, y, dx, dy }; t_f = f; }
 	~Scope() { t_f = was; }
 };
 
+// where a place is drawn: i = 0 across, 1 down
+float Moved(const Frame& f, int i, float at)
+{
+	const float c = i ? f.y : f.x;
+	return c + (i ? f.dy : f.dx) + (at - c) * f.s;
+}
+float Whole(float v) { return floorf(v + 0.5f); }
 void Clip(const float* clip, float to[4])
 {
-	for (int i = 0; i < 4; ++i) { const float c = i & 1 ? t_f.y : t_f.x; to[i] = c + (clip[i] - c) * t_f.s; }
+	for (int i = 0; i < 4; ++i) to[i] = Moved(t_f, i & 1, clip[i]);
 }
 void Call(DWORD fn, int slot, char* o, void* to, const float* pos, const float* alpha, const float* w, const float* depth, const float* clip)
 {
@@ -81,38 +91,53 @@ void Call(DWORD fn, int slot, char* o, void* to, const float* pos, const float* 
 	else ((DrawFn)fn)(o, nullptr, to, pos, alpha, w, depth);
 }
 
-// a text's constants, from where they were to where they are
-struct TextMark
+// the constants a control hands over while it is drawn: from where they were to where they are
+struct Constants
 {
-	char* at; int base, used; uint32_t from;
-	TextMark(int slot, void* batch)
+	char* at; int base, used; uint32_t from, size;
+	Constants(bool list, void* batch, uint32_t each) : size(each)
 	{
-		const bool list = slot == DRAW_LIST || slot == CLIP_LIST;
 		at = list ? At<char*>(*s_ui, UI_LIST) : (char*)batch;
 		base = list ? LIST_BASE : BATCH_BASE;
 		used = list ? LIST_USED : BATCH_USED;
 		from = At<uint32_t>(at, used);
 	}
-	void Set(float s)
+	void Set(int offset, float value)
 	{
 		const uint32_t to = At<uint32_t>(at, used);
-		if (to < from || (to - from) % TEXT_CONSTANTS || to - from > 64 * TEXT_CONSTANTS) return;
-		for (uint32_t k = from; k < to; k += TEXT_CONSTANTS) { float* c = (float*)(At<char*>(at, base) + k); c[0] = s; c[1] = TEXT_MARK; }
+		if (to < from || (to - from) % size || to - from > 64 * size) return;
+		for (uint32_t k = from; k < to; k += size) *(float*)(At<char*>(at, base) + k + offset) = value;
+	}
+	// The memory may still hold an older mark. The first of them is the control's own, before those of what hangs on it: it
+	// begins with a number of the control.
+	void ClearFirst(int offset, int number, float value)
+	{
+		const uint32_t to = At<uint32_t>(at, used);
+		char* const c = At<char*>(at, base) + from;
+		if (to >= from + size && *(float*)(c + number) == value) *(float*)(c + offset) = 0;
 	}
 };
+bool IsList(int slot) { return slot == DRAW_LIST || slot == CLIP_LIST; }
 
 // ---- the wrapped functions -------------------------------------------------------------------------------------------
 
 void DrawLeaf(int kind, int slot, char* o, void* to, const float* pos, const float* alpha, const float* w, const float* depth, const float* clip)
 {
 	const DWORD own = s_own[kind][slot];
-	if (!t_f.on) { Call(own, slot, o, to, pos, alpha, w, depth, clip); return; }
+	if (!t_f.on)
+	{
+		if (kind != GRID || !s_on) { Call(own, slot, o, to, pos, alpha, w, depth, clip); return; }
+		Constants mine(IsList(slot), to, GRID_CONSTANTS);
+		Call(own, slot, o, to, pos, alpha, w, depth, clip);
+		mine.ClearFirst(GRID_FREE, 0, At<float>(o, GRID_PIECES + 4 * GRID_FLOATS / 2));
+		return;
+	}
 	const float s = t_f.s;
 	float p[2], cl[4];
 	for (int i = 0; i < 2; ++i)
 	{
-		const float c = i ? t_f.y : t_f.x, at = At<float>(o, CTL_POS + 4 * i);
-		p[i] = c + (pos[i] + at - c) * s - at;
+		const float at = At<float>(o, CTL_POS + 4 * i);
+		p[i] = Moved(t_f, i, pos[i] + at) - at;
 	}
 	if (clip) Clip(clip, cl);
 
@@ -123,15 +148,25 @@ void DrawLeaf(int kind, int slot, char* o, void* to, const float* pos, const flo
 	else if (kind == LINE) { field = LINE_ENDS; n = 4; }
 	float* const f = &At<float>(o, field);
 	for (int i = 0; i < n; ++i) { kept[i] = f[i]; f[i] *= s; }
+	if (kind == RAW) for (int i = 0; i < 2; ++i)
+	{
+		// One colour, often only two pixels thick, with hard edges: on whole pixels, counted from the anchor, or it would be
+		// thicker and thinner by turns on its way.
+		const float c = i ? t_f.y : t_f.x, at = At<float>(o, CTL_POS + 4 * i), from = pos[i] + at - c;
+		const float first = Whole(from * s), size = Whole((from + kept[i]) * s) - first;
+		p[i] = Whole(c + (i ? t_f.dy : t_f.dx)) + first - at;
+		f[i] = kept[i] > 0 && size < 1 ? 1 : size;
+	}
 
 	// what hangs on it is drawn after it, from the place it was given
 	void* const children = At<void*>(o, CTL_CHILDREN);
 	if (kind != LINE) At<void*>(o, CTL_CHILDREN) = nullptr;
-	if (kind == LABEL)
+	if (kind == LABEL || kind == GRID)
 	{
-		TextMark mark(slot, to);
+		Constants mark(IsList(slot), to, kind == LABEL ? TEXT_CONSTANTS : GRID_CONSTANTS);
 		Call(own, slot, o, to, p, alpha, w, depth, clip ? cl : nullptr);
-		mark.Set(s);
+		if (kind == LABEL) mark.Set(0, s);
+		mark.Set(kind == LABEL ? TEXT_FREE : GRID_FREE, MARK);
 	}
 	else Call(own, slot, o, to, p, alpha, w, depth, clip ? cl : nullptr);
 	for (int i = 0; i < n; ++i) f[i] = kept[i];
@@ -148,6 +183,16 @@ float ScaleOf(char* o)
 	for (int i = 0; i < 2; ++i) if (fabsf(At<float>(o, ANCHOR_SPOT + 4 + 4 * i) - At<float>(o, ANCHOR_SET + 4 * i)) > 1.0f) return 0;
 	return At<float>(o, ANCHOR_SPOT);
 }
+// Everything on an anchor, at scale s around the anchor's point. The EXE puts that point on a whole pixel, always the one
+// before the true place: things of another size than their own would hop from pixel to pixel for nothing, so they go to
+// the true place, over the first two percent of the change in size.
+struct AnchorScope : Scope
+{
+	static float Part(float s) { const float k = fabsf(1.0f - s) * 50.0f; return k < 1.0f ? k : 1.0f; }
+	static float Rest(char* o, int i) { return At<float>(o, ANCHOR_SPOT + 4 + 4 * i) - At<float>(o, ANCHOR_SET + 4 * i); }
+	AnchorScope(char* o, float s, const float* pos)
+		: Scope(true, s, pos[0] + At<float>(o, CTL_POS), pos[1] + At<float>(o, CTL_POS + 4), Rest(o, 0) * Part(s), Rest(o, 1) * Part(s)) {}
+};
 
 void DrawAnchor(int slot, char* o, void* to, const float* pos, const float* alpha, const float* w, const float* depth, const float* clip)
 {
@@ -182,7 +227,7 @@ void DrawAnchor(int slot, char* o, void* to, const float* pos, const float* alph
 	}
 	const float s = ScaleOf(o);
 	if (s <= 0) { Call(own, slot, o, to, pos, alpha, w, depth, clip); return; }
-	Scope scope(true, s, pos[0] + At<float>(o, CTL_POS), pos[1] + At<float>(o, CTL_POS + 4));
+	AnchorScope scope(o, s, pos);
 	Call(own, slot, o, to, pos, alpha, w, depth, clip);
 }
 
@@ -191,8 +236,8 @@ void PullPlace(char* o, const float* pos, const Frame& f)
 {
 	for (int i = 0; i < 2; ++i)
 	{
-		const float c = i ? f.y : f.x, at = At<float>(o, CTL_POS + 4 * i);
-		At<float>(o, PULL_PLACE + 4 * i) = c + (pos[i] + at - c) * f.s - at;
+		const float at = At<float>(o, CTL_POS + 4 * i);
+		At<float>(o, PULL_PLACE + 4 * i) = Moved(f, i, pos[i] + at) - at;
 	}
 }
 void DrawPull(int slot, char* o, void* to, const float* pos, const float* alpha, const float* w, const float* depth, const float* clip)
@@ -225,27 +270,41 @@ struct ImageScope
 		for (int i = 0; i < 2; ++i)
 		{
 			float& size = At<float>(o, IMAGE_SIZE + 4 * i);
-			const float c = i ? t_f.y : t_f.x;
 			kept[i] = size;
 			size *= t_f.s;
-			p[i] = c + (pos[i] - c) * t_f.s;
+			p[i] = Moved(t_f, i, pos[i]);
 		}
 	}
 	~ImageScope() { At<uint32_t>(o, IMAGE_SAMPLER) = sampler; for (int i = 0; i < 2; ++i) At<float>(o, IMAGE_SIZE + 4 * i) = kept[i]; }
 };
+// R: odd ones go to the UI's list
 template <int R> void __fastcall Image(char* o, void*, void* to, const float* pos, const float* alpha, const float* w, const float* depth)
 {
-	if (!t_f.on) { ((DrawFn)s_imageOwn[R])(o, nullptr, to, pos, alpha, w, depth); return; }
+	if (!s_on && !t_f.on) { ((DrawFn)s_imageOwn[R])(o, nullptr, to, pos, alpha, w, depth); return; }
+	Constants mark(R & 1, to, IMAGE_CONSTANTS);
+	if (!t_f.on) { ((DrawFn)s_imageOwn[R])(o, nullptr, to, pos, alpha, w, depth); mark.Set(IMAGE_FREE, 0); return; }
 	ImageScope k(o, pos);
 	((DrawFn)s_imageOwn[R])(o, nullptr, to, k.p, alpha, w, depth);
+	mark.Set(IMAGE_FREE, MARK);
+}
+// in the world: the size comes from the camera
+template <int R> void __fastcall ImageWorld(char* o, void*, void* to, const float* pos, const float* alpha, const float* w, const float* depth)
+{
+	if (!s_on) { ((DrawFn)s_imageOwn[R])(o, nullptr, to, pos, alpha, w, depth); return; }
+	Constants mark(R & 1, to, IMAGE_CONSTANTS);
+	((DrawFn)s_imageOwn[R])(o, nullptr, to, pos, alpha, w, depth);
+	mark.Set(IMAGE_FREE, MARK);
 }
 template <int R> void __fastcall ImageClip(char* o, void*, void* to, const float* pos, const float* alpha, const float* w, const float* depth, const float* clip)
 {
-	if (!t_f.on) { ((ClipFn)s_imageOwn[R])(o, nullptr, to, pos, alpha, w, depth, clip); return; }
+	if (!s_on && !t_f.on) { ((ClipFn)s_imageOwn[R])(o, nullptr, to, pos, alpha, w, depth, clip); return; }
+	Constants mark(R & 1, to, IMAGE_CONSTANTS);
+	if (!t_f.on) { ((ClipFn)s_imageOwn[R])(o, nullptr, to, pos, alpha, w, depth, clip); mark.Set(IMAGE_FREE, 0); return; }
 	ImageScope k(o, pos);
 	float cl[4];
 	Clip(clip, cl);
 	((ClipFn)s_imageOwn[R])(o, nullptr, to, k.p, alpha, w, depth, cl);
+	mark.Set(IMAGE_FREE, MARK);
 }
 
 // The mouse where it would be if the things on this anchor had their full size; the EXE's own again afterwards.
@@ -277,8 +336,8 @@ bool __fastcall AnchorInput(char* o, void*, uint32_t msg, uint32_t wp, uint32_t 
 	t_real.y = m[1];
 	bool r;
 	{
-		Scope scope(true, s, x, y);
-		Mouse mouse(true, x + (m[0] - x) / s, y + (m[1] - y) / s);
+		AnchorScope scope(o, s, pos);
+		Mouse mouse(true, x + (m[0] - t_f.dx - x) / s, y + (m[1] - t_f.dy - y) / s);
 		r = own(o, nullptr, msg, wp, lp, pos);
 	}
 	t_real = before;
@@ -382,7 +441,12 @@ const char* Search(const DWORD* anchor)
 		if (s_own[k][i] < text.from || s_own[k][i] >= text.to) return "a function is elsewhere";
 	}
 	s_anchor = anchor;
-	for (int i = 0; i < 4; ++i) { s_imageSlot[i] = &image[1 + i]; s_imageOwn[i] = image[1 + i]; }
+	for (int i = 0; i < IMAGES; ++i)
+	{
+		s_imageSlot[i] = &image[1 + i];
+		s_imageOwn[i] = image[1 + i];
+		if (s_imageOwn[i] < text.from || s_imageOwn[i] >= text.to) return "a function of the image is elsewhere";
+	}
 	return nullptr;
 }
 
@@ -395,8 +459,8 @@ void Wrap()
 	Wrappers<RAW>(to[RAW]);
 	Wrappers<LINE>(to[LINE]);
 	Wrappers<PULLDOWN>(to[PULLDOWN]);
-	const DWORD image[4] = { (DWORD)&Image<0>, (DWORD)&Image<1>, (DWORD)&ImageClip<2>, (DWORD)&ImageClip<3> };
-	for (int i = 0; i < 4; ++i) Put(s_imageSlot[i], image[i]);
+	const DWORD image[IMAGES] = { (DWORD)&Image<0>, (DWORD)&Image<1>, (DWORD)&ImageClip<2>, (DWORD)&ImageClip<3>, (DWORD)&ImageWorld<4>, (DWORD)&ImageWorld<5> };
+	for (int i = 0; i < IMAGES; ++i) Put(s_imageSlot[i], image[i]);
 	for (int k = KINDS - 1; k >= 0; --k)       // the anchors last
 		for (int i = 0; i < SLOTS; ++i) if (to[k][i]) Put(s_slot[k][i], to[k][i]);
 }
@@ -414,7 +478,7 @@ void Install(const DWORD* anchor)
 
 // ---- text ------------------------------------------------------------------------------------------------------------
 
-// The EXE's FontShader with a scale of the letters around the text's own point. 
+// The EXE's FontShader with a scale of the letters around the text's own point.
 const char kText[] =
 	"cbuffer A : register(b0) { float4 a[3]; }\n"
 	"cbuffer B : register(b1) { float4 b[4]; }\n"
@@ -428,54 +492,144 @@ const char kText[] =
 const uint32_t kTextCode[] = { 0x3AE55C87, 0x7B3C264E, 0x5AC8A207 };   // FNV-1a of its instructions, shader models 5.0, 4.1 and 4.0
 const uint32_t kTextLeast = 680, kTextMost = 684;
 
-// Its pixel shaders take the nearest texel, by themselves when the letters are in a texture of pages. Letters of another
-// size than their own would lose lines that way: these mix the four nearest. PASS 0: letters or pictures; 1: the shadow;
-// 2: pictures in the text.
-const char kLetter[] =
-	"cbuffer A : register(b0) { float4 a[9]; }\n"
+// The EXE's pixel shaders take one texel for a pixel: of a picture kept in pages (nearly all of the UI's art; it has no
+// smaller copies either) by their own arithmetic, whatever the sampler. At another size than its own that drops lines of
+// texels, others at every step. These take the mean of all texels under the pixel, each by the part of it that is
+// covered, colours by their alpha: at full size, on a whole pixel, that is the one texel. Only what is marked is read
+// like that; the rest as the EXE does it.
+// PASS 0: letters or pictures; 1: the shadow of letters; 2: pictures in the text; 3: an image (MASK: with a second one that
+// covers it, CUT: with a part left out, CLIP: within a rectangle of the screen); 4: a grid of nine pieces.
+const char kSmooth[] =
+	"cbuffer A : register(b0) { float4 a[REGS]; }\n"
 	"Texture2D table : register(t0);\n"
 	"Texture2D sheet : register(t1);\n"
+	"Texture2D table2 : register(t2);\n"
+	"Texture2D sheet2 : register(t3);\n"
 	"SamplerState s0 : register(s0);\n"
 	"SamplerState s1 : register(s1);\n"
-	"static float2 gx, gy;\n"
-	"float4 Nearest(float2 uv)\n"
+	"SamplerState s2 : register(s2);\n"
+	"SamplerState s3 : register(s3);\n"
+	// a picture's pages: texels of one, the greatest number of one, how many there are, the size of the sheet
+	"struct Pages { float each, most; float2 count, sheet; };\n"
+	"float4 Texel(Texture2D table, SamplerState st, Texture2D sheet, SamplerState ss, Pages p, float2 uv)\n"
 	"{\n"
-	"    [branch] if (PASS == 1 || !(a[5].x > 0.5)) return sheet.SampleGrad(s1, uv, gx, gy);\n"
-	"    const float2 at = uv * a[7].xy, page = floor(at);\n"
-	"    const float n = round(table.SampleLevel(s0, (page + 0.5) / a[7].xy, 0).x * a[6].x) + 0.5;\n"
-	"    const float across = round(a[8].x / a[5].x);\n"
+	"    const float2 at = uv * p.count, page = floor(at);\n"
+	"    const float n = round(table.SampleLevel(st, (page + 0.5) / p.count, 0).x * p.most) + 0.5;\n"
+	"    const float across = round(p.sheet.x / p.each);\n"
 	"    const float2 cell = float2(floor(frac(n / across) * across), floor(n / across));\n"
-	"    return sheet.SampleLevel(s1, (floor((at - page + cell) * a[5].x) + 0.5) / a[8].xy, 0);\n"
+	"    return sheet.SampleLevel(ss, (floor((at - page + cell) * p.each) + 0.5) / p.sheet, 0);\n"
 	"}\n"
+	// g: how much of the picture a pixel covers; part: no texels but those of this part of it (from, to)
+	"float4 Mean(Texture2D table, SamplerState st, Texture2D sheet, SamplerState ss, Pages p, bool paged, float2 uv, float2 g, float4 part, bool colours)\n"
+	"{\n"
+	"    float2 size;\n"
+	"    if (paged) size = p.count * p.each; else sheet.GetDimensions(size.x, size.y);\n"
+	"    const float2 at = uv * size, h = clamp(g * size, 0.001, 7.0) * 0.5;\n"
+	"    float2 from = at - h, to = at + h;\n"
+	"    from = abs(from - round(from)) < 0.002 ? round(from) : from;\n"
+	"    to = abs(to - round(to)) < 0.002 ? round(to) : to;\n"
+	"    const float2 lo = floor(part.xy * size + 0.01), hi = max(lo, ceil(part.zw * size - 0.01) - 1.0);\n"
+	"    const float2 first = floor(from), last = min(ceil(to) - 1.0, first + 8.0);\n"
+	"    float4 plain = 0;\n"
+	"    float3 rgb = 0;\n"
+	"    float sum = 0;\n"
+	"    [loop] for (float y = first.y; y <= last.y; ++y)\n"
+	"        [loop] for (float x = first.x; x <= last.x; ++x)\n"
+	"        {\n"
+	"            const float2 i = float2(x, y), over = max(min(to, i + 1.0) - max(from, i), 0.0), t = (clamp(i, lo, hi) + 0.5) / size;\n"
+	"            const float k = over.x * over.y;\n"
+	"            float4 c;\n"
+	"            [branch] if (paged) c = Texel(table, st, sheet, ss, p, t); else c = sheet.SampleLevel(ss, t, 0);\n"
+	"            plain += c * k;\n"
+	"            rgb += c.rgb * c.a * k;\n"
+	"            sum += k;\n"
+	"        }\n"
+	"    if (all(first == last)) return plain / sum;\n"
+	"    if (colours && plain.a > 0.0) return float4(rgb / plain.a, plain.a / sum);\n"
+	"    return plain / sum;\n"
+	"}\n"
+	"float2 Covered(float2 uv) { return abs(ddx(uv)) + abs(ddy(uv)); }\n"
+	"static const float4 whole = float4(0, 0, 1, 1), everywhere = float4(-1e4, -1e4, 1e4, 1e4);\n"
+	"#if PASS < 3\n"
 	"float4 main(float2 uv : TEXCOORD0, float4 c : COLOR0) : SV_Target0\n"
 	"{\n"
-	"    gx = ddx(uv);\n"
-	"    gy = ddy(uv);\n"
-	"    float2 size;\n"
-	"    sheet.GetDimensions(size.x, size.y);\n"
-	"    if (PASS != 1 && a[5].x > 0.5) size = a[7].xy * a[5].x;\n"
+	"    const bool paged = PASS != 1 && a[5].x > 0.5;\n"
+	"    const float2 g = Covered(uv);\n"
+	"    Pages p = { a[5].x, a[6].x, a[7].xy, a[8].xy };\n"
 	"    float4 t;\n"
-	"    [branch] if (abs(abs(gx.x) * size.x - 1.0) < 0.01 && abs(abs(gy.y) * size.y - 1.0) < 0.01) t = Nearest(uv);\n"
-	"    else\n"
-	"    {\n"
-	"        const float2 p = uv * size - 0.5, i = floor(p), w = p - i;\n"
-	"        const float4 k = float4((1.0 - w.x) * (1.0 - w.y), w.x * (1.0 - w.y), (1.0 - w.x) * w.y, w.x * w.y);\n"
-	"        const float4 q0 = Nearest((i + 0.5) / size), q1 = Nearest((i + float2(1.5, 0.5)) / size);\n"
-	"        const float4 q2 = Nearest((i + float2(0.5, 1.5)) / size), q3 = Nearest((i + 1.5) / size);\n"
-	"        t = q0 * k.x + q1 * k.y + q2 * k.z + q3 * k.w;\n"
-	"        if (PASS != 1 && t.a > 0.0) t.rgb = (q0.rgb * q0.a * k.x + q1.rgb * q1.a * k.y + q2.rgb * q2.a * k.z + q3.rgb * q3.a * k.w) / t.a;\n"
-	"    }\n"
+	"    [branch] if (a[0].y == MARK) t = Mean(table, s0, sheet, s1, p, paged, uv, g, everywhere, PASS != 1);\n"
+	"    else [branch] if (paged) t = Texel(table, s0, sheet, s1, p, uv);\n"
+	"    else t = sheet.Sample(s1, uv);\n"
 	"    if (PASS == 1) return float4(asuint(a[4].x) ? c.rgb : 1.0 - t.xxx, (1.0 - t.x) * c.a);\n"
 	"    return float4(PASS == 0 && asuint(a[4].x) ? c.rgb : t.rgb, t.a * c.a);\n"
-	"}\n";
-const int kLetters = 3;
-const uint32_t kLetterSize[kLetters] = { 2316, 484, 1304 };
-const uint32_t kLetterCode[kLetters] = { 0x63D4863A, 0x8679BB80, 0xF2EECF00 };
+	"}\n"
+	"#elif PASS == 3\n"
+	"float4 main(float2 uv : TEXCOORD0, float2 uv2 : TEXCOORD1, float4 c : COLOR0\n"
+	"#if CLIP\n"
+	"    , float4 at : SV_Position\n"
+	"#endif\n"
+	"    ) : SV_Target0\n"
+	"{\n"
+	"    const float2 g = Covered(uv), g2 = Covered(uv2);\n"
+	"#if CLIP\n"
+	"    clip(float4(at.xy - a[6].xz, a[6].yw - at.xy));\n"
+	"#endif\n"
+	"    const bool marked = a[5].z == MARK, paged = a[7].x > 0.5;\n"
+	"    const float4 part = float4(min(a[1].zw, a[1].zw + a[1].xy), max(a[1].zw, a[1].zw + a[1].xy));\n"
+	// a picture that is moved past its own edge is left to the EXE's way of repeating it
+	"    const bool within = all(part.xy > -0.0001) && all(part.zw < 1.0001);\n"
+	"    Pages p = { a[7].x, a[8].x, a[9].xy, a[10].xy };\n"
+	"    float4 t;\n"
+	"    [branch] if (marked && within) t = Mean(table, s0, sheet, s1, p, paged, uv, g, part, true);\n"
+	"    else [branch] if (paged) t = Texel(table, s0, sheet, s1, p, uv);\n"
+	"    else t = sheet.Sample(s1, uv);\n"
+	"    t *= c;\n"
+	"#if MASK\n"
+	"    const bool paged2 = a[11].x > 0.5;\n"
+	"    Pages p2 = { a[11].x, a[12].x, a[13].xy, a[14].xy };\n"
+	"    float4 m;\n"
+	"    [branch] if (marked) m = Mean(table2, s2, sheet2, s3, p2, paged2, uv2, g2, whole, true);\n"
+	"    else [branch] if (paged2) m = Texel(table2, s2, sheet2, s3, p2, uv2);\n"
+	"    else m = sheet2.Sample(s3, uv2);\n"
+	"    t *= m;\n"
+	"#endif\n"
+	"#if CUT\n"
+	"    if (uv2.x > 0.5) t = 0;\n"
+	"#endif\n"
+	"    return t;\n"
+	"}\n"
+	"#else\n"
+	"float4 main(float2 uv : TEXCOORD0, float2 k : TEXCOORD2, float4 c : COLOR0\n"
+	"#if CLIP\n"
+	"    , float4 at : SV_Position\n"
+	"#endif\n"
+	"    ) : SV_Target0\n"
+	"{\n"
+	"    const float2 g = Covered(uv);\n"
+	"#if CLIP\n"
+	"    clip(float4(at.xy - a[21].xz, a[21].yw - at.xy));\n"
+	"#endif\n"
+	"    Pages none = { 0, 0, float2(0, 0), float2(0, 0) };\n"
+	"    float4 t, u;\n"
+	"    [branch] if (a[20].z == MARK) { t = Mean(sheet2, s3, sheet2, s3, none, false, uv, g, everywhere, true); u = Mean(table2, s2, table2, s2, none, false, uv, g, everywhere, true); }\n"
+	"    else { t = sheet2.Sample(s3, uv); u = table2.Sample(s2, uv); }\n"
+	"    return (k.x * u + t * k.y) * c;\n"
+	"}\n"
+	"#endif\n";
+// the EXE's, for shader model 5.0: the size of each, FNV-1a of its instructions, and what it is here
+struct Program { uint32_t size, code; char pass, mask, cut, clip; const char* registers; };
+const Program kPrograms[] = {
+	{ 2316, 0x63D4863A, '0', '0', '0', '0', "9" }, { 484, 0x8679BB80, '1', '0', '0', '0', "9" }, { 1304, 0xF2EECF00, '2', '0', '0', '0', "9" },
+	{ 1308, 0x840EED60, '3', '0', '0', '0', "15" }, { 2344, 0x08B9A9AD, '3', '1', '0', '0', "15" }, { 1400, 0x477CBFB5, '3', '0', '1', '0', "15" },
+	{ 1560, 0x8068A9C3, '3', '0', '0', '1', "15" }, { 2596, 0xECDB05C2, '3', '1', '0', '1', "15" }, { 1652, 0xC8D2716E, '3', '0', '1', '1', "15" },
+	{ 516, 0xCDBDC4A3, '4', '0', '0', '0', "22" }, { 784, 0xDFC00D40, '4', '0', '0', '1', "22" },
+};
+const int kNumber = sizeof(kPrograms) / sizeof(kPrograms[0]);
 
 ID3D11VertexShader* s_text;
-ID3D11PixelShader* s_smooth[kLetters];
-ID3D11PixelShader* s_theirLetters[kLetters];
-volatile LONG s_nLetters;
+ID3D11PixelShader* s_smooth[kNumber];
+ID3D11PixelShader* s_theirPixels[kNumber];
+volatile LONG s_nPixels;
 ID3D11VertexShader* volatile s_theirs[4];
 volatile LONG s_nTheirs;
 int s_textState;                           // 0 not tried, 1 there, -1 not to be had
@@ -505,23 +659,23 @@ bool IsText(const uint8_t* code, uint32_t size)
 	return h == kTextCode[0] || h == kTextCode[1] || h == kTextCode[2];
 }
 
-// The pixel shaders of the text. The EXE keeps no code of those, but it makes each at one place: push the code, call,
+// The pixel shaders of text, images and grids. The EXE keeps no code of those, but it makes each at one place: push the code, call,
 // then store the handle (66 A3) behind that.
-bool FindLetters(int build)
+bool FindPixels(int build)
 {
 	const Section text = Find(s_base, ".text"), code = Find(s_base, ".shader");
 	if (!text.from || !code.from) return false;
-	uint32_t blob[kLetters] = {};
-	for (uint32_t p = code.from; p + 2400 < code.to; p += 4)
+	uint32_t blob[kNumber] = {};
+	for (uint32_t p = code.from; p + 2700 < code.to; p += 4)
 		if (*(const uint32_t*)(uintptr_t)p == 0x43425844)
-			for (int i = 0; i < kLetters; ++i)
-				if (!blob[i] && *(const uint32_t*)(uintptr_t)(p + 24) == kLetterSize[i] && CodeOf((const uint8_t*)(uintptr_t)p, kLetterSize[i]) == kLetterCode[i]) blob[i] = p;
+			for (int i = 0; i < kNumber; ++i)
+				if (!blob[i] && *(const uint32_t*)(uintptr_t)(p + 24) == kPrograms[i].size && CodeOf((const uint8_t*)(uintptr_t)p, kPrograms[i].size) == kPrograms[i].code) blob[i] = p;
 	const uint32_t* const obj = (const uint32_t*)ShellExeAddr(build, VPX_uf_ps_obj, s_base);
 	int n = 0;
-	for (int i = 0; i < kLetters; ++i)
+	for (int i = 0; i < kNumber; ++i)
 	{
 		if (!blob[i]) return false;
-		for (uint32_t p = text.from; p < text.to - 0x40 && !s_theirLetters[i]; ++p)
+		for (uint32_t p = text.from; p < text.to - 0x40 && !s_theirPixels[i]; ++p)
 		{
 			const uint8_t* const b = (const uint8_t*)(uintptr_t)p;
 			if (b[0] != 0x68 || *(const uint32_t*)(b + 1) != blob[i]) continue;
@@ -531,21 +685,22 @@ bool FindLetters(int build)
 				if (b[k] == 0x66 && b[k + 1] == 0xA3)
 				{
 					const uint32_t h = *(const uint16_t*)(uintptr_t)*(const uint32_t*)(b + k + 2);
-					if (h < 1024) s_theirLetters[i] = (ID3D11PixelShader*)(uintptr_t)obj[h];
+					if (h < 1024) s_theirPixels[i] = (ID3D11PixelShader*)(uintptr_t)obj[h];
 					break;
 				}
 		}
-		if (s_theirLetters[i]) ++n;
+		if (s_theirPixels[i]) ++n;
 	}
-	return n == kLetters;
+	return n == kNumber;
 }
 // ahead: only have it compiled on another thread, for later
-HRESULT CompileLetter(pD3DCompile compile, int i, bool ahead, ID3DBlob** b, ID3DBlob** e)
+HRESULT CompilePixel(pD3DCompile compile, int i, bool ahead, ID3DBlob** b, ID3DBlob** e)
 {
-	const char pass[2] = { (char)('0' + i), 0 };
-	const D3D_SHADER_MACRO mac[] = { { "PASS", pass }, { nullptr, nullptr } };
-	if (!ahead) return hlslahead::Compile(compile, kLetter, sizeof(kLetter) - 1, "icon_letter.hlsl", mac, "main", "ps_5_0", b, e);
-	hlslahead::Ahead(compile, kLetter, sizeof(kLetter) - 1, "icon_letter.hlsl", mac, "main", "ps_5_0");
+	const Program& p = kPrograms[i];
+	const char pass[2] = { p.pass, 0 }, mask[2] = { p.mask, 0 }, cut[2] = { p.cut, 0 }, clip[2] = { p.clip, 0 };
+	const D3D_SHADER_MACRO mac[] = { { "MARK", "7351.0" }, { "REGS", p.registers }, { "PASS", pass }, { "MASK", mask }, { "CUT", cut }, { "CLIP", clip }, { nullptr, nullptr } };
+	if (!ahead) return hlslahead::Compile(compile, kSmooth, sizeof(kSmooth) - 1, "icon_smooth.hlsl", mac, "main", "ps_5_0", b, e);
+	hlslahead::Ahead(compile, kSmooth, sizeof(kSmooth) - 1, "icon_smooth.hlsl", mac, "main", "ps_5_0");
 	return S_OK;
 }
 HRESULT CompileText(pD3DCompile compile, bool ahead, ID3DBlob** b, ID3DBlob** e)
@@ -555,24 +710,24 @@ HRESULT CompileText(pD3DCompile compile, bool ahead, ID3DBlob** b, ID3DBlob** e)
 	hlslahead::Ahead(compile, kText, sizeof(kText) - 1, "icon_text.hlsl", mac, "main", "vs_4_0");
 	return S_OK;
 }
-void MakeLetters(ID3D11Device* dev, int build, pD3DCompile compile)
+void MakePixels(ID3D11Device* dev, int build, pD3DCompile compile)
 {
 	bool found = false;
-	memset(s_theirLetters, 0, sizeof(s_theirLetters));
-	__try { found = FindLetters(build); }
+	memset(s_theirPixels, 0, sizeof(s_theirPixels));
+	__try { found = FindPixels(build); }
 	__except (EXCEPTION_EXECUTE_HANDLER) { found = false; }
-	if (!found) { s_log("globe icons: LOUD: the EXE's pixel shaders for text were not found: small letters are rough"); return; }
-	for (int i = 0; i < kLetters; ++i)
+	if (!found) { s_log("globe icons: LOUD: the EXE's pixel shaders were not found: small icons are rough"); return; }
+	for (int i = 0; i < kNumber; ++i)
 	{
 		ID3DBlob *b = nullptr, *e = nullptr;
-		const HRESULT hr = CompileLetter(compile, i, false, &b, &e);
+		const HRESULT hr = CompilePixel(compile, i, false, &b, &e);
 		const bool made = SUCCEEDED(hr) && b && SUCCEEDED(dev->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &s_smooth[i]));
-		if (!made) { s_smooth[i] = nullptr; s_log("globe icons: LOUD: small letters are rough: %s", e ? (const char*)e->GetBufferPointer() : "no pixel shader"); }
+		if (!made) { s_smooth[i] = nullptr; s_log("globe icons: LOUD: small icons are rough: %s", e ? (const char*)e->GetBufferPointer() : "no pixel shader"); }
 		if (b) b->Release();
 		if (e) e->Release();
 		if (!made) return;
 	}
-	InterlockedExchange(&s_nLetters, kLetters);
+	InterlockedExchange(&s_nPixels, kNumber);
 }
 
 void FindText(ID3D11Device* dev)
@@ -612,8 +767,8 @@ void FindText(ID3D11Device* dev)
 	{
 		s_textState = 1;
 		InterlockedExchange(&s_nTheirs, n);
-		MakeLetters(dev, s_build, compile);
-		s_log("globe icons: %d shader(s) of the EXE's text found, letters %s", n, s_nLetters ? "smooth" : "rough");
+		MakePixels(dev, s_build, compile);
+		s_log("globe icons: %d shader(s) of the EXE's text found, small icons %s", n, s_nPixels ? "smooth" : "rough");
 	}
 	if (b) b->Release();
 	if (e) e->Release();
@@ -625,7 +780,7 @@ void IconScale_Ahead()
 {
 	HMODULE m = LoadLibraryW(L"d3dcompiler_47.dll");
 	const pD3DCompile compile = m ? (pD3DCompile)GetProcAddress(m, "D3DCompile") : nullptr;
-	for (int i = 0; i < kLetters; ++i) CompileLetter(compile, i, true, nullptr, nullptr);
+	for (int i = 0; i < kNumber; ++i) CompilePixel(compile, i, true, nullptr, nullptr);
 	CompileText(compile, true, nullptr, nullptr);
 }
 
@@ -668,8 +823,8 @@ ID3D11VertexShader* IconScale_Shader(ID3D11VertexShader* vs)
 ID3D11PixelShader* IconScale_Shader(ID3D11PixelShader* ps)
 {
 	if (!s_on || !ps) return ps;
-	const LONG n = s_nLetters;
-	for (LONG i = 0; i < n; ++i) if (s_theirLetters[i] == ps) { ID3D11PixelShader* const t = s_smooth[i]; return t ? t : ps; }
+	const LONG n = s_nPixels;
+	for (LONG i = 0; i < n; ++i) if (s_theirPixels[i] == ps) { ID3D11PixelShader* const t = s_smooth[i]; return t ? t : ps; }
 	return ps;
 }
 
@@ -677,7 +832,7 @@ void IconScale_Shutdown()
 {
 	InterlockedExchange(&s_on, 0);
 	InterlockedExchange(&s_nTheirs, 0);
-	InterlockedExchange(&s_nLetters, 0);
+	InterlockedExchange(&s_nPixels, 0);
 	for (ID3D11PixelShader*& p : s_smooth) { if (p) p->Release(); p = nullptr; }
 	if (s_text) s_text->Release();
 	s_text = nullptr;
