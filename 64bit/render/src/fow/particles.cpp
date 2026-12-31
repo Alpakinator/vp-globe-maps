@@ -12,6 +12,7 @@
 #include <d3dcompiler.h>
 #include <xmmintrin.h>
 #include "../../../shell/common/hlsl_ahead.h"
+#include "../globe/inverse.inl"
 #include "c5r/globe/ahead.h"
 #include <algorithm>
 #include <atomic>
@@ -81,26 +82,35 @@ const float kSizeScale = 16.0f;                           // half extent = size 
 const double kTwoPi = 2.0 * kPi;
 const int kSpawnTries = 10;
 const uint32_t kSlotsCb = 0x90;                           // FOWParticleShader's own buffer (rows 0-3 M, 4-7 OverlayProj, 8 = 1)
-// The particles on a globe. The EXE's program gives every sprite one and the same depth, and the bending stage (globe/bend.h)
-// reads a corner's place back from its depth: it took them all to be right before the camera and moved them far from where
-// they belong. So the same picture from a program that gives them their own depth. As on a flat map no rise of the ground
-// cuts into them: they are nearer by a part of the way, as the planes are (cloud.cpp).
-// The outputs are those of cloud.cpp's: they share its bending stage.
+// The particles on a globe. Drawn flat and bent like the ground they would be cut off where the net is cut: a line in the
+// clouds. So each lies whole at its middle's place on the globe (emit() lays its corners there), out of the bending
+// stage's hands, and near a cut every pixel looks up in the mask what is really under it.
+// The EXE's program gives every sprite one and the same depth. As on a flat map no rise of the ground cuts into them: they
+// are nearer by a part of the way, as the planes are (cloud.cpp).
 // A globe seen from high up shows far more of them than one frame has room for: they thin out with the distance, where the
 // planes alone look the same.
 const float kFadeFrom = 1900, kFadeTo = 2500;
+const uint32_t kGlobeCb = 0xE0;                           // the program's own buffer: kSlotsCb and the globe's five rows
 const char kGlobeHlsl[] = R"(
 cbuffer Particle : register(b0) {
     row_major float4x4 cViewProj;
     row_major float4x4 cOverlay;
     float4 cDepth;   // depth = x - y / w; z, w: thinning out from there to there
+    float4 cPlace;   // x, y scale; x, y offset: the lattice place of a flat one
+    float4 cEast;    // the globe's axes in the middle of the view; w that place, x
+    float4 cNorth;   // w y
+    float4 cUp;      // w the ball's radius
+    float4 cGlobe;   // N; an angle on the globe per one on the ball
 };
-struct V { float4 pos : SV_Position; float2 uv : TEXCOORD0; float2 mask : TEXCOORD1; };
-V vs(float3 p : POSITION, float2 uv : TEXCOORD0) {
+struct V { float4 pos : SV_Position; float2 uv : TEXCOORD0; float2 mask : TEXCOORD1; float3 at : TEXCOORD2; nointerpolation float cut : TEXCOORD3; };
+float2 maskAt(float2 flat_) { return mul(float4(flat_, 0, 1), cOverlay).xy * float2(0.5, -0.5) + 0.5; }
+V vs(float3 p : POSITION, float3 flat_ : FLAT, float2 uv : TEXCOORD0) {
     V v;
     v.pos = mul(float4(p, 1), cViewProj);
     v.uv = uv;
-    v.mask = mul(float4(p, 1), cOverlay).xy * float2(0.5, -0.5) + 0.5;
+    v.mask = maskAt(flat_.xy);
+    v.at = cEast.xyz * (p.x - cEast.w) + cNorth.xyz * (p.y - cNorth.w) + cUp.xyz * (p.z + cUp.w);
+    v.cut = flat_.z;
     return v;
 }
 Texture2D tSprite : register(t0);
@@ -108,16 +118,24 @@ Texture2D tMask : register(t1);
 SamplerState sSprite : register(s0);
 SamplerState sMask : register(s1);
 float4 ps(V v, out float depth : SV_Depth) : SV_Target {
-    const float m = tMask.Sample(sMask, v.mask).y;
-    clip(m - 0.01);
     float4 c = tSprite.Sample(sSprite, v.uv);
+    float2 uv = v.mask;
+    [branch] if (v.cut > 0) {
+        const float N = cGlobe.x;
+        const float2 l = latticeOf(turned(normalize(v.at), cUp.xyz, cGlobe.y), N);
+        float2 s = float2(l.x + 0.5 * l.y, l.y);
+        s.x -= 5 * N * floor((s.x + 2) / (5 * N));   // as in cloud.cpp
+        uv = maskAt((s - cPlace.zw) / cPlace.xy);
+    }
+    const float m = tMask.SampleLevel(sMask, uv, 0).y;
     const float w = cDepth.y / max(cDepth.x - v.pos.z, 1e-9);
     c.a *= m * smoothstep(cDepth.w, cDepth.z, w);
-    clip(c.a - 0.01);
+    clip(min(m, c.a) - 0.01);
     depth = max(0, cDepth.x - cDepth.y / (w - min(100, w * 0.5) * m));
     return c;
 }
 )";
+std::string globeSource() { return std::string(globe::netShader()) + kInverse + kGlobeHlsl; }
 
 const char kFogFile[] = "fx_fog_dif.dds";
 const char kFlowFile[] = "flowfield.dds";
@@ -575,16 +593,24 @@ Status ParticleSim::emit(const float viewProj[16], const float fpMin[2], const f
     for (int32_t x = x0; x < x1; ++x)
         for (int32_t y = y0; y < y1; ++y) {
             if (!all && !(m_awake[static_cast<size_t>(y) * m_cx + x] & 1)) continue;
-            if (globe::on() && !m_cells[static_cast<size_t>(y) * m_cx + x].empty()) {
+            const bool ball = globe::on();
+            double dx[3] = {1, 0, 0}, dy[3] = {0, 1, 0};     // a step east and north in the cell, on the globe
+            bool cut = false;                                // a cut of the net comes near it
+            if (ball && !m_cells[static_cast<size_t>(y) * m_cx + x].empty()) {
+                const double cx = (x + 0.5) * kParticleCellSize + m_gx, cy = (y + 0.5) * kParticleCellSize + m_gy;
                 double at[3];
-                globe::bend((x + 0.5) * kParticleCellSize + m_gx, (y + 0.5) * kParticleCellSize + m_gy, 0, at);
+                globe::bend(cx, cy, 0, at);
                 if (at[0] * viewProj[3] + at[1] * viewProj[7] + at[2] * viewProj[11] + viewProj[15] > kFadeTo + kParticleCellSize) continue;
+                for (int i = -1; i <= 1 && !cut; ++i)
+                    for (int j = -1; j <= 1 && !cut; ++j)
+                        cut = globe::onCopy(static_cast<float>(cx + i * 64), static_cast<float>(cy + j * 56));
+                globe::steps(cx, cy, dx, dy);
             }
             for (Particle& p : m_cells[static_cast<size_t>(y) * m_cx + x]) {
                 const float half = p.size * e0 * 1.5f;
                 // The places between the net's pieces are nobody's and count as unexplored: their puffs would come down on
                 // ground that others lie on, explored or with puffs of its own.
-                if (globe::on() && (globe::onCopy(p.x, p.y) || globe::boxHidden(p.x - half, p.x + half, p.y - half, p.y + half, p.z, p.z))) continue;
+                if (ball && (globe::onCopy(p.x, p.y) || (cut && !globe::inNet(p.x, p.y)) || globe::boxHidden(p.x - half, p.x + half, p.y - half, p.y + half, p.z, p.z))) continue;
                 if (out.size() >= kMaxParticleSprites) {
                     m_stats.spritesDropped++;
                     continue;
@@ -619,7 +645,18 @@ Status ParticleSim::emit(const float viewProj[16], const float fpMin[2], const f
                     sp.v[k][6] = uv[k][0];
                     sp.v[k][7] = uv[k][1];
                 }
-                sp.key = p.x * viewProj[3] + p.y * viewProj[7] + p.z * viewProj[11] + viewProj[15];
+                double mid[3] = {p.x, p.y, p.z};
+                if (ball) {
+                    globe::bend(p.x, p.y, p.z, mid);
+                    for (int k = 0; k < 4; ++k) {
+                        const double a = pos[k][0] - p.x, b = pos[k][1] - p.y;
+                        for (int i = 0; i < 3; ++i) sp.v[k][i] = static_cast<float>(mid[i] + a * dx[i] + b * dy[i]);
+                        sp.v[k][3] = pos[k][0];
+                        sp.v[k][4] = pos[k][1];
+                        sp.v[k][5] = cut ? 1.0f : 0.0f;
+                    }
+                }
+                sp.key = static_cast<float>(mid[0] * viewProj[3] + mid[1] * viewProj[7] + mid[2] * viewProj[11] + viewProj[15]);
                 out.push_back(sp);
             }
         }
@@ -814,19 +851,24 @@ struct ParticleRenderer::Impl {
     ID3D11VertexShader* vsGlobe = nullptr;
     ID3D11PixelShader* psGlobe = nullptr;
     ID3D11InputLayout* layoutGlobe = nullptr;
+    ID3D11Buffer* cbGlobe = nullptr;
     bool globeTried = false;
     void buildGlobe()
     {
         if (globeTried) return;
         globeTried = true;
         ID3DBlob *v = nullptr, *q = nullptr;
-        if (SUCCEEDED(hlslahead::Compile(&D3DCompile, kGlobeHlsl, sizeof kGlobeHlsl - 1, "globe_particle.hlsl", nullptr, "vs", "vs_5_0", &v, nullptr)) &&
-            SUCCEEDED(hlslahead::Compile(&D3DCompile, kGlobeHlsl, sizeof kGlobeHlsl - 1, "globe_particle.hlsl", nullptr, "ps", "ps_5_0", &q, nullptr))) {
+        const std::string src = globeSource();
+        if (SUCCEEDED(hlslahead::Compile(&D3DCompile, src.data(), src.size(), "globe_particle.hlsl", nullptr, "vs", "vs_5_0", &v, nullptr)) &&
+            SUCCEEDED(hlslahead::Compile(&D3DCompile, src.data(), src.size(), "globe_particle.hlsl", nullptr, "ps", "ps_5_0", &q, nullptr))) {
             dev->CreateVertexShader(v->GetBufferPointer(), v->GetBufferSize(), nullptr, &vsGlobe);
             dev->CreatePixelShader(q->GetBufferPointer(), q->GetBufferSize(), nullptr, &psGlobe);
-            const D3D11_INPUT_ELEMENT_DESC el[2] = {{"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
+            const D3D11_INPUT_ELEMENT_DESC el[3] = {{"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
+                                                    {"FLAT", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0},
                                                     {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 24, D3D11_INPUT_PER_VERTEX_DATA, 0}};
-            dev->CreateInputLayout(el, 2, v->GetBufferPointer(), v->GetBufferSize(), &layoutGlobe);
+            dev->CreateInputLayout(el, 3, v->GetBufferPointer(), v->GetBufferSize(), &layoutGlobe);
+            const D3D11_BUFFER_DESC d = {kGlobeCb, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0};
+            dev->CreateBuffer(&d, nullptr, &cbGlobe);
         }
         rel(v);
         rel(q);
@@ -946,7 +988,7 @@ struct ParticleRenderer::Impl {
         }
         cv.notify_all();
         if (worker.joinable()) worker.join();
-        rel(vsGlobe); rel(psGlobe); rel(layoutGlobe);
+        rel(vsGlobe); rel(psGlobe); rel(layoutGlobe); rel(cbGlobe);
         rel(vs); rel(ps); rel(layout); rel(vb); rel(ib); rel(cb); rel(blend); rel(depth); rel(raster); rel(sampler); rel(sprite);
         rel(dev);
     }
@@ -954,8 +996,9 @@ struct ParticleRenderer::Impl {
 
 void particlesAhead()
 {
-    hlslahead::Ahead(&D3DCompile, kGlobeHlsl, sizeof kGlobeHlsl - 1, "globe_particle.hlsl", nullptr, "ps", "ps_5_0");
-    hlslahead::Ahead(&D3DCompile, kGlobeHlsl, sizeof kGlobeHlsl - 1, "globe_particle.hlsl", nullptr, "vs", "vs_5_0");
+    const std::string src = globeSource();
+    hlslahead::Ahead(&D3DCompile, src.data(), src.size(), "globe_particle.hlsl", nullptr, "ps", "ps_5_0");
+    hlslahead::Ahead(&D3DCompile, src.data(), src.size(), "globe_particle.hlsl", nullptr, "vs", "vs_5_0");
 }
 
 ParticleRenderer::~ParticleRenderer() { delete m_impl; }
@@ -1164,7 +1207,7 @@ Status ParticleRenderer::frame(ID3D11DeviceContext* ctx, const ParticleInput& in
     C5R_TRY(p->join());
     if (globe::on()) {
         p->buildGlobe();
-        if (!p->vsGlobe || !p->psGlobe || !p->layoutGlobe) return Status::fail(Err::Device, "ParticleRenderer::frame: the globe's programs not made");
+        if (!p->vsGlobe || !p->psGlobe || !p->layoutGlobe || !p->cbGlobe) return Status::fail(Err::Device, "ParticleRenderer::frame: the globe's programs not made");
     }
     p->wake(in);
     // footprints, then every view's sprites into one list, sorted back to front (fog-of-war.md 10.1). The sprites are
@@ -1205,17 +1248,18 @@ Status ParticleRenderer::frame(ID3D11DeviceContext* ctx, const ParticleInput& in
         ctx->HSSetShader(nullptr, nullptr, 0);
         ctx->DSSetShader(nullptr, nullptr, 0);
         ctx->GSSetShader(nullptr, nullptr, 0);
-        globe::LayerScope layer(globe::Layer::Veil);   // globe maps: none twice where the net is cut
+        globe::LayerScope layer(globe::Layer::Off);   // globe maps: they lie on the globe already
         ctx->VSSetShader(own ? p->vsGlobe : p->vs, nullptr, 0);
         ctx->PSSetShader(own ? p->psGlobe : p->ps, nullptr, 0);
-        ctx->VSSetConstantBuffers(0, 1, &p->cb);
-        if (own) ctx->PSSetConstantBuffers(0, 1, &p->cb);
+        ID3D11Buffer* const cb = own ? p->cbGlobe : p->cb;
+        ctx->VSSetConstantBuffers(0, 1, &cb);
+        if (own) ctx->PSSetConstantBuffers(0, 1, &cb);
         ID3D11SamplerState* samp[2] = {p->sampler, p->sampler};
         ctx->PSSetSamplers(0, 2, samp);
         ID3D11ShaderResourceView* srv[2] = {p->sprite, in.mask};
         ctx->PSSetShaderResources(0, 2, srv);
         for (uint32_t v = 0; v < in.numViews; ++v) {
-            float c[kSlotsCb / 4] = {};
+            float c[kGlobeCb / 4] = {};
             std::memcpy(c, in.views[v].viewProj, 64);
             std::memcpy(c + 16, in.views[v].overlayProj, 64);
             c[32] = c[33] = c[34] = c[35] = 1.0f;
@@ -1227,16 +1271,22 @@ Status ParticleRenderer::frame(ID3D11DeviceContext* ctx, const ParticleInput& in
                 c[33] = c[32] * vp[15] - vp[14];
                 c[34] = kFadeFrom;
                 c[35] = kFadeTo;
+                const globe::Frame& f = globe::frame();
+                const globe::Place& at = f.place;
+                const double more[20] = {1 / (64 * at.sx), 1 / (64 * at.sy), (at.ox / at.sx - 32) / 64 - GlobeNet::MARGIN * 0.5, (at.oy / at.sy - 128) / 64 - GlobeNet::MARGIN,
+                                         f.east.x, f.east.y, f.east.z, f.tx, f.north.x, f.north.y, f.north.z, f.ty, f.up.x, f.up.y, f.up.z, f.radius,
+                                         static_cast<double>(f.n), 1 / f.flat, 0, 0};
+                for (int i = 0; i < 20; ++i) c[36 + i] = static_cast<float>(more[i]);
             }
             D3D11_MAPPED_SUBRESOURCE mc = {};
-            Status ms = hrOk(ctx->Map(p->cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mc), "Map (FOWParticleShader constants)");
+            Status ms = hrOk(ctx->Map(cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mc), "Map (FOWParticleShader constants)");
             if (!ms.ok()) {
                 ID3D11ShaderResourceView* none[2] = {};
                 ctx->PSSetShaderResources(0, 2, none);
                 return ms;
             }
-            std::memcpy(mc.pData, c, kSlotsCb);
-            ctx->Unmap(p->cb, 0);
+            std::memcpy(mc.pData, c, own ? kGlobeCb : kSlotsCb);
+            ctx->Unmap(cb, 0);
             ctx->DrawIndexed(n * 6u, 0, 0);
         }
         ID3D11ShaderResourceView* none[2] = {};
