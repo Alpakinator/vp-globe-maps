@@ -94,7 +94,9 @@ float seen(float2 at) {
     return saturate((tSeen.SampleLevel(sSeen, uv, 0).x - 0.6) / 0.35);
 }
 float seen(float4 clip) { const float4 w = mul(clip, cUnproj); return seen(w.xy / w.w); }
-bool unseen(float4 a, float4 b, float4 c) { return max(seen(a), max(seen(b), seen(c))) == 0; }
+float high(float4 clip) { const float4 w = mul(clip, cUnproj); return w.z / w.w; }
+// The clouds end at 51 (cloud.cpp) and the game shows what flies over them: planes at 90, a nuclear missile at 160.
+bool unseen(float4 a, float4 b, float4 c) { return max(seen(a), max(seen(b), seen(c))) == 0 && min(high(a), min(high(b), high(c))) < 70; }
 )";
 
 // Macros: V the program's outputs, POS its position; GROUND, MAXV; OVERLAY 1 for the overlay's target;
@@ -190,7 +192,7 @@ P place(float4 clip, float strip, bool given, float down) {
     return p;
 }
 
-#if SCREEN
+#if SCREEN || OVERLAY
 float3 flatly(float4 clip) { const float4 w = mul(clip, cUnproj); return w.xyz / w.w; }
 // a place at the way (to) from the sphere point on, whose east and north are x and y
 P beside(float3 on, float3 x, float3 y, float2 to, float height) {
@@ -447,6 +449,26 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
             return;
         }
     }
+#endif
+#if OVERLAY && !GROUND
+    // The selection ring is a square of two triangles. Beside a cut, and most of all on a tile with five sides, their
+    // middles can be on two sides, which would take the halves apart: both are laid about the square's own middle.
+    if (cTouch.w == 1) {
+        const float N = cLatInt.z;
+        const float3 pa = flatly(i[0].POS), pb = flatly(i[1].POS), pc = flatly(i[2].POS);
+        const float ab = distance(pa.xy, pb.xy), bc = distance(pb.xy, pc.xy), ca = distance(pc.xy, pa.xy), l = max(ab, max(bc, ca));
+        const float2 to = (ab == l ? pa.xy + pb.xy : bc == l ? pb.xy + pc.xy : pc.xy + pa.xy) / 2;
+        const float2 m = lattice(float3(to, 0)), h = m.y > 1.5 * N ? m : float2(-m.x, 3 * N - m.y);
+        const float up = h.y - 2 * N, k = floor((2 * h.x + h.y - 2 * N) / (2 * N));
+        if (up > -1.5 && (up < 1.5 || min(h.x - k * N, (k + 3) * N - h.x - h.y) < 1.5)) {
+            const float3 on = toSphereOf(m, N, 0, false), e = toSphereOf(m + float2(0.02, 0), N, 0, false);
+            const float3 x = normalize(e - on * dot(e, on)), y = cross(on, x);
+            a = beside(on, x, y, pa.xy - to, pa.z); b = beside(on, x, y, pb.xy - to, pb.z); c = beside(on, x, y, pc.xy - to, pc.z);
+            a.pos.z = i[0].POS.z * a.pos.w; b.pos.z = i[1].POS.z * b.pos.w; c.pos.z = i[2].POS.z * c.pos.w;
+            a.front = dot(a.on, cEyeDir.xyz) - cEyeDir.w; b.front = dot(b.on, cEyeDir.xyz) - cEyeDir.w; c.front = dot(c.on, cEyeDir.xyz) - cEyeDir.w;
+        }
+    }
+    else
 #endif
     // A thing beside a cut may reach over the middle of the gap: it stays whole, on the side its middle is on.
     {
