@@ -1802,6 +1802,8 @@ c5r::Status Scene::draw(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, I
 		vppacing::PassMark(paceBefore, &Qpc);
 		const FowTerrainInputs& fi = m_fow.terrainInputs();
 		m_drawFog = fi;   // ticket 5554: the models' fog inputs of this frame (modelsFrameTextures), before any job owns the fog
+		if(m_bend)
+			m_bend->seen(fi.on ? fi.mask : nullptr, fi.windowProj[0]);
 		bool fowPlaced = false;
 		if(fi.on && fi.cameraWindow)
 		{
