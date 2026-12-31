@@ -162,7 +162,9 @@ struct PlotBlocks {
     std::vector<DrawnTree> drawn;       // the trees drawn, in layout order (one shadow quad each)
     float shadowHalf = 0;               // 6.0, or 3.6 on kinds 3 / 4
     float shadowRect[4] = {0, 0, 0, 0}; // min x, min y, max x, max y of the quads (sample frame); 0 when none drawn
-    uint64_t cutGeneration = 0;         // the cut source's generation the blocks were built at
+    uint64_t cutGeneration = 0;         // the cut source's generation the blocks were built at or last found the same at
+    std::vector<uint8_t> cut;           // per tree of the layout: 1 where the cut mask hid it
+    uint64_t version = 0;               // Placement::blocks: another number for every build
 };
 struct BuildOptions {
     bool slopeRule = true;              // false: no slope rule (comparison arms only)
@@ -222,6 +224,7 @@ public:
     void invalidateAll();
     void invalidate(int32_t x, int32_t y);
     size_t builtCount() const;
+    uint64_t builtVersion(int32_t x, int32_t y) const;   // PlotBlocks::version of the built blocks, 0 when not built
 
 private:
     struct Entry {

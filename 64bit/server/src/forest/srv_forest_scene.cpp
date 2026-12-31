@@ -857,7 +857,7 @@ bool ForestScene::pollCut()
 	return changed;
 }
 
-// A new cut grid: every plot built so far is built again with it now (stock refreshes every record on a cut change,
+// A new cut grid: every plot built so far whose trees it cuts differently is built again with it now (stock refreshes every record on a cut change,
 // trees.md 2.2), and its Tree_Shadow decal follows (addShadow keeps a decal whose content did not change).
 void ForestScene::rebuildBuilt()
 {
@@ -872,12 +872,15 @@ void ForestScene::rebuildBuilt()
 	{
 		const int32_t x = (int32_t)(uint32_t)(k & 0xFFFFFFFFu), y = (int32_t)(uint32_t)(k >> 32);
 		const c5f::PlotBlocks* pb = nullptr;
+		const uint64_t was = m_place.builtVersion(x, y);
 		if(!m_place.blocks(*m_grid, cut, x, y, &pb).ok() || !pb)
 		{
 			m_built.erase(k);
 			continue;
 		}
 		m_built[k] = cut.generation();
+		if(was && pb->version == was)
+			continue;   // the change is not at this plot's trees: nothing of it is new
 		cutRebuilds++;
 		hook(x, y, m_place.record(x, y), pb);
 	}
