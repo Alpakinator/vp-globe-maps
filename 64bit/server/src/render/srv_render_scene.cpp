@@ -4807,13 +4807,11 @@ void Scene::globeKnown(int n, bool far_)
 	static GlobeKnownFinder s_finder;
 	static uint32_t s_fog = 0;
 	static int s_n = 0;
-	static bool s_far = false, s_some = false;   // s_some: a region is published
+	static bool s_far = false;
 	const std::vector<c5r::fow::PlotState>& fog = m_fow.states();
 	const uint32_t w = m_fow.tableWidth();
 	VPShellGlobeKnown* const b = VPSHELL_GLOBEKNOWN(m_hdr);
 	const bool usable = n && w == (uint32_t)GlobeNet::width(n) && fog.size() == (size_t)w * GlobeNet::height(n);
-	if(!usable && n && n == s_n)
-		return;   // the table is being made anew, as when another player takes over: the last region holds until it is there
 	if(!usable)
 	{
 		if(s_n)
@@ -4830,17 +4828,12 @@ void Scene::globeKnown(int n, bool far_)
 	if(n == s_n && far_ == s_far && s_fog == m_fow.fogGeneration())
 		return;
 	const bool anew = n != s_n;
-	if(anew)
-		s_some = false;
 	s_n = n;
 	s_far = far_;
 	s_fog = m_fow.fogGeneration();
 	if(!s_finder.find(n, [&](int x, int y) { return fog[(size_t)y * w + x] != c5r::fow::PlotState::Unexplored; }, far_) && !anew)
 		return;
 	const GlobeKnown& k = s_finder.out;
-	if(k.state == GLOBE_KNOWN_NOTHING && s_some)
-		return;   // everybody knows some land: an empty table is one that is not filled yet, or a covered map
-	s_some = k.state != GLOBE_KNOWN_NOTHING;
 	b->seq = b->seq + 1 | 1;
 	MemoryBarrier();
 	b->what = (uint32_t)n | (uint32_t)k.state << 16 | (k.wide ? 1u << 24 : 0u);

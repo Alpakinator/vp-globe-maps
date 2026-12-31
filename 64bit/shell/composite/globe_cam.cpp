@@ -68,7 +68,7 @@ struct State
 	const unsigned char* heights;  // the EXE's height field, and the height of one of its steps
 	double step;
 	uint32_t moves, jumps, maps;
-	DWORD since;                   // when this globe came up
+	DWORD since;                   // when what the player knows was last there, or this globe came up
 	void (*projected)(const float* v, const float* out);
 	void (*log)(const char* fmt, ...);
 };
@@ -886,6 +886,8 @@ void GlobeCam_OnViews(const GlobeCamEnv& e)
 	else
 	{
 		const double dx = WrapX(gx - s.gx), dy = gy - s.gy, d = sqrt(dx * dx + dy * dy);
+		const bool nothing = !e.known || e.known->state == GLOBE_KNOWN_NOTHING;
+		if (!nothing) s.since = GetTickCount();
 		if (d > 0.02)
 		{
 			// A pan goes on in its direction frame after frame, and one of its steps may end on the middle of a plot by chance.
@@ -897,9 +899,9 @@ void GlobeCam_OnViews(const GlobeCamEnv& e)
 			else { to = Move(s.goal, dx, dy); s.moves++; }
 			to = OffPole(to);
 			// A look at a tile goes wherever that is; the player's own moves end near what they know, one tile past it as on
-			// a flat map. Until that is known the camera stays where the game put it, but not for ever.
-			const bool nothing = !e.known || e.known->state == GLOBE_KNOWN_NOTHING;
-			const bool free_ = place || (nothing && (d > kJump || GetTickCount() - s.since > 10000));
+			// a flat map. For a moment that may be missing, after a load or while another player takes over: then the camera
+			// waits. If it stays away there is no limit at all.
+			const bool free_ = place || (nothing && (d > kJump || GetTickCount() - s.since > 2000));
 			s.goal = free_ ? to : e.known ? GlobeKnown_Kept(*e.known, s.goal, to, 64.0 / s.radius) : s.goal;
 		}
 		s.mx = d > 0.02 ? dx : 0;
