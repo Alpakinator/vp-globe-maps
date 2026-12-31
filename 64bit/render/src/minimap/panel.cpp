@@ -485,6 +485,8 @@ void GlobePanel::draw(const Inputs& in, const GlobeView& v)
         return 1.0;
     };
     auto mark = [&](int plot, const uint8_t rgba[4], float radius) {
+        // on the game's own minimap the fog is drawn over the marks: nothing shows on a plot never seen
+        if (!(in.plots[(size_t)plot].flags & kExplored)) return;
         int q, r;
         GlobeNet::toLattice(plot % in.map.width, plot / in.map.width, q, r);
         double x, y;
