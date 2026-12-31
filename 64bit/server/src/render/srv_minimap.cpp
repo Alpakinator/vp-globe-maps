@@ -11,6 +11,7 @@
 #include "c5r/minimap/minimap.h"
 #include "c5r/minimap/panel.h"
 #include "c5r/globe/globe.h"
+#include "../../../shell/common/globe_known.h"
 #include "c5r/heightfield/heightfield.h"   // ticket 5922: the grid's margin columns (marginCols, marginLeft)
 #include "c5r/ice/ice.h"
 #include "c5r/heightfield/heightfield.h"
@@ -664,6 +665,107 @@ struct MinimapPass::Impl
 	uint32_t globeOutLoad = 0;               // and of this load
 	mm::GlobeView globeOutView;
 	bool globeForce = false;                 // a picture was thrown away: make one in any case
+	// Until the whole globe may be seen, the panel shows the part the active player knows (c5r::minimap::Excerpt).
+	int cellsN = 0;                          // the globe the next two are of
+	std::vector<int> cellPlot;               // the storage plot of each cell, and where it lies
+	std::vector<GlobeNet::Vec> cellAt;
+	std::vector<uint8_t> explored;           // by cell, as the region was made from it
+	std::vector<GlobeNet::Vec> knownAt;
+	GlobeKnownFinder knownFinder;            // .out: what the active player knows of the globe
+	uint32_t knownLoad = 0, knownSlot = 0;
+	int64_t snapQpc = 0;                     // for a while from here nothing glides: a load, another player's turn
+	mm::Axes knownAxes, partAxes;            // where the picture goes, and where it is
+	mm::Excerpt knownPart, part;
+	double opened = 0;                       // 0 the known part, 1 the whole globe, between: the way there
+	int64_t partQpc = 0;
+
+	// This frame's step; true while the view is not the whole globe's. cam: the camera's axes.
+	bool stepKnown(const mm::Inputs& from, int n, uint32_t loadGen, uint32_t playerSlot, bool seen, const PanelAsk& ask, const mm::Axes& cam, int64_t now)
+	{
+		if(cellsN != n)
+		{
+			cellsN = n;
+			cellPlot.clear();
+			cellAt.clear();
+			for(int y = 0; y < from.map.height; ++y)
+				for(int x = 0; x < from.map.width; ++x)
+				{
+					int q, r, cx, cy, turn;
+					GlobeNet::toLattice(x, y, q, r);
+					GlobeNet::canonical(n, q, r, cx, cy, turn);
+					if(cx != x || cy != y)
+						continue;
+					cellPlot.push_back(y * from.map.width + x);
+					cellAt.push_back(GlobeNet::toSphere(n, q, r));
+				}
+			explored.clear();
+		}
+		// after a load the camera and the news that the whole globe may be seen come later than the plots
+		if(knownLoad != loadGen || knownSlot != playerSlot || !seen || !snapQpc)
+			snapQpc = now;
+		knownLoad = loadGen;
+		knownSlot = playerSlot;
+		std::vector<uint8_t> e(cellPlot.size());
+		for(size_t i = 0; i < e.size(); ++i)
+			e[i] = (size_t)cellPlot[i] < from.plots.size() && (from.plots[cellPlot[i]].flags & mm::kExplored) ? 1 : 0;
+		const bool far = c5r::globe::announcedFar();
+		const bool other = e != explored || far != knownFar;
+		if(other)
+		{
+			explored.swap(e);
+			knownFar = far;
+			knownAt.clear();
+			for(size_t i = 0; i < explored.size(); ++i)
+				if(explored[i])
+					knownAt.push_back(cellAt[i]);
+			knownFinder.find(n, [&](int x, int y) { return (from.plots[(size_t)y * from.map.width + x].flags & mm::kExplored) != 0; }, far);
+		}
+		const GlobeKnown& known = knownFinder.out;
+		bool snap = QpcToMs(now - snapQpc) < 1500.0;
+		if(other || ask.look != view.look || ask.width != view.width || ask.height != view.height || known.state == 0)
+		{
+			snap = snap || ask.look != view.look || ask.width != view.width || ask.height != view.height;
+			knownAxes = known.state ? mm::axesAt(atan2(known.centre.y, known.centre.x), asin(std::max(-1.0, std::min(1.0, known.centre.z)))) : cam;
+			knownPart = mm::excerptOf(n, knownAt, knownAxes, ask.width, ask.height);
+		}
+		if(known.state && known.wide)   // around the place in view
+		{
+			knownAxes = cam;
+			knownPart = mm::widestExcerpt(ask.width, ask.height);
+		}
+		const double ms = std::max(0.0, std::min(100.0, QpcToMs(now - partQpc)));
+		partQpc = now;
+		if(known.state != 2)
+			opened = 0;
+		else if(snap && (opened <= 0 || opened >= 1))
+			opened = 1;
+		else
+			opened = std::min(1.0, opened + ms / 2600.0);
+		if(opened >= 1)
+			return false;
+		if(snap || !(part.scale > 0))
+		{
+			partAxes = knownAxes;
+			part = knownPart;
+		}
+		else if(opened <= 0)   // while it opens it stays where it was
+		{
+			const double t = 1 - exp(-ms / 260.0);
+			partAxes = mm::blend(partAxes, knownAxes, t);
+			part.x += (knownPart.x - part.x) * t;
+			part.y += (knownPart.y - part.y) * t;
+			part.scale *= pow(knownPart.scale / part.scale, t);
+			// there: what is left would only make pictures nobody can tell apart
+			if(fabs(knownPart.scale / part.scale - 1) < 2e-3 && hypot(knownPart.x - part.x, knownPart.y - part.y) * part.scale < 0.3 &&
+			   (1 - GlobeNet::dot(partAxes.up, knownAxes.up)) * part.scale * part.scale < 0.05 && GlobeNet::dot(partAxes.east, knownAxes.east) > 0.999998)
+			{
+				partAxes = knownAxes;
+				part = knownPart;
+			}
+		}
+		return true;
+	}
+	bool knownFar = false;
 	const std::vector<uint8_t>& rgba() const { return globeShown ? globeOut : pass.rgba(); }
 	int width() const { return globeShown ? globeOutW : pass.width(); }
 	int height() const { return globeShown ? globeOutH : pass.height(); }
@@ -1469,11 +1571,24 @@ void MinimapPass::tick(ID3D11Device* dev, ID3D11DeviceContext* ctx, VPShellHeade
 			s.view.lon = atan2(cam.up.y, cam.up.x);
 		if(ask.look != s.view.look)
 			s.spun = s.easing = false;
+		const bool inPart = s.stepKnown(in, globe, b.loadGen, pl.slot, seen, ask, cam, now);
 		s.viewSet = s.viewSet || seen;
 		s.view.look = ask.look;
 		s.view.width = ask.width;
 		s.view.height = ask.height;
-		if(ask.look == mm::Look::World)
+		s.view.open = 1;
+		if(inPart)   // nothing to turn: it shows all there is
+		{
+			const double t = s.opened * s.opened * (3 - 2 * s.opened);
+			s.spun = s.easing = false;
+			s.view.open = t;
+			s.view.still = t <= 0 && s.part.scale == s.knownPart.scale && s.part.x == s.knownPart.x && s.part.y == s.knownPart.y &&
+			               GlobeNet::dot(s.partAxes.up, s.knownAxes.up) > 1 - 1e-9;
+			s.view.part = mm::opening(s.part, t, ask.look, ask.width, ask.height);
+			s.view.axes = ask.look == mm::Look::Globe && t > 0 ? mm::blend(s.partAxes, cam, t) : s.partAxes;
+			s.view.lon = atan2(s.partAxes.up.y, s.partAxes.up.x);
+		}
+		else if(ask.look == mm::Look::World)
 			s.view.lon -= ask.dragX * mm::worldTurnPerPixel(ask.width, ask.height);
 		else
 		{
