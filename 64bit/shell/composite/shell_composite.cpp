@@ -2321,6 +2321,16 @@ extern "C" __declspec(dllexport) int __cdecl VPShell_RingSync(char* out, unsigne
 	return RingStateText(out, n) ? 1 : 0;
 }
 
+// Globe maps: a flat place of the world to its place on the globe, in the coordinates GlobeCam_Ear listens in. The proxy asks
+// for the fights' sounds. Returns 0 and leaves the place alone on a flat map.
+extern "C" __declspec(dllexport) int __cdecl VPShell_GlobePlace(float* place)
+{
+	double out[3], eye[3], middle[3], back[3];
+	if (!place || !GlobeCam_Place(place, out, eye, middle, back)) return 0;
+	for (int i = 0; i < 3; ++i) place[i] = (float)out[i];
+	return 1;
+}
+
 // Ticket 5670 (D426 step 5): a live change of an option the composite reads at its load, from the proxy's apply step
 // (proxy_shell.cpp ProxyShell::CompositeLive; any thread). Returns 1 taken, 0 an unknown key, -1 a value out of range.
 //   max_fps (VP64Options.ini [Performance] MaxFrameRate, 0..kMaxFpsCap): g_cfg.maxFps, read by the target's Present at
