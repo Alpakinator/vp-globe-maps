@@ -1,3 +1,16 @@
+# Globe for VP
+
+A mod for Civilization V with Vox Populi that turns the map into a globe of hexes and twelve pentagons. Every random map that wraps from east to west can be generated as one: choose Globe under World Shape when you set up a game. The land goes on over the poles, and units, cities, borders, missiles and the computer players all use the same round world.
+
+- **Needs** Vox Populi 5.5.1 and the 64-bit patch (VP64) 0.1b10. The VP launcher installs it and merges its DLL source with Vox Populi's.
+- **Camera:** the button beside the minimap sets the angle for each zoom.
+- **Not supported:** multiplayer over a network.
+- **Source:** the game DLL is in `CvGameCoreDLL_Expansion2/`, the three programs of the patch are in `64bit/`, the mod folder is made by `tools/globe/pack.py`.
+
+By Alpakinator. Thanks to Vern (artemigkh) for VP64, and for his help in adapting it for the globe.
+
+This repository is a fork of Vox Populi with the 64-bit patch. What follows is the patch's own description.
+
 # VP64
 
 VP64 is a runtime patch for Sid Meier's Civilization V with Vox Populi that runs the DLL and the world renderer components (re-implemented due to being memory-inefficient and buggy) in a new 64-bit server. To connect it to the original exe, it proxies user inputs and lua state between them, and draws the world renderer picture directly into the exe's frame through a shared GPU texture. It is designed to reap as many benefits from a 64bit runtime as possible while staying strictly within the bounds of a runtime patch that *NEVER* modifies the exe at rest.
