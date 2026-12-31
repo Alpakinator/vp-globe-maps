@@ -12,6 +12,7 @@
 #include "vp64_options.h"
 #include "vp_pacing.h"                   // ticket 0688: the pass's stage marks (shell/common)
 #include "globe_angle.h"                 // the camera's angles on a globe (shell/common)
+#include "globe_known.h"                 // the part of a globe the player knows (shell/common)
 #include <cstdarg>   // ticket 5801
 #include <algorithm>
 #include <atomic>
@@ -4798,6 +4799,61 @@ extern "C" __declspec(dllexport) unsigned int __cdecl VP64GlobeCameraCall(int wh
 	return angles;
 }
 
+// The part of the globe the active player knows, for the camera's limit: found anew when the fog has changed.
+void Scene::globeKnown(int n, bool far_)
+{
+	static GlobeKnownFinder s_finder;
+	static uint32_t s_fog = 0;
+	static int s_n = 0;
+	static bool s_far = false;
+	const std::vector<c5r::fow::PlotState>& fog = m_fow.states();
+	const uint32_t w = m_fow.tableWidth();
+	VPShellGlobeKnown* const b = VPSHELL_GLOBEKNOWN(m_hdr);
+	const bool usable = n && w == (uint32_t)GlobeNet::width(n) && fog.size() == (size_t)w * GlobeNet::height(n);
+	if(!usable)
+	{
+		if(s_n)
+		{
+			b->seq = b->seq + 1 | 1;
+			MemoryBarrier();
+			b->what = 0;
+			MemoryBarrier();
+			b->seq = b->seq + 1;
+		}
+		s_n = 0;
+		return;
+	}
+	if(n == s_n && far_ == s_far && s_fog == m_fow.fogGeneration())
+		return;
+	const bool anew = n != s_n;
+	s_n = n;
+	s_far = far_;
+	s_fog = m_fow.fogGeneration();
+	if(!s_finder.find(n, [&](int x, int y) { return fog[(size_t)y * w + x] != c5r::fow::PlotState::Unexplored; }, far_) && !anew)
+		return;
+	const GlobeKnown& k = s_finder.out;
+	b->seq = b->seq + 1 | 1;
+	MemoryBarrier();
+	b->what = (uint32_t)n | (uint32_t)k.state << 16 | (k.wide ? 1u << 24 : 0u);
+	if(k.wide)
+		memcpy(b->land, k.land, sizeof(k.land));
+	else
+		for(int i = 0; i < GLOBE_KNOWN_SIDES; ++i)
+		{
+			const double v[3] = {k.side[i].x, k.side[i].y, k.side[i].z};
+			for(int j = 0; j < 3; ++j)
+				b->side[i][j] = (int16_t)floor(v[j] * 32767 + 0.5);
+		}
+	MemoryBarrier();
+	b->seq = b->seq + 1;
+	static int s_state = -1;
+	const int state = k.state * 2 + k.wide;
+	if(state != s_state || anew)
+		RNote("globe: the camera's limit: %s, around it %.1f degrees", k.state == GLOBE_KNOWN_OPEN ? "none, the whole globe is open" :
+		      k.state == GLOBE_KNOWN_NOTHING ? "nothing is known yet" : k.wide ? "near known land" : "the known region", k.radius * 180 / GlobeNet::PI);
+	s_state = state;
+}
+
 // The fork: the fog's plot states and plot table are final before decide (they change only in the feed's drain and the fog's
 // init, pan-coherence.md 5.16 item 1), so handing them here copies the values the begin got at its place before 0711. Then
 // the units' head on this thread and their body as the job, with the camera and ONE clock value by value (R1, R9).
@@ -4810,6 +4866,7 @@ void Scene::globeFrame(const SceneFrame& f)
 		s_globeLook.store(m_hdr->globeLook);
 		const uint32_t n = static_cast<uint32_t>(c5r::globe::announced());
 		m_hdr->globe = n ? n | VPSHELL_GLOBE_COMING | (c5r::globe::announcedFar() ? VPSHELL_GLOBE_FAR : 0u) : 0u;   // the compositor moves the camera on the globe
+		globeKnown(static_cast<int>(n), c5r::globe::announcedFar());
 	}
 	if(stitchGlobe())   // the globe was announced after its ground
 		applyField(m_fieldTilePlots ? m_fieldTilePlots : wantTilePlots());

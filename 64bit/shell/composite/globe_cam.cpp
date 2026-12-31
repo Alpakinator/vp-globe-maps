@@ -67,6 +67,7 @@ struct State
 	const unsigned char* heights;  // the EXE's height field, and the height of one of its steps
 	double step;
 	uint32_t moves, jumps, maps;
+	DWORD since;                   // when this globe came up
 	void (*projected)(const float* v, const float* out);
 	void (*log)(const char* fmt, ...);
 };
@@ -822,6 +823,7 @@ void GlobeCam_OnViews(const GlobeCamEnv& e)
 		s.goal = OffPole(Sphere(gx, gy));
 		s.on = true;
 		s.maps++;
+		s.since = GetTickCount();
 		e.log("globe camera: on, GP(%d,0), radius %.1f", n, s.radius);
 	}
 	else
@@ -829,9 +831,16 @@ void GlobeCam_OnViews(const GlobeCamEnv& e)
 		const double dx = WrapX(gx - s.gx), dy = gy - s.gy, d = sqrt(dx * dx + dy * dy);
 		if (d > 0.02)
 		{
-			if (d > kJump || (d > 40 && PlotCentre(gx, gy))) { s.goal = Sphere(gx, gy); s.jumps++; }
-			else { s.goal = Move(s.goal, dx, dy); s.moves++; }
-			s.goal = OffPole(s.goal);
+			const bool place = d > 40 && PlotCentre(gx, gy);
+			Vec to;
+			if (d > kJump || place) { to = Sphere(gx, gy); s.jumps++; }
+			else { to = Move(s.goal, dx, dy); s.moves++; }
+			to = OffPole(to);
+			// A look at a tile goes wherever that is; the player's own moves end near what they know, one tile past it as on
+			// a flat map. Until that is known the camera stays where the game put it, but not for ever.
+			const bool nothing = !e.known || e.known->state == GLOBE_KNOWN_NOTHING;
+			const bool free_ = place || (nothing && (d > kJump || GetTickCount() - s.since > 10000));
+			s.goal = free_ ? to : e.known ? GlobeKnown_Kept(*e.known, s.goal, to, 64.0 / s.radius) : s.goal;
 		}
 		// how much of its way to the goal the EXE let the camera go
 		const double vx = WrapX(gx - s.ax), vy = gy - s.ay, w = vx * vx + vy * vy;
