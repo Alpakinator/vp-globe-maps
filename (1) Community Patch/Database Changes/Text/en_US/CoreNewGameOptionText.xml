@@ -45,7 +45,7 @@
 			<Text>This map stays flat: it does not wrap from east to west, so it cannot close into a globe.</Text>
 		</Row>
 		<Row Tag="TXT_KEY_GLOBE_NO_DLL">
-			<Text>This map is flat, not a globe: the game runs without the Globe Maps DLL. Install the mod with the newest VP launcher, which builds that DLL, and start a new game.</Text>
+			<Text>This map is flat because the globe part of the game is not installed. Get the newest Vox Populi Launcher, tick Globe Maps there and press the big button. Then start a new game.</Text>
 		</Row>
 		<Row Tag="TXT_KEY_WORLD_SHAPE_DRAWN">
 			<Text>This map stays flat: it was drawn by hand. Only random maps can be a globe.</Text>
