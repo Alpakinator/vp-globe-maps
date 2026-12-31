@@ -30,7 +30,7 @@ There is NO WARRANTY, to the extent permitted by law.
 Source code
 -----------
 
-The complete source of what is in this folder is at {SOURCE}, commit
+The source of what is in this folder is at {SOURCE}, commit
 {HEAD}: the game DLL in CvGameCoreDLL_Expansion2/, the three programs in 64bit/.
 Building the three programs for the Steam version of the game from November 2026 also needs a file with some places in the
 game's EXE that were found by hand (64bit/BUILDING.md, section 1). It is not part of this source, as it is not of the
