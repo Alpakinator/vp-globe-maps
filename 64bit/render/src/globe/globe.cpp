@@ -409,6 +409,47 @@ bool wayTo(int x0, int y0, int x1, int y1, float& dx, float& dy) {
 
 bool onCopy(float x, float y) { return !s_t.own[plotAt(s_f, x, y)]; }
 
+bool inNet(double x, double y) {
+    const Frame& f = s_f;
+    double q, r, q1, r1;
+    f.place.toLattice(x, y, q, r);
+    GlobeNet::fromSphere(f.n, GlobeNet::toSphere(f.n, q, r), q1, r1);
+    const double around = 5.0 * f.n;
+    q1 -= q;
+    q1 -= around * std::floor(q1 / around + 0.5);
+    return std::fabs(q1) < 0.02 && std::fabs(r1 - r) < 0.02;
+}
+
+void steps(double x, double y, double east[3], double north[3]) {
+    double at[3], e[3], n[3];
+    bend(x, y, 0, at);
+    bend(x + 1, y, 0, e);
+    bend(x, y + 1, 0, n);
+    double le = 0, ln = 0, both = 0;
+    for (int i = 0; i < 3; ++i) {
+        e[i] -= at[i];
+        n[i] -= at[i];
+        le += e[i] * e[i];
+        ln += n[i] * n[i];
+        both += e[i] * n[i];
+    }
+    if (le > 0.25 && le < 4 && ln > 0.25 && ln < 4 && std::fabs(both) < 0.8 * std::sqrt(le * ln)) {
+        std::copy(e, e + 3, east);
+        std::copy(n, n + 3, north);
+        return;
+    }
+    // a cut runs between them, or there is a pole: any two directions along the ground will do
+    const double up[3] = {(at[0] - s_f.tx) / s_f.radius, (at[1] - s_f.ty) / s_f.radius, at[2] / s_f.radius + 1};
+    const double l = std::sqrt(up[1] * up[1] + up[2] * up[2]);
+    if (l > 0.1) {
+        const double a[3] = {0, up[2] / l, -up[1] / l};
+        north[0] = a[0], north[1] = a[1], north[2] = a[2];
+    } else north[0] = 0, north[1] = 1, north[2] = 0;
+    east[0] = north[1] * up[2] - north[2] * up[1];
+    east[1] = north[2] * up[0] - north[0] * up[2];
+    east[2] = north[0] * up[1] - north[1] * up[0];
+}
+
 bool groundTurn(const heightfield::HeightGrid& g, double sampleX, double sampleY, float& c, float& s) {
     c = 1;
     s = 0;

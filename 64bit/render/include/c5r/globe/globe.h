@@ -77,6 +77,10 @@ bool boxHidden(float x0, float x1, float y0, float y1, float z0, float z1);
 bool offSeams(float x0, float x1, float y0, float y1);
 // True when the nearest plot is a copy beside a cut (its object is drawn at the cell itself).
 bool onCopy(float x, float y);
+// False in the net's gaps, where a flat place lies on the globe again somewhere else.
+bool inNet(double x, double y);
+// One unit east and one north of a flat place, as ways on the globe there.
+void steps(double x, double y, double east[3], double north[3]);
 // The way from plot (x0, y0) to plot (x1, y1) in the flat world, walking on over a cut: what is drawn along it is in the
 // right place on the globe. False when they are more than 16 steps apart (dx, dy unchanged).
 bool wayTo(int x0, int y0, int x1, int y1, float& dx, float& dy);
