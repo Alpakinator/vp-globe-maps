@@ -94,7 +94,9 @@ float seen(float2 at) {
     return saturate((tSeen.SampleLevel(sSeen, uv, 0).x - 0.6) / 0.35);
 }
 float seen(float4 clip) { const float4 w = mul(clip, cUnproj); return seen(w.xy / w.w); }
-bool unseen(float4 a, float4 b, float4 c) { return max(seen(a), max(seen(b), seen(c))) == 0; }
+float high(float4 clip) { const float4 w = mul(clip, cUnproj); return w.z / w.w; }
+// The clouds end at 51 (cloud.cpp) and the game shows what flies over them: planes at 90, a nuclear missile at 160.
+bool unseen(float4 a, float4 b, float4 c) { return max(seen(a), max(seen(b), seen(c))) == 0 && min(high(a), min(high(b), high(c))) < 70; }
 )";
 
 // Macros: V the program's outputs, POS its position; GROUND, MAXV; OVERLAY 1 for the overlay's target;
