@@ -87,6 +87,15 @@ gives you those. No preset changes what depends on your computer or on the insta
 
 ## The options
 
+### On globe maps
+
+On a globe the server always draws what the game would join by the neighbours of its own grid, whatever these lines say:
+`ServerUnits`, `ServerCombat`, `ServerArc`, `ServerPath`, `ServerFarmFields`, `ServerMinimap`, `ServerCities` and
+`ServerLandmarks` act as `1`,
+and `RoadLayout` as `2` unless `1` or `2` is in effect already (also with `EnableVisualAdditions = 0`). `PackTerrain` acts
+as `0`. The file and the options menu keep your own values, and the next flat map uses them again. `ServerRenderer` is the
+exception: it is read only when the game starts, and without it no globe is drawn.
+
 ### [Renderer] BakedTileCameraRadius
 
 How much of the map's terrain the patch keeps baked and ready to draw. Baked terrain is the finished ground texture of

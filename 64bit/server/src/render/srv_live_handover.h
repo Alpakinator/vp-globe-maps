@@ -14,6 +14,7 @@
 #include <atomic>
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -163,6 +164,8 @@ inline LiveHandOverTable LiveNextLoadRows()
 // The first value is what the server.cfg line gives (the proxy wrote it from its own read of the file), not the server's
 // own read: the file may change between the two reads, and the EXE's side runs with the proxy's. Every boot of the proxy
 // starts a server process of its own, so this is also the first value after a change of the mods.
+// On a globe map the running game has them as Vp64Opt::ForGlobe says, from its field on; the values beneath stay for the
+// next flat map.
 using LiveLineGet = std::function<std::string(const char*)>;
 class LiveNextLoad
 {
@@ -177,17 +180,21 @@ public:
 		m_due = true;
 	}
 	// The rest: the render thread. get: server.cfg as the server read it (asked at the first call only).
-	// At a new game's field: true when a load was announced; before = the values the game before had, per row.
-	bool take(const LiveLineGet& get, int& revision, std::vector<int>& before)
+	// At a field (globe: of a globe map): true when a load was announced, or a globe comes or goes; before = the values the
+	// game before had, per row.
+	bool take(const LiveLineGet& get, int& revision, std::vector<int>& before, bool globe = false)
 	{
-		if(!m_due)
+		if(!m_due && globe == m_globe)
 			return false;
 		init(get);
 		std::lock_guard<std::mutex> hold(m_mx);
+		if(m_due)
+			m_own = m_armed;
 		m_due = false;
+		m_globe = globe;
 		revision = m_armedRev;
 		before = m_running;
-		m_running = m_armed;
+		m_running = globe ? onGlobe(m_own) : m_own;
 		return true;
 	}
 	int running(const LiveLineGet& get, size_t row)
@@ -211,17 +218,28 @@ private:
 			v.push_back(o.value[m_rows.rows[i].id]);
 		return v;
 	}
+	std::vector<int> onGlobe(const std::vector<int>& own) const
+	{
+		std::unique_ptr<Vp64Opt::Options> o(new Vp64Opt::Options());   // off the render thread's stack
+		for(size_t i = 0; i < m_rows.count; ++i)
+			o->value[m_rows.rows[i].id] = own[i];
+		Vp64Opt::ForGlobe(o.get());
+		return values(*o);
+	}
 	void init(const LiveLineGet& get)
 	{
 		for(size_t i = m_running.size(); i < m_rows.count; ++i)
 			m_running.push_back(get && get(m_rows.rows[i].key) == "1" ? 1 : 0);
+		if(m_own.empty())
+			m_own = m_running;
 	}
 	const LiveHandOverTable m_rows;
 	std::mutex m_mx;              // m_armed, m_armedRev; nothing is called while it is held
 	std::atomic<bool> m_due{false};
 	std::vector<int> m_armed;
 	int m_armedRev = -1;
-	std::vector<int> m_running;   // the render thread's
+	std::vector<int> m_running, m_own;   // the render thread's: as they act, and without the globe's rule
+	bool m_globe = false;                // the render thread's: m_running is a globe's
 };
 
 // Whether server.cfg's line for a row is a test's own, which wins as at a start: a line the proxy never writes. No line at

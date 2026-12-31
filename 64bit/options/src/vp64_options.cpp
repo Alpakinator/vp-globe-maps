@@ -1109,6 +1109,7 @@ void Options::SetDefaults()
 	{
 		value[i] = kDefs[i].defaultValue;
 		fromFile[i] = 0;
+		byMap[i] = 0;
 	}
 	for (int i = 0; i < kTextCount; ++i)
 	{
@@ -1392,6 +1393,11 @@ ExtraState ExtraAt(const Options& o, Id id, int depth)
 {
 	if ((int)id < 0 || (int)id >= (int)kCount || !IsExtraRow(kDefs[id])) return NotAnExtra();
 	const Def& d = kDefs[id];
+	if (o.byMap[id])
+	{
+		const ExtraState s = {o.value[id] != 0, o.value[id], o.value[id] != 0 ? kExtraOn : kExtraFlagOff, id};
+		return s;
+	}
 	ExtraState need = NotAnExtra();
 	const ExtraState* needp = NULL;
 	if (d.needsKey)
@@ -1437,6 +1443,30 @@ ExtraState ExtraOf(const Def& d, int ownValue, const ExtraState* need, const Opt
 }
 
 ExtraState Extra(const Options& o, Id id) { return ExtraAt(o, id, 0); }
+
+void ForGlobe(Options* o)
+{
+	static const struct
+	{
+		Id id;
+		int value;   // 0: off; otherwise what a player who has it off gets
+	} k[] = {
+	    {kServerUnits, 1}, {kServerCombat, 1},   // walks and fights between neighbours; the fights need the units
+	    {kServerArc, 1}, {kServerPath, 1}, {kServerFarmFields, 1}, {kServerMinimap, 1},
+	    {kServerCities, 1},                      // the bridges
+	    {kServerLandmarks, 1},                   // improvements that reach over a cut
+	    {kRoadLayout, 2},                        // every two neighbours joined, as the game does
+	    {kPackTerrain, 0},                       // the server writes the game's terrain field anew
+	};
+	for (size_t i = 0; i < sizeof(k) / sizeof(k[0]); ++i)
+	{
+		const Id id = k[i].id;
+		const int now = IsExtraRow(kDefs[id]) ? Extra(*o, id).value : o->value[id];
+		if ((now != 0) == (k[i].value != 0)) continue;
+		o->value[id] = k[i].value;
+		o->byMap[id] = 1;
+	}
+}
 
 size_t DescribeExtraOf(const Def& d, int ownValue, bool ownFromFile, const ExtraState& s, const Options& o, char* buf,
                        size_t cap)
@@ -1488,6 +1518,16 @@ size_t DescribeExtra(const Options& o, Id id, char* buf, size_t cap)
 	{
 		char line[64];
 		_snprintf_s(line, sizeof(line), _TRUNCATE, "option %d: not an extra", (int)id);
+		Appender a = {buf, cap, 0};
+		a.Put(line);
+		a.Finish();
+		return a.len;
+	}
+	if (o.byMap[id])
+	{
+		char line[200];
+		_snprintf_s(line, sizeof(line), _TRUNCATE, "%s: %s (%s = %d on every globe map)", kDefs[id].key,
+		            o.value[id] ? "in effect" : "off", kDefs[id].key, o.value[id]);
 		Appender a = {buf, cap, 0};
 		a.Put(line);
 		a.Finish();

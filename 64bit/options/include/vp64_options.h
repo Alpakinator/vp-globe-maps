@@ -565,6 +565,7 @@ struct Options
 	unsigned char fromFile[kCount];
 	char text[kTextCount][kMaxTextBytes + 1];  // ticket 0680: the text options, NUL-terminated UTF-8
 	unsigned char textFromFile[kTextCount];
+	unsigned char byMap[kCount];  // 1: the map decided the value (ForGlobe), whatever the option's own line and switch say
 	Options() { SetDefaults(); }
 	void SetDefaults();
 	int Get(Id id) const { return value[id]; }
@@ -617,6 +618,12 @@ struct Options
 	ExtraState Extra(Id id) const;                                             // Vp64Opt::Extra(*this, id)
 };
 inline ExtraState Options::Extra(Id id) const { return Vp64Opt::Extra(*this, id); }
+
+// The values that act on a globe map, from the player's own: the server draws everything that the game would join by the
+// neighbours of its own grid, which on a globe are not the true ones (ServerRenderer = 1 draws the globe itself, so it is
+// not decided here). The one place of this rule. The values in force stay the player's: each side applies this to a copy
+// while a globe is played (srv_render_options.cpp, proxy_options.cpp LiveOptionsMap, proxy_terrainpool.cpp).
+void ForGlobe(Options* o);
 
 // ================================================================================================ parsing
 // Warnings are complete lines without a trailing newline, for example

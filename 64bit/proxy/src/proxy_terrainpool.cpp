@@ -14,6 +14,7 @@
 #include "vp64_options.h"
 #include "proxy_terrainpool.h"
 #include "proxy_options.h"   // ticket 5732: LiveOptionsBeforeLoad
+#include "proxy_globe.h"     // OnGlobe
 #include "proxy_terrainpack.h"
 #include "proxy_scenes_kept.h"   // ticket 5822
 #include "proxy_addrspace.h"     // ticket 5822: DetectWine
@@ -87,7 +88,7 @@ struct Lock
 	~Lock() { InterlockedExchange(&g_lock, 0); }
 };
 
-bool g_packThisMap = false;   // ticket 5780: [Memory] PackTerrain when the game now loading was started
+Vp64Opt::Options g_thisLoad;   // ticket 5780: the values when the game now loading was started ([Memory] PackTerrain)
 void LogLine(const char* line) { ProxyRtInt::Log("%s", line); }
 
 void Before(const char* trigger)
@@ -98,7 +99,7 @@ void Before(const char* trigger)
 	ProxyRtInt::LiveOptionsBeforeLoad(trigger, &now);
 	Lock l;
 	ProductEnv e;
-	g_packThisMap = now.PackTerrain() != 0;   // of this load's values, as the lines below (ProxyOptions() has the process start's)
+	g_thisLoad = now;   // as the lines below (ProxyOptions() has the process start's)
 	// Ticket 5822: the number of leaders' scenes the EXE keeps, before it loads the first one of this game
 	ProxyScenesKept::BeforeGame(e.ImageBase(), now.LeaderScenesKept(), ProxyAddrSpace::DetectWine(), trigger, LogLine);
 	ProxyTerrainPool::BeforeGame(e, now.FreeTerrainReserve() != 0, trigger);
@@ -119,12 +120,15 @@ void ProxyHook_ICvGame2_Read(Proxy_ICvGame2& self, FDataStream& kStream)
 
 void ProxyHook_ICvGameContext3_SetGraphicsInitialized(Proxy_ICvGameContext3& self, bool bVal)
 {
+	const bool globe = bVal && ProxyGlobe::OnGlobe();
+	if (bVal) ProxyRtInt::LiveOptionsMapBuilt(globe);
 	ProxyFwd_ICvGameContext3_SetGraphicsInitialized(self, bVal);
 	if (bVal)
 	{
 		Lock l;
 		ProductEnv e;
+		if (globe) Vp64Opt::ForGlobe(&g_thisLoad);   // the map is known now, and was not when the load began
 		ProxyTerrainPool::AfterMapBuild(e);
-		ProxyTerrainPack::AfterMapBuild(e, g_packThisMap);
+		ProxyTerrainPack::AfterMapBuild(e, g_thisLoad.PackTerrain() != 0);
 	}
 }

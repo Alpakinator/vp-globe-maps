@@ -60,7 +60,8 @@ Vp64Opt::Options g_rlOffered;            // the newest revision offered (under g
 int g_rlOfferedRev = -1;
 volatile LONG g_rlDue = 0;
 // the render thread's
-Vp64Opt::Options g_rlInForce;
+Vp64Opt::Options g_rlOwn, g_rlInForce;   // the player's values; the same as they act on the map that is drawn
+bool g_rlGlobe = false;
 int g_rlRev = -1;
 long long g_rlFrom = -1, g_rlLastFrame = 0;
 bool g_rlInit = false, g_rlHaveFrame = false;
@@ -69,7 +70,7 @@ volatile LONG g_rlNetwork = 0;   // ticket 5819
 void RenderLiveInit()
 {
 	if (g_rlInit) return;
-	g_rlInForce = SrvOptions();
+	g_rlOwn = g_rlInForce = SrvOptions();
 	g_rlInit = true;
 }
 
@@ -113,23 +114,29 @@ void RenderOffer(const Vp64Opt::Options& o, int revision)
 void RenderSetNetworkGame(bool on) { InterlockedExchange(&g_rlNetwork, on ? 1 : 0); }
 bool RenderNetworkGame() { return g_rlNetwork != 0; }
 
-void AtRenderFrame(long long frameId)
+void AtRenderFrame(long long frameId, bool globe)
 {
 	if (g_rlHaveFrame && frameId == g_rlLastFrame) return;   // a redraw of the same frame keeps its revision
 	g_rlHaveFrame = true;
 	g_rlLastFrame = frameId;
-	if (!g_rlDue || InterlockedExchange(&g_rlDue, 0) == 0) return;
+	const bool due = g_rlDue && InterlockedExchange(&g_rlDue, 0) != 0;
+	if (!due && globe == g_rlGlobe) return;
 	RenderLiveInit();
-	EnterCriticalSection(&g_rl.cs);
-	const Vp64Opt::Options next = g_rlOffered;
-	const int rev = g_rlOfferedRev;
-	LeaveCriticalSection(&g_rl.cs);
+	if (due)
+	{
+		EnterCriticalSection(&g_rl.cs);
+		g_rlOwn = g_rlOffered;
+		g_rlRev = g_rlOfferedRev;
+		LeaveCriticalSection(&g_rl.cs);
+	}
+	g_rlGlobe = globe;
+	Vp64Opt::Options next = g_rlOwn;
+	if (globe) Vp64Opt::ForGlobe(&next);
 	const std::string line = Changes(g_rlInForce, next);
 	g_rlInForce = next;
-	g_rlRev = rev;
 	g_rlFrom = frameId;
-	srvrender::RNote("options: live: revision %d in force for the renderer from frame %lld: %s (ticket 5668)", rev, frameId,
-	                 line.c_str());
+	srvrender::RNote("options: live: revision %d in force for the renderer from frame %lld%s: %s (ticket 5668)", g_rlRev, frameId,
+	                 globe ? " (a globe map)" : "", line.c_str());
 }
 
 const Vp64Opt::Options& Render(int* revision, long long* fromFrame)

@@ -418,17 +418,12 @@ bool TakeLook(LiveLook* out)
 bool g_applyDue = false;
 unsigned g_applyRev = 0;
 Vp64Opt::Options g_applyBefore, g_applyAfter;
+bool g_globe = false;              // LiveOptionsMap's answer: the features run as on a globe
 
-// Globe maps: what the game itself draws stands on the flat net, so on a globe the server draws all that it can, whatever the
-// file says. g_live stays what the file gives (the menu shows it), and a flat map has it in force as it is.
-bool g_globe = false;
-const Vp64Opt::Id kGlobeNeeds[] = {Vp64Opt::kServerUnits,  Vp64Opt::kServerCombat, Vp64Opt::kServerArc,       Vp64Opt::kServerPath,
-                                   Vp64Opt::kServerCities, Vp64Opt::kServerLandmarks, Vp64Opt::kModelStore, Vp64Opt::kServerMinimap};
-
-Vp64Opt::Options InForce(const Vp64Opt::Options& live)
+Vp64Opt::Options OnMap(const Vp64Opt::Options& own, bool globe)
 {
-	Vp64Opt::Options o = live;
-	for (int i = 0; g_globe && i < (int)(sizeof(kGlobeNeeds) / sizeof(kGlobeNeeds[0])); ++i) o.value[kGlobeNeeds[i]] = 1;
+	Vp64Opt::Options o = own;
+	if (globe) Vp64Opt::ForGlobe(&o);
 	return o;
 }
 
@@ -551,8 +546,8 @@ void LiveTakeLocked(const Vp64Opt::Options& next, int n)
 	g_live = next;
 	++g_liveRev;
 	g_livePostDue = true;
-	if (!g_applyDue) g_applyBefore = InForce(before);   // ticket 5670: two revisions before one apply: from the older one's before
-	g_applyAfter = InForce(g_live);
+	if (!g_applyDue) g_applyBefore = before;   // ticket 5670: two revisions before one apply: from the older one's before
+	g_applyAfter = g_live;
 	g_applyRev = g_liveRev;
 	g_applyDue = true;
 	ProxyRtInt::Log("options: live: revision %u: %d change(s) read from %s: %s (ticket 5668)", g_liveRev, n,
@@ -737,7 +732,7 @@ void LivePost()
 	{
 		LiveLock lock;
 		if (!g_livePostDue) return;
-		n = Vp64Opt::EncodeLive(InForce(g_live), g_liveRev, buf, sizeof(buf));
+		n = Vp64Opt::EncodeLive(g_live, g_liveRev, buf, sizeof(buf));
 		rev = g_liveRev;
 	}
 	if (n > sizeof(buf))
@@ -798,11 +793,28 @@ void LiveOptionsPollAt(unsigned long nowMs)
 			// Ticket 5670: the proxy's apply step, outside the lock (a sink may take a feature's own lock or cross to the
 			// DLL); the post below then carries the same revision to the server.
 			g_applyDue = false;
-			ProxyLiveApply(g_applyBefore, g_applyAfter, g_applyRev);
+			ProxyLiveApply(OnMap(g_applyBefore, g_globe), OnMap(g_applyAfter, g_globe), g_applyRev);
 		}
 	}
 	if (g_livePostDue) LivePost();
 }
+
+void LiveOptionsMap(bool globe)
+{
+	LiveOptionsMapBuilt(globe);
+	if (globe == g_globe) return;
+	Vp64Opt::Options own = g_options;
+	unsigned rev = 0;
+	if (g_liveOn) LiveOptionsValues(&own, &rev);
+	g_globe = globe;
+	Log("options: live: %s", globe ? "a globe map: the server draws what the game would join by its own grid, whatever the "
+	                                 "options file says" : "a flat map again: the options file's values");
+	ProxyLiveApply(OnMap(own, !globe), OnMap(own, globe), rev);
+}
+
+void LiveOptionsMapBuilt(bool globe) { ProxyLiveGlobe(globe); }
+
+bool LiveOptionsOnGlobe() { return g_globe; }
 
 bool LiveOptionsSet(const char* key, const char* value, std::string* why)
 {
@@ -861,30 +873,6 @@ bool LiveOptionsSet(const char* key, const char* value, std::string* why)
 	return false;
 }
 
-void LiveOptionsGlobe(bool globe)
-{
-	LiveLock lock;
-	if (!g_liveOn || globe == g_globe) return;
-	const Vp64Opt::Options before = InForce(g_live);
-	g_globe = globe;
-	const Vp64Opt::Options after = InForce(g_live);
-	char line[4096];
-	const int n = Vp64Opt::CountChanges(before, after);
-	if (n) Vp64Opt::DescribeChanges(before, after, line, sizeof(line));
-	Log("options: live: a %s map: %s%s", globe ? "globe" : "flat", n ? "in force now, whatever the file says: " : "nothing changes",
-	    n ? line : "");
-	if (!n) return;
-	++g_liveRev;
-	g_livePostDue = true;
-	if (!g_applyDue) g_applyBefore = before;
-	g_applyAfter = after;
-	g_applyRev = g_liveRev;
-	g_applyDue = true;
-	InterlockedExchange(&g_liveForce, 1);
-}
-
-bool LiveOptionsOnGlobe() { return g_globe; }
-
 void LiveOptionsValues(Vp64Opt::Options* out, unsigned* revision)
 {
 	LiveLock lock;
@@ -913,7 +901,7 @@ bool LoadBeginsPost(char* why, size_t cap)
 	size_t n = 0;
 	{
 		LiveLock lock;
-		n = Vp64Opt::EncodeLive(InForce(g_live), g_liveRev, buf, sizeof(buf));
+		n = Vp64Opt::EncodeLive(g_live, g_liveRev, buf, sizeof(buf));
 	}
 	std::string w;
 	if (n <= sizeof(buf) && ProxyRtInt::PostLiveOptions(buf, (unsigned)n, &w)) return true;
@@ -928,6 +916,7 @@ namespace ProxyRtInt
 void LiveOptionsBeforeLoad(const char* trigger, Vp64Opt::Options* newest)
 {
 	*newest = g_options;
+	ProxyLiveGlobe(false);   // the next map is not known yet
 	if (!g_liveOn) return;
 	Vp64Opt::Options now;
 	unsigned rev = 0;
@@ -945,7 +934,7 @@ void LiveOptionsBeforeLoad(const char* trigger, Vp64Opt::Options* newest)
 		if (g_livePending)
 			Log("options: LOUD: live: %s is still being written: this load takes the values in force (revision %u) (ticket 5912)",
 			    g_livePathU8, g_liveRev);
-		now = InForce(g_live);
+		now = g_live;
 		rev = g_liveRev;
 	}
 	*newest = now;

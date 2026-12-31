@@ -100,10 +100,6 @@ void LiveOptionsLooksElsewhere(bool on);
 bool LiveOptionsSet(const char* key, const char* value, std::string* why);
 // The values in force and their revision (0 = the boot's). Any thread.
 void LiveOptionsValues(Vp64Opt::Options* out, unsigned* revision);
-// Globe maps: whether the map on the screen is a globe. On one the options it depends on are on, whatever the file says; the
-// next poll applies the change. The menu goes on showing the file's values.
-void LiveOptionsGlobe(bool globe);
-bool LiveOptionsOnGlobe();
 // Ticket 5732: before a game is started or loaded (proxy_terrainpool.cpp, before ICvGame1::Init or ::Read is forwarded; the
 // EXE's main thread). Looks at the file now, because no ICvGame1::Update, and so no poll, runs in the menu or under the load
 // screen; sends a revision the server does not have yet; then has the options that count from the next load taken on both
@@ -111,6 +107,14 @@ bool LiveOptionsOnGlobe();
 // and size, nothing else. A hand edit no poll has taken: a second look one second later (ticket 5912). What the proxy itself applies at once stays due for the next poll. *newest: the values of that look
 // (the boot's when no file is watched), for what else of the proxy acts before a load.
 void LiveOptionsBeforeLoad(const char* trigger, Vp64Opt::Options* newest);
+// Which map is played: on a globe the proxy's features run with the values Vp64Opt::ForGlobe makes of the player's, on the
+// next flat map with the player's own again. Before each Update on its thread; nothing is done while the answer stays the
+// same. The server is not told: it knows the map and applies the same rule to the player's values. LiveOptionsValues, and so
+// the menu, stays with those. LiveOptionsMapBuilt: the options of kLoadOptions alone, as early as the map is known, on the
+// EXE's main thread (no Update runs then).
+void LiveOptionsMap(bool globe);
+void LiveOptionsMapBuilt(bool globe);
+bool LiveOptionsOnGlobe();   // the last answer of LiveOptionsMap
 // Posts one message on the calling thread's channel (proxy_update.cpp; a stub in the offline test). false: not posted,
 // *why says why; the poll sends it again at the next call.
 bool PostLiveOptions(const unsigned char* p, unsigned n, std::string* why);

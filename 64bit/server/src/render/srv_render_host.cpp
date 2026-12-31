@@ -40,6 +40,9 @@ namespace {
 const Vp64Opt::Options* g_parseOpts = nullptr;
 std::function<std::string(const char*)> g_parseGet;
 std::string g_parseGameDir, g_parseRunDir;
+// The options act as on a globe (Vp64Opt::ForGlobe): from its announcement to the next flat map's field, so that nothing is
+// made anew twice when one globe follows another
+bool g_globeOptions = false;
 const Vp64Opt::Options& ParseOpts() { return g_parseOpts ? *g_parseOpts : SrvOptions(); }
 
 // issue 3607: render_water's mode and render_water_freeze, parsed by ParseHostConfig beside HostConfig::water (the struct is
@@ -658,6 +661,7 @@ struct Host
 	bool bakeRadiusFromOption = false;     // HostStart: cfg.bakeRadius came from [Renderer] BakedTileCameraRadius
 	bool liveInit = false;
 	int liveRev = -1;                      // the revision the scene was last brought to (-1: the start read)
+	long long liveFrom = -1;               // ... and the frame its values are in force from (a globe comes or goes without a revision)
 	Vp64Opt::Options liveValues;           // its values
 };
 
@@ -2093,16 +2097,19 @@ void PublishedAgain(Host& h, const SceneFrame& fr)
 bool LiveOptionsBeforeFrame(Host& h, int64_t frameId)
 {
 	// ticket 5668: a revision of the options the proxy posted is taken before a new frame is drawn, never inside one (D242)
-	SrvLiveOptions::AtRenderFrame(frameId);
+	if(c5r::globe::announced())
+		g_globeOptions = true;
+	SrvLiveOptions::AtRenderFrame(frameId, g_globeOptions);
 	{
 		int rev = -1;
-		const Vp64Opt::Options& now = SrvLiveOptions::Render(&rev, nullptr);
+		long long from = -1;
+		const Vp64Opt::Options& now = SrvLiveOptions::Render(&rev, &from);
 		if(!h.liveInit)
 		{
 			h.liveValues = SrvOptions();
 			h.liveInit = true;
 		}
-		if(rev != h.liveRev)
+		if(rev != h.liveRev || from != h.liveFrom)
 		{
 			std::string line;
 			bool reinit = false;
@@ -2115,10 +2122,11 @@ bool LiveOptionsBeforeFrame(Host& h, int64_t frameId)
 			if(reinit)
 				AfterSceneInit(h);   // the recorder's hooks and the TEST ice source into the new scene objects
 			h.minimap.setLive(g_minimap != 0, h.cfg.bakeInstall, h.scene.header(), h.scene.liveWorker());   // ticket 5729 (nothing when it is as it was)
-			RNote("options: live: revision %d brought to the renderer before frame %lld in %.0f ms: %s (ticket 5670)", rev,
-			      (long long)frameId, QpcToMs(Qpc() - q0), line.empty() ? "nothing it draws from changed" : line.c_str());
+			RNote("options: live: revision %d%s brought to the renderer before frame %lld in %.0f ms: %s (ticket 5670)", rev,
+			      g_globeOptions ? " (a globe map)" : "", (long long)frameId, QpcToMs(Qpc() - q0), line.empty() ? "nothing it draws from changed" : line.c_str());
 			h.liveValues = now;
 			h.liveRev = rev;
+			h.liveFrom = from;
 			if(reinit && !st.ok())
 			{
 				RNote("LOUD: options: live: the scene's re-init failed (%s): the rebuild path makes it again (ticket 5670)",
@@ -4474,14 +4482,15 @@ void NoteHandOvers(const Vp64Opt::Options& before, const Vp64Opt::Options& after
 }
 
 // Ticket 5732 (srv_live_handover.h LiveNextLoad): Scene::tapPoll asks at every field it takes, before anything is made from
-// it. A load the proxy announced: the next-load options' values go into the scene's options and into the host's parsed ones
+// it. A load the proxy announced, or a globe comes or goes: the next-load options' values go into the scene's options and into the host's parsed ones
 // (a rebuild on a new device reads those). True when the scene's options changed. A test's own server.cfg line wins.
 bool TakeNextLoadOptions(SceneOptions& o)
 {
 	LiveNextLoad& nl = LiveNextLoadSlot();
 	int rev = -1;
 	std::vector<int> had;
-	if(!g_parseGet || !nl.take(g_parseGet, rev, had))
+	g_globeOptions = c5r::globe::announced() != 0;
+	if(!g_parseGet || !nl.take(g_parseGet, rev, had, g_globeOptions))
 		return false;
 	std::unique_ptr<Vp64Opt::Options> now(new Vp64Opt::Options(SrvOptions()));   // off the render thread's stack
 	nl.keep(g_parseGet, *now);
@@ -4533,7 +4542,7 @@ c5r::Status ApplyRenderLiveOptions(Scene& scene, ID3D11Device* dev, ID3D11Device
 	{   // a revision that changes no option the renderer derives anything from: no re-parse (the parse rewrites strings)
 		bool any = false;
 		for(Vp64Opt::Id id : kRenderLiveIds)
-			any = any || b->value[id] != a->value[id];
+			any = any || b->value[id] != a->value[id] || b->byMap[id] != a->byMap[id];
 		for(size_t i = 0; i < handOver.count; ++i)
 			any = any || b->value[handOver.rows[i].id] != a->value[handOver.rows[i].id];
 		if(!any)

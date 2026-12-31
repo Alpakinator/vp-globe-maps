@@ -181,6 +181,20 @@ static void Slot()   // LiveNextLoad alone, an object of its own
 				LiveNextLoad first;
 				CHECK(first.running(get, 0) == line);   // the side the EXE runs with
 			}
+	// a globe: the server's fields from its field on, one after the other without a change, the player's own on the next flat map
+	{
+		LiveNextLoad g;
+		CHECK(!g.take(start, rev, had, false) && g.take(start, rev, had, true) && had[0] == 0 && g.running(start, 0) == 1);
+		CHECK(!g.take(start, rev, had, true) && g.running(start, 0) == 1);
+		Vp64Opt::Options k;
+		g.keep(start, k);
+		CHECK(k.ServerFarmFields() == 1);
+		CHECK(g.take(start, rev, had, false) && had[0] == 1 && g.running(start, 0) == 0);
+		CHECK(g.take(start, rev, had, true));
+		k.value[Vp64Opt::kServerFarmFields] = 1;   // switched on while the globe is played: from the next load
+		g.loadBegins(k, 7);
+		CHECK(g.take(start, rev, had, false) && rev == 7 && had[0] == 1 && g.running(start, 0) == 1);
+	}
 	CHECK(LiveNextLoadTestLine("0", 1) && LiveNextLoadTestLine("0", 0) && !LiveNextLoadTestLine("", 1));
 	// the rows: the options of the table's group, picture only, each with the values 0 and 1 and a key of its own
 	const LiveHandOverTable rows = LiveNextLoadRows();

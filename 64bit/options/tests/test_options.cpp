@@ -4501,6 +4501,44 @@ void TestLiveAndMultiplayer()
 	      strcmp(MultiplayerName(255), "?") == 0);
 }
 
+// ForGlobe: what the game would join by its own grid is the server's on a globe; nothing else changes
+void TestForGlobe()
+{
+	const Id on[] = {kServerUnits, kServerCombat, kServerArc, kServerPath, kServerFarmFields, kServerMinimap, kServerCities, kServerLandmarks};
+	for (int visual = 0; visual <= 1; ++visual)
+		for (int layout = 0; layout <= 2; ++layout)
+			for (int v = 0; v <= 1; ++v)
+			{
+				Options own;
+				for (size_t i = 0; i < sizeof(on) / sizeof(on[0]); ++i) own.value[on[i]] = v;
+				own.value[kEnableVisualAdditions] = visual;
+				own.value[kRoadLayout] = layout;
+				own.value[kPackTerrain] = v;
+				Options o = own;
+				ForGlobe(&o);
+				bool good = o.PackTerrain() == 0 && o.byMap[kPackTerrain] == v;
+				for (size_t i = 0; i < sizeof(on) / sizeof(on[0]); ++i)
+					good = good && o.value[on[i]] == 1 && o.byMap[on[i]] == !v;
+				const int had = Extra(own, kRoadLayout).value;
+				const ExtraState r = Extra(o, kRoadLayout);
+				good = good && r.on && r.value == (had ? had : 2) && o.byMap[kRoadLayout] == !had;
+				for (int i = 0; i < kCount; ++i)
+					good = good && (o.byMap[i] || (o.value[i] == own.value[i] &&
+					                              (i == kRoadLayout || Extra(o, (Id)i).value == Extra(own, (Id)i).value)));
+				Options twice = o;
+				ForGlobe(&twice);
+				good = good && memcmp(twice.value, o.value, sizeof(o.value)) == 0 && memcmp(twice.byMap, o.byMap, sizeof(o.byMap)) == 0;
+				CHECK(good);
+			}
+	Options o;
+	ForGlobe(&o);
+	char line[200];
+	DescribeExtra(o, kRoadLayout, line, sizeof(line));
+	CHECK(strcmp(line, "RoadLayout: in effect (RoadLayout = 2 on every globe map)") == 0);
+	o.SetDefaults();
+	CHECK(!o.byMap[kRoadLayout] && !Extra(o, kRoadLayout).on);
+}
+
 void TestDocs(const char* docsPath)
 {
 	FILE* f = NULL;
@@ -4747,6 +4785,7 @@ int main(int argc, char** argv)
 	TestTextOptions();
 	TestLiveAndMultiplayer();   // ticket 5667
 	TestPresets();              // ticket 6111
+	TestForGlobe();
 	TestDocs(argv[1]);
 	printf("%d passed, %d failed\n", g_pass, g_fail);
 	return g_fail ? 1 : 0;

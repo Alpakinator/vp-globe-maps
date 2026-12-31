@@ -205,6 +205,10 @@ bool ParseRefused(const std::string& text, unsigned long serverPid, Vp64Opt::Id*
 // called or posted. The EXE's main thread, not under the live lock. Returns the number of options that changed.
 typedef bool (*ProxyLiveLoadPost)(char* why, size_t cap);
 int ProxyLiveBeforeLoad(const Vp64Opt::Options& now, unsigned revision, ProxyLiveLoadPost post, const char* trigger);
+// The EXE's side of the options of kLoadOptions on the map that is loaded: on a globe Vp64Opt::ForGlobe's values, else the
+// running game's, which RunningGameValue gives in both cases. No post: the server follows the map by itself, and what it draws
+// does not wait for this. The thread of ProxyLiveApply or of ProxyLiveBeforeLoad, which never run at the same time.
+void ProxyLiveGlobe(bool globe);
 
 // A feature's live entry point whose file has no header of its own to carry it (the others are in the feature's header:
 // proxy_pacing.h, proxy_wheel.h, proxy_music_state.h, proxy_minimap_fog.h, proxy_pack.h, proxy_shell.h).

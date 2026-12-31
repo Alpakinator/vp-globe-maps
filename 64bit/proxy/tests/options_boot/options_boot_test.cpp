@@ -1148,6 +1148,54 @@ void LoadChange(int from, int to, const char* name)
 	      g_sinkCalls.size() == sinks + 1 && ProxyRtInt::g_posts.size() == posts + 2, LinesWith("live"));
 }
 
+// A globe map between flat ones, every option of the rule off in the file, in a network game too
+void TestGlobe()
+{
+	const Vp64Opt::Id live[] = {Vp64Opt::kServerMinimap, Vp64Opt::kServerPath, Vp64Opt::kServerArc, Vp64Opt::kServerUnits,
+	                            Vp64Opt::kServerCombat};
+	const size_t n = sizeof(live) / sizeof(live[0]);
+	for (int i = 0; i <= Vp64Opt::kCount; ++i) g_sinkResult[i] = ProxyLive::kApplied;
+	for (g_net = 0; g_net <= 1; ++g_net)
+	{
+		const std::string at = g_net ? "globe, network game: " : "globe: ";
+		Case c = Prepare(g_net ? "globe1" : "globe0", false);
+		WriteAll(c.opt, "[Renderer]\r\nServerUnits = 0\r\nServerCombat = 0\r\n");
+		ProxyRtInt::OptionsBoot(c.x64, false, "stock session: test");
+		BeforeLoad("ICvGame1::Init");
+		ProxyRtInt::LiveOptionsMapBuilt(false);
+		size_t s = g_sinkCalls.size();
+		ProxyRtInt::LiveOptionsMap(false);
+		ProxyRtInt::LiveOptionsPollAt(++g_applyClock);
+		const size_t posts = ProxyRtInt::g_posts.size();
+		Check((at + "a flat map: no sink").c_str(), g_sinkCalls.size() == s, CallsText(s));
+		BeforeLoad("ICvGame1::Read");
+		ProxyRtInt::LiveOptionsMapBuilt(true);
+		int v = -1;
+		Check((at + "the farm fields as soon as the map is built").c_str(),
+		      g_sinkCalls.size() == s + 1 && CallsOf(s, Vp64Opt::kServerFarmFields, &v) == 1 && v == 1, CallsText(s));
+		ProxyRtInt::LiveOptionsMap(true);
+		ProxyRtInt::LiveOptionsMap(true);
+		bool good = g_sinkCalls.size() == s + 1 + n;
+		for (size_t i = 0; i < n; ++i) good = good && CallsOf(s, live[i], &v) == 1 && v == 1;
+		Check((at + "the others at the first Update, once").c_str(), good, CallsText(s) + LinesWith("live"));
+		good = RunningFarm() == 0 && LiveGet(Vp64Opt::kServerFarmFields) == 0;
+		for (size_t i = 0; i < n; ++i) good = good && LiveGet(live[i]) == 0;
+		Check((at + "the menu's values stay the player's, and nothing is sent").c_str(), good && ProxyRtInt::g_posts.size() == posts);
+		s = g_sinkCalls.size();
+		SetPoll("ServerArc", "1");
+		Check((at + "switched on by the player there: nothing to do").c_str(), g_sinkCalls.size() == s, CallsText(s));
+		BeforeLoad("ICvGame1::Read");
+		ProxyRtInt::LiveOptionsMapBuilt(false);
+		ProxyRtInt::LiveOptionsMap(false);
+		good = g_sinkCalls.size() == s + n && CallsOf(s, Vp64Opt::kServerFarmFields, &v) == 1 && v == 0 &&
+		       CallsOf(s, Vp64Opt::kServerArc) == 0;
+		for (size_t i = 0; i < n; ++i)
+			if (live[i] != Vp64Opt::kServerArc) good = good && CallsOf(s, live[i], &v) == 1 && v == 0;
+		Check((at + "a flat map again: the player's own, the arc on").c_str(), good, CallsText(s) + LinesWith("live"));
+	}
+	g_net = 0;
+}
+
 void TestNextLoad()
 {
 	for (int i = 0; i <= Vp64Opt::kCount; ++i) g_sinkResult[i] = ProxyLive::kApplied;
@@ -1742,6 +1790,7 @@ int main(int argc, char** argv)
 	TestLive();   // ticket 5668
 	TestApply();  // ticket 5670
 	TestNextLoad();  // ticket 5732
+	TestGlobe();
 	TestUnfinished();   // ticket 5912
 	TestMusicByHand();  // ticket 5924
 	TestRefused();   // ticket 5731

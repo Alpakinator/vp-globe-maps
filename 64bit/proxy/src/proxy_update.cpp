@@ -30,6 +30,7 @@
 #include "proxy_music_state.h"  // ticket 5525
 #include "proxy_options.h"  // ticket 5668: the live path (LiveOptionsPoll, PostLiveOptions)
 #include "proxy_setup_fp.h"  // ticket 5436
+#include "proxy_globe.h"  // globe maps: OnGlobe
 #include "proxy_u8.h"  // ticket 0920
 #include <stdio.h>
 #include <string.h>
@@ -315,6 +316,7 @@ void BeforeUpdate()
 	}
 	ProxyCoreWake::OnUpdateBegin();  // ticket 5811 (K86): which thread, and that an Update runs
 	ProxyShell::OnUpdate();  // issue 9040: the view-mask re-check of the D33 configuration (proxy_shell.h)
+	LiveOptionsMap(ProxyGlobe::OnGlobe());
 	LiveOptionsPoll();  // ticket 5668: the options file once a second; a new revision is posted before this Update
 	ProxyPacing::OnUpdate();  // ticket 4662 (D165 option 3): [Performance] AiUpdateTickMs; off = nothing (proxy_pacing.h)
 	ProxyLuaExec::Poll();

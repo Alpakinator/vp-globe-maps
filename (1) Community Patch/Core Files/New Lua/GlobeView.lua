@@ -16,8 +16,6 @@ if not Map.IsGlobe then
 	end
 	return;
 end
--- What the 64-bit patch can leave to the game by its options, it draws itself on a globe.
-if VP64Globe and VP64Globe.SetShown then VP64Globe.SetShown(Map.IsGlobe()); end
 if not Map.IsGlobe() then return; end
 
 -------------------------------------------------------------------------------

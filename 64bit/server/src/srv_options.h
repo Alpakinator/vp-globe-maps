@@ -42,7 +42,9 @@ bool DllDue();                        // a revision, or a held or retried consum
 // The DLL's thread, before ICvGame1::Update: takes a waiting revision and hands it to the apply step (srv_live_apply.h,
 // ticket 5670), which calls the changed options' consumers; ctx = the DLL's game context (NULL: not known)
 void AtDllSafePoint(int turn, ICvGameContext1* ctx);
-void AtRenderFrame(long long frameId);   // the render thread, before a frame's draw: a new frame takes a waiting revision
+// The render thread, before a frame's draw: a new frame takes a waiting revision. globe: the map that is drawn is one, and
+// Render() gives the values that act there (Vp64Opt::ForGlobe)
+void AtRenderFrame(long long frameId, bool globe = false);
 // Ticket 5670 (the network hold, live-options.md 5.1): the DLL's thread, before every top-level ICvGame1::Update (before
 // DllDue is asked): asks the DLL's pregame whether a network game runs (isNetworkMultiplayerGame; hot seat is one machine
 // and is not held) at most once a second, and at once when a revision waits. While one runs, OnMessage keeps every option

@@ -46,9 +46,11 @@ long g_applies = 0, g_applied = 0, g_handed = 0, g_refused = 0, g_held = 0, g_as
 // the step before a load only; -999 = the boot's still: no load has changed it since the boot).
 const SinkFn kLoadSinks[ProxyLive::kLoadOptionCount] = {ProxyLive::SinkServerFarmFields};
 volatile LONG g_running[ProxyLive::kLoadOptionCount];
+bool g_globe = false;   // ProxyLiveGlobe: the sinks have a globe's values
 
 void ResetRunning()
 {
+	g_globe = false;
 	for (int k = 0; k < ProxyLive::kLoadOptionCount; ++k) g_running[k] = kNone;
 }
 
@@ -218,7 +220,8 @@ void ApplyWhole(int k, const Vp64Opt::Options& after, unsigned revision, NetQues
 	if (want == g_refusedAt[id]) return;  // refused before: not again until the file gives another value
 	char note[400];
 	ExtraNote(after, id, note, sizeof(note));
-	if (ProxyLive::HeldInNetworkGame(d.multiplayer))
+	// the map's value is the same on every computer of the game: it does not wait, nor does the way back from it
+	if (ProxyLive::HeldInNetworkGame(d.multiplayer) && !after.byMap[id] && !g_inForce.byMap[id])
 	{
 		const int n = net.Ask();
 		if (n != 0)
@@ -239,6 +242,7 @@ void ApplyWhole(int k, const Vp64Opt::Options& after, unsigned revision, NetQues
 	g_heldAt[id] = kNone;
 	// inForce for the sink: every value the features run with, this option's new one included
 	g_inForce.value[id] = want;
+	g_inForce.byMap[id] = after.byMap[id];
 	char text[600];
 	text[0] = 0;
 	int refused = 0, r = ProxyLive::kRefused;
@@ -530,6 +534,29 @@ void ProxyLiveApply(const Vp64Opt::Options& before, const Vp64Opt::Options& afte
 	for (int k = 0; k < ProxyLive::kOptionCount; ++k) ApplyWhole(k, after, revision, net);
 	ApplyTitle(after, revision, net);
 	KeepRefused();      // ticket 5834: a value refused now (5936: or held)
+}
+
+void ProxyLiveGlobe(bool globe)
+{
+	if (globe == g_globe) return;
+	g_globe = globe;
+	Vp64Opt::Options own = ProxyRtInt::ProxyOptions();
+	for (int k = 0; k < ProxyLive::kLoadOptionCount; ++k) own.value[ProxyLive::kLoadOptions[k]] = Running(k);
+	Vp64Opt::Options there = own;
+	Vp64Opt::ForGlobe(&there);
+	for (int k = 0; k < ProxyLive::kLoadOptionCount; ++k)
+	{
+		const Vp64Opt::Id id = ProxyLive::kLoadOptions[k];
+		if (there.value[id] == own.value[id]) continue;
+		const int want = globe ? there.value[id] : own.value[id];
+		char text[600];
+		text[0] = 0;
+		const bool ok = kLoadSinks[k](want, globe ? there : own, text, sizeof(text)) != ProxyLive::kRefused;
+		Clause(text, sizeof(text), ok ? "the feature runs with it" : "the feature refused it");
+		const Vp64Opt::Def& d = Vp64Opt::Definition(id);
+		ProxyRtInt::Log("options: %slive: [%s] %s = %d %s %s: %s", ok ? "" : "LOUD: ", d.section, d.key, want,
+		                ok ? "acts" : "NOT taken", globe ? "on this globe map" : "after the globe map", text);
+	}
 }
 
 int ProxyLiveBeforeLoad(const Vp64Opt::Options& now, unsigned revision, ProxyLiveLoadPost post, const char* trigger)
