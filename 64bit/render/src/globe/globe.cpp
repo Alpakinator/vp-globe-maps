@@ -199,6 +199,7 @@ void announce(int n, bool far) {
             skyAhead();
             groundPaintAhead();
             fow::cloudAhead();
+            fow::particlesAhead();
             groundOverlayAhead();
         });
     s_announced.store(n);   // after it: Bend::prepare() waits for what was asked for

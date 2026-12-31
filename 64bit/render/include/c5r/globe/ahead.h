@@ -13,5 +13,6 @@ void groundOverlayAhead();
 }  // namespace globe
 namespace fow {
 void cloudAhead();
+void particlesAhead();
 }  // namespace fow
 }  // namespace c5r
