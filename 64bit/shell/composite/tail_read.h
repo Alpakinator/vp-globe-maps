@@ -25,6 +25,16 @@
 #pragma once
 #include <immintrin.h>
 #include <intrin.h>
+#if defined(__clang__)
+// clang-cl (the Linux cross build): the SSE4.1 and AVX2 intrinsics are declared only for code compiled for them, while cl
+// declares them all; the two copies say so per function, so the rest of the file keeps its target and the runtime choice stays.
+#include <smmintrin.h>
+#include <avxintrin.h>
+#include <avx2intrin.h>
+#define TAILREAD_TARGET(t) __attribute__((target(t)))
+#else
+#define TAILREAD_TARGET(t)
+#endif
 #include <stdint.h>
 #include <string.h>
 
@@ -46,7 +56,7 @@ static inline int TailReadLevel()
 	return avx2 ? TAILREAD_AVX2 : TAILREAD_SSE41;
 }
 
-static inline void TailReadSse41(uint8_t* d, const uint8_t* s, size_t n)
+TAILREAD_TARGET("sse4.1") static inline void TailReadSse41(uint8_t* d, const uint8_t* s, size_t n)
 {
 	_mm_mfence();
 	size_t h = (size_t)((16u - ((uintptr_t)s & 15u)) & 15u);
@@ -72,7 +82,7 @@ static inline void TailReadSse41(uint8_t* d, const uint8_t* s, size_t n)
 	if (n > done) memcpy(d + done, s + done, n - done);
 }
 
-static inline void TailReadAvx2(uint8_t* d, const uint8_t* s, size_t n)
+TAILREAD_TARGET("avx2") static inline void TailReadAvx2(uint8_t* d, const uint8_t* s, size_t n)
 {
 	_mm_mfence();
 	size_t h = (size_t)((32u - ((uintptr_t)s & 31u)) & 31u);

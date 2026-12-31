@@ -36,6 +36,16 @@ LLD_LINK = LLVM_BIN / 'lld-link.exe'
 VCVARS64 = Path(r'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat')
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
+# Linux cross build (2026-11-27): the same compiles from Linux with clang-cl/lld-link (VP_LLVM_BIN, default
+# the Vox Populi Launcher's LLVM 18.1.8) against an xwin splat of MSVC 14.43 and SDK 10.0.26100 (VP_XWIN). Every
+# clang-cl and lld-link call goes through a wrapper (linux_toolchain) that adds /winsysroot of a folder with the arch
+# names clang expects (xwin names them x86_64/x86); vcvars' INCLUDE and LIB are not used. Windows builds are unchanged.
+LINUX = sys.platform != 'win32'
+if LINUX:
+    sys.path.insert(0, str(HERE))
+    import linux_toolchain  # noqa: E402  tools/x64-dll/linux_toolchain.py
+    LLVM_BIN = linux_toolchain.LLVM_BIN
+    CLANG_CL, LLD_LINK = linux_toolchain.wrappers()
 
 
 def _load_dll_source():
@@ -93,6 +103,8 @@ INCLUDE_DIRS = [
     r'ThirdPartyLibs\Lua51\include',
     r'CvGameCoreDLL_Expansion2',  # the Lua\CvLua*.cpp need it to find the PCH header under /Yu
 ]
+if LINUX:
+    INCLUDE_DIRS = [d.replace('\\', '/') for d in INCLUDE_DIRS]
 SHARED_PREDEFS = [
     # build_vp_clang.py
     'FXS_IS_DLL', 'WIN32', '_WINDOWS', '_USRDLL', 'EXTERNAL_PAUSING', 'CVGAMECOREDLL_EXPORTS', 'FINAL_RELEASE',
@@ -567,6 +579,8 @@ def load_vcvars_env(log, cache: Path) -> dict:
 
 
 def run_vcvars(log) -> dict:
+    if LINUX:   # no vcvars: the wrappers carry /winsysroot; only what the scripts read from the environment
+        return linux_toolchain.env()
     marker = '===VCVARS-ENV==='
     # VSCMD_SKIP_SENDTELEMETRY: vcvars otherwise starts a background PowerShell for its telemetry (bug 0108; 4000
     # group C, 2026-11-13)

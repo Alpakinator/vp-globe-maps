@@ -203,6 +203,9 @@ def build_c5render(out, say, standalone=False):
     <out>/render; returns the .lib path. Same toolchain as the server (clang-cl, C++14, /MD)."""
     rdir = out / 'render'
     cmd = [sys.executable, '-I', str(REPO / 'render' / 'build.py'), '--build-dir', str(rdir), '--target', 'c5render']
+    if x64build.LINUX:   # Linux cross build: no CMake; the same two libraries from render/build_linux.py
+        cmd = [sys.executable, '-I', str(REPO / 'render' / 'build_linux.py'), '--build-dir', str(rdir),
+               '--jobs', os.environ.get('VP_JOBS', '2')]
     if standalone:
         cmd.append('--standalone-only')
     say('build_server: ' + ' '.join(cmd))
@@ -613,6 +616,14 @@ def heap_manifest_link_lines(heap_type, sdir, lp, say=print):
     man = sdir / ('server.heap.manifest' if segment else 'server.manifest')
     man.write_text(SEGMENT_HEAP_MANIFEST if segment else UTF8_ACP_MANIFEST, encoding='utf-8')
     say(f'manifest: active code page UTF-8{", heap type segment" if segment else ""} ({man} embedded)')
+    if x64build.LINUX:   # no mt.exe: the same manifest as an RT_MANIFEST resource (type 24, id 1) compiled by llvm-rc
+        rc, res = sdir / 'server_manifest.rc', sdir / 'server_manifest.res'
+        rc.write_text(f'1 24 "{man.name}"\n', encoding='ascii')
+        cp = subprocess.run([str(x64build.LLVM_BIN / 'llvm-rc'), '/nologo', '/fo', res.name, rc.name], cwd=str(sdir),
+                            capture_output=True, text=True)
+        if cp.returncode:
+            fail(f'llvm-rc on {rc}: {(cp.stdout + cp.stderr).strip()}')
+        return ['/MANIFEST:NO', f'"{lp(res)}"']
     return ['/MANIFEST:EMBED', '/MANIFESTUAC:NO', f'"/MANIFESTINPUT:{lp(man)}"']
 
 

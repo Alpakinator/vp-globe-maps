@@ -17,6 +17,7 @@ labelled COMMIT_DEFAULT (e9d0c4837, that clone's HEAD; not checked).
 The compiler scratch folder BUILD_ROOT is VP_PROXY_GEN_WORK, else <temp>/claude/team2100 (tempfile.gettempdir()).
 """
 import importlib.util
+import sys
 import os
 import subprocess
 import tempfile
@@ -159,6 +160,8 @@ ENV_BAT = {
 INCLUDES = ['CvGameCoreDLL_Expansion2', r'CvWorldBuilderMap\include', r'CvGameCoreDLLUtil\include',
             r'CvLocalization\include', r'CvGameDatabase\include', r'FirePlace\include',
             r'FirePlace\include\FireWorks', r'ThirdPartyLibs\Lua51\include']
+if sys.platform != 'win32':
+    INCLUDES = [i.replace('\\', '/') for i in INCLUDES]
 DEFINES = ['FXS_IS_DLL', 'WIN32', '_WINDOWS', '_USRDLL', 'EXTERNAL_PAUSING', 'CVGAMECOREDLL_EXPORTS',
            'FINAL_RELEASE', '_CRT_SECURE_NO_WARNINGS', '_WINDLL', 'NDEBUG', 'STRONG_ASSUMPTIONS',
            'VPRELEASE_ERRORMSG']
@@ -175,8 +178,34 @@ def dll_args(arch):
         ['/D' + d for d in DEFINES] + ['/I' + os.path.join(FORK, i) for i in INCLUDES]
 
 
+# Linux cross build (2026-11-27): no vsvars32/vcvars64. x86 is the Vox Populi Launcher's VC9 (Windows SDK 7.0
+# in place of v6.0A) through INCLUDE and LIB (clang-cl and lld-link split them at ';' on every host); x64 is the xwin
+# MSVC 14 tree through tools/x64-dll/linux_toolchain.py's /winsysroot wrappers.
+LINUX = sys.platform != 'win32'
+if LINUX:
+    sys.path.insert(0, os.path.join(REPO, 'tools', 'x64-dll'))
+    import linux_toolchain  # noqa: E402
+    _VC9 = os.path.join(os.path.expanduser('~'), '.local/share/civ5vp-installer/toolchain-cache/winsdk-7.0/Program Files')
+    _VC9_ENV = {'INCLUDE': ';'.join([_VC9 + '/Microsoft Visual Studio 9.0/VC/include',
+                                     _VC9 + '/Microsoft SDKs/Windows/v7.0/Include']),
+                'LIB': ';'.join([_VC9 + '/Microsoft Visual Studio 9.0/VC/lib', _VC9 + '/Microsoft SDKs/Windows/v7.0/Lib'])}
+    _X64_CLANG, _X64_LLD = linux_toolchain.wrappers()
+    CLANG = str(linux_toolchain.LLVM_BIN / 'clang-cl')
+    LLD_LINK = str(linux_toolchain.LLVM_BIN / 'lld-link')
+
+
 def run_in_env(arch, argv, cwd=None):
     """Run argv (list) inside the arch's compiler environment; returns CompletedProcess (text)."""
+    if LINUX:
+        argv = list(argv)
+        env = linux_toolchain.env()
+        if arch == 'x86':
+            env.update(_VC9_ENV)
+            if argv[0] == CLANG:   # what clang-cl detects from vsvars32 on Windows: VC9's MSVC 15.00 (no magic statics)
+                argv.insert(1, '-fms-compatibility-version=15.00')
+        else:
+            argv[0] = {CLANG: str(_X64_CLANG), LLD_LINK: str(_X64_LLD)}.get(argv[0], argv[0])
+        return subprocess.run(argv, capture_output=True, text=True, errors='replace', cwd=cwd, env=env)
     cmd = 'cmd /d /s /c ""%s" >NUL && %s"' % (ENV_BAT[arch], ' '.join('"%s"' % a for a in argv))
     # bug 0108: vcvars otherwise starts a background PowerShell for its telemetry
     env = dict(os.environ, VSCMD_SKIP_SENDTELEMETRY='1')
