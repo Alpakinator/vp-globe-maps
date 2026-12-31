@@ -78,6 +78,9 @@ void FowModels_OnPresent(const FowModelsEnv& env);
 // Ticket 0394: the frame's first ExecuteCommandList on the immediate context, before the original call (the EXE's main
 // thread; the frame's OverlayProj is final by then). Moves the local mask to the frame's window when it changed.
 void FowModels_OnFrameStart(ID3D11DeviceContext* ctx);
+// A globe's map: the mask the models have bound (the frame's window) and the one of the whole map with its OverlayProj.
+// False: there is none, or no mask yet.
+bool FowModels_Whole(ID3D11ShaderResourceView** window, ID3D11ShaderResourceView** whole, const float** proj);
 // The composite releases its device resources (resize, retarget): the view and FOWAnim put back, our textures released.
 void FowModels_Shutdown(const char* why);
 // DLL_PROCESS_DETACH at the process's end: the view entry and FOWAnim put back (no D3D call); log may be null.

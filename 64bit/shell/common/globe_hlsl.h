@@ -238,6 +238,9 @@ void put(inout TriangleStream<O> s, V v, P p, float4 cut, float3 fade) {
 #if GRID
     o.v.m2.xy = 0.5 + mul(sGrid, v.m2.xy - 0.5);
 #endif
+#ifdef MASKED
+    if (cSeen.x != 0) o.v.MASKED = (v.WORLD.xy - cTouch.xy) * cSeen.xz + cSeen.yw;   // its place in the mask of the whole map
+#endif
     o.v.POS = p.pos;
 #if LIT
     o.lx = p.lx;

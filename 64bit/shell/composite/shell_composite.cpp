@@ -1669,6 +1669,10 @@ static void GlobeOnViews()
 		GlobeCam_OverlayWindow(w, px, py, fx, fy);
 		GlobeOverlay_SetFrame(g_dev, w, px, py, fx, fy, Log);
 		GlobeSceneConstants sc;
+		ID3D11ShaderResourceView *window = nullptr, *whole = nullptr;
+		const float* maskProj = nullptr;
+		if (!GlobeCam_On() || !FowModels_Whole(&window, &whole, &maskProj)) window = whole = nullptr;
+		GlobeScene_SetMask(window, whole, maskProj);
 		GlobeScene_SetFrame(g_dev, g_exeBase, GlobeCam_SceneConstants(sc) ? &sc : nullptr, Log);
 		IconScale_SetFrame(g_dev, g_exeBase, GlobeCam_On(), g_cfg.globeIconScale, Log);
 	}

@@ -1896,6 +1896,13 @@ void FowModels_OnPresent(const FowModelsEnv& env)
 	if (!g_presentSawStart) Reapply(env.ctx, false);   // no frame-start hook in this frame: move it here for the next frame
 }
 
+bool FowModels_Whole(ID3D11ShaderResourceView** window, ID3D11ShaderResourceView** whole, const float** proj)
+{
+	if (g_mode != M_RUN || !g_swapped || !g_haveCopied || !g_whole || !g_localSrv || !g_srcSrv) return false;
+	*window = g_localSrv; *whole = g_srcSrv; *proj = g_copied.proj[0];
+	return true;
+}
+
 void FowModels_Shutdown(const char* why)
 {
 	if (g_mode != M_RUN) { ReleaseTextures(); g_lines.End(g_log); return; }
