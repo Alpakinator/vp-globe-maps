@@ -354,15 +354,29 @@ void RouteFrame()
 	ProxyMinimapFog::ActiveBox ab;
 	int mapW = 0, mapH = 0;
 	if (open) LoadedMapSize(&mapW, &mapH);
-	const int r = ProxyMinimapFog::ReadActiveBox(&ab, mapW, mapH);
+	int r = ProxyMinimapFog::ReadActiveBox(&ab, mapW, mapH);
 	if (r != g_mmLastBox)
 	{
 		static const char* const kBox[] = {"read", "no block for the active slot yet", "off (not armed)",
 		                                   "OFF (refused: the EXE draws its own minimap)",
-		                                   "not of the loaded map's size (ticket 5206: not live, the EXE draws its own minimap)"};
+		                                   "not of the loaded map's size: the server finds the box from the plots"};
 		RouteLog("the EXE's box: %s (slot %d, block %d x %d, box %d,%d..%d,%d, map %d x %d)", r >= 0 && r <= 4 ? kBox[r] : "?",
 		         ab.slot, ab.w, ab.h, ab.lowCol, ab.lowRow, ab.highCol, ab.highRow, mapW, mapH);
 		g_mmLastBox = r;
+	}
+	// The observer's slot, and any other that was not the human's at the load: the EXE keeps no block of this map's size for
+	// it, so its own minimap is a wrong picture, and a panel of another shape than the EXE's would stand still. The server
+	// has the active player's plots in any case and finds the box itself; here the whole map stands for it.
+	const bool ownBox = r == ProxyMinimapFog::kBoxNotMap;
+	if (ownBox)
+	{
+		ab.lowCol = ab.lowRow = 0;
+		ab.highCol = mapW - 1;
+		ab.highRow = mapH - 1;
+		ab.w = mapW;
+		ab.h = mapH;
+		ab.none = 0;
+		r = ProxyMinimapFog::kBoxOk;
 	}
 	UiBridge::MinimapRouteIn in;
 	memset(&in, 0, sizeof(in));
@@ -414,10 +428,8 @@ void RouteFrame()
 	MemoryBarrier();
 	L->version = VPSHELL_MMLIVE_VERSION;
 	L->proxyPid = GetCurrentProcessId();
-	// ticket 5206 (a): a block not of the loaded map's size is published as "no block" (the server waits, as for a slot
-	// without a block); mapW, mapH below stay the block's own (its size, for the readers of the live rows)
-	L->boxState = r == ProxyMinimapFog::kBoxOk ? VPMMBOX_OK
-	            : (r == ProxyMinimapFog::kBoxNoBlock || r == ProxyMinimapFog::kBoxNotMap) ? VPMMBOX_NO_BLOCK : VPMMBOX_OFF;
+	L->boxState = r == ProxyMinimapFog::kBoxOk ? VPMMBOX_OK : r == ProxyMinimapFog::kBoxNoBlock ? VPMMBOX_NO_BLOCK : VPMMBOX_OFF;
+	L->ownBox = ownBox ? 1 : 0;
 	L->loadGen = gen;
 	L->boxGen = out.boxGen;
 	L->lowCol = ab.lowCol;

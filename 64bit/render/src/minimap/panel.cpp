@@ -17,6 +17,9 @@ using GlobeNet::unit;
 using GlobeNet::vec;
 
 const int kNetWidth = 1024;    // the net's picture: about one pixel for a pixel in the middle of the globe
+const int kNetWidthNear = 2048; // the same while only a part is shown, and larger for it
+const double kRoom = 3;        // cells around the known ones
+const double kLeast = 17;      // cells across the smaller side of the picture at least
 const int kSide = 320;         // a side of the cube
 const int kCell = kSide + 2;   // with a border of one texel, so that no lookup crosses an edge
 const double kRow = 55.42562584220407;
@@ -79,6 +82,33 @@ void sphereToWorld(const Vec& p, double lon, double& x, double& y)
     x = l * std::cos(t) / (kM * slopeY(t));
     y = polyY(t);
 }
+
+// The sphere laid flat: a point t away from the middle comes to lie k sin(t / k) from it. k 2 is the equal-area map, on which
+// the whole sphere is a disc of radius 2; k 1 is the globe seen from afar.
+Vec fromPart(const Axes& a, double k, double x, double y, bool& on)
+{
+    const double r = std::hypot(x, y);
+    on = r < k;
+    if (!on) return a.up;
+    if (r < 1e-9) return a.up;
+    const double t = k * std::asin(r / k), s = std::sin(t) / r;
+    return along(a, x * s, y * s, std::cos(t));
+}
+
+bool toPart(const Axes& a, double k, const Vec& p, double& x, double& y)
+{
+    x = dot(p, a.east);
+    y = dot(p, a.north);
+    const double s = std::hypot(x, y), t = std::atan2(s, dot(p, a.up));
+    if (t >= k * GlobeNet::PI / 2) return false;
+    const double f = s > 1e-9 ? k * std::sin(t / k) / s : 1;
+    x *= f;
+    y *= f;
+    return true;
+}
+
+// how round the excerpt is while it opens: the world map takes its place as a flat one
+double roundness(const GlobeView& v) { return v.look == Look::World ? 2 : 2 - v.open; }
 
 double worldScale(int w, int h) { return std::min((w - 8) / (2 * kEqualEarthW), (h - 8) / (2 * kEqualEarthH)); }
 
@@ -152,6 +182,43 @@ Axes blend(const Axes& a, const Axes& b, double t)
     return c;
 }
 
+Excerpt excerptOf(int n, const std::vector<Vec>& cells, const Axes& a, int width, int height)
+{
+    const double cell = GlobeNet::EDGE / n;
+    double x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    for (const Vec& p : cells) {
+        double x, y;
+        if (!toPart(a, 2, p, x, y)) continue;
+        x0 = std::min(x0, x); x1 = std::max(x1, x);
+        y0 = std::min(y0, y); y1 = std::max(y1, y);
+    }
+    if (x0 > x1) x0 = x1 = y0 = y1 = 0;
+    Excerpt e;
+    e.x = 0.5 * (x0 + x1);
+    e.y = 0.5 * (y0 + y1);
+    const double w = std::min(4.0, x1 - x0 + 2 * kRoom * cell), h = std::min(4.0, y1 - y0 + 2 * kRoom * cell);
+    e.scale = std::min(std::min(width / w, height / h), std::min(width, height) / (kLeast * cell));
+    return e;
+}
+
+Excerpt widestExcerpt(int width, int height)
+{
+    Excerpt e;   // 80 degrees to the nearer side, and the corners well inside the sphere
+    e.scale = std::max(0.5 * std::min(width, height) / (2 * std::sin(GlobeNet::PI * 40 / 180)), 0.5 * std::hypot((double)width, (double)height) / 1.9);
+    return e;
+}
+
+Excerpt opening(const Excerpt& from, double t, Look look, int width, int height)
+{
+    const double to = look == Look::World ? 0.25 * std::min(width, height) : globeRadius(width, height);
+    Excerpt e;
+    e.scale = from.scale * std::pow(to / from.scale, t);
+    // what leads away from the middle closes in as fast in pixels, not in radii
+    e.x = from.x * (1 - t);
+    e.y = from.y * (1 - t);
+    return e;
+}
+
 double worldTurnPerPixel(int width, int height) { return kM * kA1 / worldScale(width, height); }
 
 double globeRadius(int width, int height) { return 0.5 * std::min(width, height) - 7; }
@@ -210,7 +277,11 @@ void latticeOf(int n, const Vec& p, double& q, double& r)
 bool pickPlot(int n, const GlobeView& v, double x, double y, int& plotX, int& plotY)
 {
     Vec p;
-    if (v.look == Look::World) {
+    if (v.open < 1) {
+        bool on;
+        p = fromPart(v.axes, roundness(v), v.part.x + (x - 0.5 * v.width) / v.part.scale, v.part.y + (0.5 * v.height - y) / v.part.scale, on);
+        if (!on) return false;
+    } else if (v.look == Look::World) {
         const double s = worldScale(v.width, v.height);
         if (!worldToSphere((x - 0.5 * v.width) / s, (0.5 * v.height - y) / s, v.lon, p)) return false;
     } else {
@@ -243,6 +314,43 @@ Status GlobePanel::init(const Textures& tex)
     return Status::Ok();
 }
 
+// the parchment below its lettering and inside its border, mirrored to and fro
+void GlobePanel::parchment(double u, double v, float out[3]) const
+{
+    const Image& f = fog_.mips[std::min<size_t>(1, fog_.mips.size() - 1)];
+    auto fold = [](double t) { t = std::fabs(t) * 0.5; t -= std::floor(t); return t < 0.5 ? 2 * t : 2 - 2 * t; };
+    const double fx = (0.10 + 0.80 * fold(u)) * f.w - 0.5, fy = (0.62 + 0.24 * fold(v * 2)) * f.h - 0.5;
+    const int x = (int)fx, y = (int)fy;
+    const float tx = (float)(fx - x), ty = (float)(fy - y);
+    for (int k = 0; k < 3; ++k) {
+        auto at = [&](int i, int j) { return (float)f.rgba[4 * ((size_t)(y + j) * f.w + x + i) + k]; };
+        out[k] = (at(0, 0) * (1 - tx) + at(1, 0) * tx) * (1 - ty) + (at(0, 1) * (1 - tx) + at(1, 1) * tx) * ty;
+    }
+}
+
+// the ground at a place, read from the net's picture itself, and the given fog where it is not known
+void GlobePanel::onNet(const Vec& p, const float fog[3], float out[3]) const
+{
+    double q, r;
+    latticeOf(n_, p, q, r);
+    const double Y = r + GlobeNet::MARGIN;
+    const int w = net_.width(), h = net_.height();
+    const uint8_t* const net = net_.rgba().data();
+    const float fx = ((float)(64.0 * (q + Y * 0.5) + 32.0 - ox_) - x0_) * scaleX_ - 0.5f;
+    const float fy = (y1_ - (float)(kRow * Y - oy_)) * scaleY_ - 0.5f;
+    const float gx = std::floor(fx), gy = std::floor(fy), tx = fx - gx, ty = fy - gy;
+    int xa = (int)gx % w;
+    if (xa < 0) xa += w;
+    const int xb = xa + 1 == w ? 0 : xa + 1;
+    const int ya = std::min(std::max((int)gy, 0), h - 1), yb = std::min(std::max((int)gy + 1, 0), h - 1);
+    const uint8_t* const c[4] = {net + 4 * ((size_t)ya * w + xa), net + 4 * ((size_t)ya * w + xb), net + 4 * ((size_t)yb * w + xa),
+                                 net + 4 * ((size_t)yb * w + xb)};
+    const float f[4] = {(1 - tx) * (1 - ty), tx * (1 - ty), (1 - tx) * ty, tx * ty};
+    const float known = (c[0][3] * f[0] + c[1][3] * f[1] + c[2][3] * f[2] + c[3][3] * f[3]) / 255;
+    for (int k = 0; k < 3; ++k)
+        out[k] = fog[k] + (c[0][k] * f[0] + c[1][k] * f[1] + c[2][k] * f[2] + c[3][k] * f[3] - fog[k]) * known;
+}
+
 void GlobePanel::buildCube(int n)
 {
     n_ = n;
@@ -250,18 +358,7 @@ void GlobePanel::buildCube(int n)
     place_.resize(count);
     cube_.assign(count * 4, 0);
     fogCube_.resize(count * 3);
-    const Image& f = fog_.mips[std::min<size_t>(1, fog_.mips.size() - 1)];
-    // the parchment below its lettering and inside its border, mirrored to and fro
-    auto fogAt = [&f](double u, double v, float out[3]) {
-        auto fold = [](double t) { t = std::fabs(t) * 0.5; t -= std::floor(t); return t < 0.5 ? 2 * t : 2 - 2 * t; };
-        const double fx = (0.10 + 0.80 * fold(u)) * f.w - 0.5, fy = (0.62 + 0.24 * fold(v * 2)) * f.h - 0.5;
-        const int x = (int)fx, y = (int)fy;
-        const float tx = (float)(fx - x), ty = (float)(fy - y);
-        for (int k = 0; k < 3; ++k) {
-            auto at = [&](int i, int j) { return (float)f.rgba[4 * ((size_t)(y + j) * f.w + x + i) + k]; };
-            out[k] = (at(0, 0) * (1 - tx) + at(1, 0) * tx) * (1 - ty) + (at(0, 1) * (1 - tx) + at(1, 1) * tx) * ty;
-        }
-    };
+    auto fogAt = [this](double u, double v, float out[3]) { parchment(u, v, out); };
     size_t i = 0;
     for (int side = 0; side < 6; ++side)
         for (int y = 0; y < kCell; ++y)
@@ -307,7 +404,7 @@ void GlobePanel::fillCube()
     }
 }
 
-void GlobePanel::look(const Vec& p, float out[3]) const
+void GlobePanel::look(const std::vector<uint8_t>& cube, int bytes, const Vec& p, float out[3])
 {
     const double ax = std::fabs(p.x), ay = std::fabs(p.y), az = std::fabs(p.z);
     int side;
@@ -318,10 +415,10 @@ void GlobePanel::look(const Vec& p, float out[3]) const
     const float fx = (float)((u / m * 0.5 + 0.5) * kSide + 0.5), fy = (float)((v / m * 0.5 + 0.5) * kSide + 0.5);
     const int x = std::min((int)fx, kCell - 2), y = std::min((int)fy, kCell - 2);
     const float tx = fx - x, ty = fy - y;
-    const uint8_t* a = &cube_[4 * (((size_t)side * kCell + y) * kCell + x)];
-    const uint8_t* b = a + 4 * kCell;
+    const uint8_t* a = &cube[bytes * (((size_t)side * kCell + y) * kCell + x)];
+    const uint8_t* b = a + bytes * kCell;
     for (int k = 0; k < 3; ++k)
-        out[k] = (a[k] * (1 - tx) + a[k + 4] * tx) * (1 - ty) + (b[k] * (1 - tx) + b[k + 4] * tx) * ty;
+        out[k] = (a[k] * (1 - tx) + a[k + bytes] * tx) * (1 - ty) + (b[k] * (1 - tx) + b[k + bytes] * tx) * ty;
 }
 
 bool GlobePanel::sameNet(const Inputs& in, int n) const
@@ -342,16 +439,17 @@ Status GlobePanel::update(const Inputs& in, int n, const GlobeView& v, bool* cha
     if (v.width < 32 || v.height < 32 || v.width > 2048 || v.height > 2048)
         return Status::fail(Err::BadLayout, "minimap: the panel's size");
     bool netChanged = false;
-    if (!sameNet(in, n)) {
+    const int netWidth = v.open < 1 ? kNetWidthNear : kNetWidth;
+    if (!sameNet(in, n) || net_.width() != netWidth) {
         // the whole net, every place known; the places beside the net stand for the cells across the cut
         haveNet_ = false;
         Inputs& a = netIn_;
         a.fit = Fit::World;
         a.map = in.map;
-        a.panel.width = a.panel.drawnWidth = kNetWidth;
+        a.panel.width = a.panel.drawnWidth = netWidth;
         a.panel.paddingX = 0;
         const ContentRect c = contentRect(a.map);
-        a.panel.height = std::max(16, (int)(kNetWidth * (c.ymax - c.ymin) / (c.xmax - c.xmin) + 0.5f));
+        a.panel.height = std::max(16, (int)(netWidth * (c.ymax - c.ymin) / (c.xmax - c.xmin) + 0.5f));
         std::copy(std::begin(in.colours), std::end(in.colours), std::begin(a.colours));
         if (in.meshKey == 0 || in.meshKey != a.meshKey) {
             a.iceTriangles = in.iceTriangles;
@@ -386,9 +484,14 @@ Status GlobePanel::update(const Inputs& in, int n, const GlobeView& v, bool* cha
             y1_ = c.ymax;
             scaleX_ = a.panel.width / (c.xmax - c.xmin);
             scaleY_ = a.panel.height / (c.ymax - c.ymin);
-            fillCube();
+            cubeOld_ = true;
+            partGround_.clear();
         }
         haveNet_ = true;
+    }
+    if (cubeOld_ && (v.open >= 1 || v.look == Look::World) && v.open > 0) {
+        fillCube();
+        cubeOld_ = false;
     }
     std::vector<uint8_t> marks;
     auto put = [&marks](const void* p, size_t s) { marks.insert(marks.end(), (const uint8_t*)p, (const uint8_t*)p + s); };
@@ -396,14 +499,29 @@ Status GlobePanel::update(const Inputs& in, int n, const GlobeView& v, bool* cha
     for (const Dot& d : in.dots) { put(&d.plot, sizeof d.plot); put(d.rgba, 4); put(&d.size, sizeof d.size); }
     auto far = [](const Vec& p, const Vec& q) { return std::fabs(p.x - q.x) + std::fabs(p.y - q.y) + std::fabs(p.z - q.z) > 5e-4; };
     bool moved = !drawn_ || v.look != last_.look || v.width != last_.width || v.height != last_.height ||
-                 std::fabs(v.lon - last_.lon) > 5e-4 || v.outline.size() != last_.outline.size();
-    if (!moved && v.look == Look::Globe) moved = far(v.axes.up, last_.axes.up) || far(v.axes.east, last_.axes.east);
+                 std::fabs(v.lon - last_.lon) > 5e-4 || v.open != last_.open || (v.open < 1 && v.still != last_.still) || v.outline.size() != last_.outline.size();
+    if (!moved && v.open < 1)   // a tenth of a pixel
+        moved = std::fabs(v.part.scale / last_.part.scale - 1) > 5e-4 || std::hypot(v.part.x - last_.part.x, v.part.y - last_.part.y) * v.part.scale > 0.1;
+    if (!moved && (v.look == Look::Globe || v.open < 1)) moved = far(v.axes.up, last_.axes.up) || far(v.axes.east, last_.axes.east);
     for (size_t i = 0; !moved && i < v.outline.size(); ++i) moved = far(v.outline[i], last_.outline[i]);
     if (!moved && !netChanged && marks == marks_) return Status::Ok();
     marks_.swap(marks);
     last_ = v;
     drawn_ = true;
-    draw(in, v);
+    if (v.open <= 0) {
+        drawPart(in, v);
+    } else if (v.open < 1 && v.look == Look::World) {   // the two maps are not of one kind: one fades into the other
+        drawPart(in, v);
+        std::vector<uint8_t> part;
+        part.swap(out_);
+        draw(in, v);
+        const int a = (int)(256 * smooth(0.35f, 1.0f, (float)v.open));
+        for (size_t i = 0; i < out_.size(); ++i) out_[i] = (uint8_t)((part[i] * (256 - a) + out_[i] * a) >> 8);
+    } else if (v.open < 1) {
+        drawPart(in, v);
+    } else {
+        draw(in, v);
+    }
     *changed = true;
     return Status::Ok();
 }
@@ -457,7 +575,7 @@ void GlobePanel::draw(const Inputs& in, const GlobeView& v)
                         p = vec(a.x * cosLon - a.y * sinLon, a.x * sinLon + a.y * cosLon, a.z);
                     }
                     float t[3];
-                    look(p, t);
+                    look(cube_, 4, p, t);
                     for (int m = 0; m < 3; ++m) sum[m] += t[m] * light;
                     ++hits;
                 }
@@ -471,9 +589,84 @@ void GlobePanel::draw(const Inputs& in, const GlobeView& v)
             uint8_t* o = &out_[4 * ((size_t)y * w + x)];
             for (int m = 0; m < 3; ++m) o[m] = (uint8_t)std::min(255.0f, (c[m] * (tries - hits) + sum[m]) / tries + 0.5f);
         }
+    drawMarks(in, v, false);
+}
 
+void GlobePanel::drawPart(const Inputs& in, const GlobeView& v)
+{
+    const int w = v.width, h = v.height;
+    w_ = w;
+    h_ = h;
+    // only the marks are new: a blinking dot, the camera's window
+    const GlobeView& o = partView_;
+    auto same = [](const Vec& a, const Vec& b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
+    if (partGround_.size() == (size_t)w * h * 4 && o.width == w && o.height == h && o.look == v.look && o.open == v.open && o.still == v.still &&
+        o.part.x == v.part.x && o.part.y == v.part.y && o.part.scale == v.part.scale && same(o.axes.up, v.axes.up) && same(o.axes.east, v.axes.east)) {
+        out_ = partGround_;
+        drawMarks(in, v, true);
+        return;
+    }
+    out_.assign((size_t)w * h * 4, 255);
+    const bool globe = v.look == Look::Globe;
+    const float open = globe ? (float)v.open : 0.0f;   // how much of the planet is to be seen in it
+    const double k = roundness(v), s = v.part.scale;
+    const float sun[3] = {-0.38f, 0.46f, 0.80f};
+    // more samples when a cell is small in the picture and it lies still
+    const int m = v.still && s * GlobeNet::EDGE / n_ < 9 ? 2 : 1;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            float fog[3], sum[3] = {0, 0, 0}, beside[3];
+            // it lies still behind the map, as large as it is on the game's own minimap
+            parchment((x + 0.5) / 320, (y + 0.5) / 380, fog);
+            space(x, y, beside);
+            for (int c = 0; c < 3; ++c) beside[c] = fog[c] + (beside[c] - fog[c]) * smooth(0.1f, 0.7f, open);
+            for (int j = 0; j < m; ++j)
+                for (int i = 0; i < m; ++i) {
+                    const double px = v.part.x + (x + (i + 0.5) / m - 0.5 * w) / s, py = v.part.y + (0.5 * h - y - (j + 0.5) / m) / s;
+                    bool on;
+                    const Vec p = fromPart(v.axes, k, px, py, on);
+                    float t[3] = {beside[0], beside[1], beside[2]};
+                    const float d = open > 0 ? (float)((std::hypot(px, py) - k) * s) : -1e6f;
+                    float air = open * 0.85f * std::exp(-std::max(d, 0.0f) / 2.2f);
+                    if (on) {
+                        float f[3] = {fog[0], fog[1], fog[2]};
+                        const float wrapped = smooth(0.4f, 1.0f, open);   // the parchment comes to lie on the globe
+                        if (wrapped > 0) {
+                            look(fogCube_, 3, p, f);
+                            for (int c = 0; c < 3; ++c) f[c] = fog[c] + (f[c] - fog[c]) * wrapped;
+                        }
+                        onNet(p, f, t);
+                        const float l = 0.50f + 0.62f * std::max(0.0f, (float)(dot(p, v.axes.east) * sun[0] + dot(p, v.axes.north) * sun[1] + dot(p, v.axes.up) * sun[2]));
+                        for (int c = 0; c < 3; ++c) t[c] *= 1 + (l - 1) * open;
+                        air = open * 0.45f * smooth(-0.10f * (float)(k * s), 0, d);
+                    }
+                    const float blue[3] = {112, 170, 235};
+                    for (int c = 0; c < 3; ++c) sum[c] += t[c] + (blue[c] - t[c]) * air;
+                }
+            uint8_t* const o = &out_[4 * ((size_t)y * w + x)];
+            for (int c = 0; c < 3; ++c) o[c] = (uint8_t)std::max(0.0f, std::min(255.0f, sum[c] / (m * m) + 0.5f));
+        }
+    partGround_ = out_;
+    partView_ = v;
+    drawMarks(in, v, true);
+}
+
+// the cities, the dots and what the camera sees
+void GlobePanel::drawMarks(const Inputs& in, const GlobeView& v, bool part)
+{
+    const int w = v.width, h = v.height;
+    const bool globe = v.look == Look::Globe;
+    const double R = part ? v.part.scale : globe ? globeRadius(w, h) : worldScale(w, h), cx = 0.5 * w, cy = 0.5 * h;
+    const double k = roundness(v);
     Canvas canvas{out_, w, h};
     auto project = [&](const Vec& p, double& x, double& y) {
+        if (part) {
+            if (!toPart(v.axes, k, p, x, y)) return -1.0;
+            const double r = std::hypot(x, y) / k;   // the edge is only one when it is the globe's
+            x = cx + (x - v.part.x) * R;
+            y = cy - (y - v.part.y) * R;
+            return globe && v.open > 0 ? std::sqrt(std::max(0.0, 1 - r * r)) : 1.0;
+        }
         if (globe) {
             x = cx + dot(p, v.axes.east) * R;
             y = cy - dot(p, v.axes.north) * R;
@@ -506,7 +699,7 @@ void GlobePanel::draw(const Inputs& in, const GlobeView& v)
         for (size_t i = 0; i < m; ++i) {
             double ax, ay, bx, by;
             const double za = project(v.outline[i], ax, ay), zb = project(v.outline[(i + 1) % m], bx, by);
-            if (za < 0 || zb < 0 || (!globe && std::fabs(ax - bx) > 0.4 * w)) continue;   // behind the globe; round the map's sides
+            if (za < 0 || zb < 0 || ((part || !globe) && std::hypot(ax - bx, ay - by) > 0.4 * w && (part ? R * k < w : true))) continue;   // behind the globe; round the map's sides
             canvas.cover(dark, ax, ay, bx, by, 1.5f);
             canvas.cover(line, ax, ay, bx, by, 0.7f);
         }

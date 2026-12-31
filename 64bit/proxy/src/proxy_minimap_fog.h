@@ -127,8 +127,8 @@ struct ActiveBox
 };
 // kBoxNotMap (ticket 5206): the active slot's block is not of the loaded map's size (mapW x mapH given and not 0): the
 // block of a slot that was not the human's at the load (the observer's, or the player the observer toggle hands control
-// to) holds 256 x 256 and a 0..255 box (5204 live, minimap-server.md 4.12); the box is not the map's, the route is not
-// live and the EXE draws its own minimap. *out is filled as for kBoxOk (the block's own size and box, for the lines).
+// to) holds 256 x 256 and a 0..255 box (5204 live, minimap-server.md 4.12); the box is not the map's: the caller
+// lets the server find it from the plots. *out is filled as for kBoxOk (the block's own size and box, for the lines).
 enum BoxResult { kBoxOk = 0, kBoxNoBlock = 1, kBoxOff = 2, kBoxRefused = 3, kBoxNotMap = 4 };
 bool ArmReader(const Target& t);   // false (one LOUD line) when the target fails a check
 // The EXE's main thread; a BoxResult. mapW x mapH: the loaded map's plots (ticket 5206: the camera block's grid, the
