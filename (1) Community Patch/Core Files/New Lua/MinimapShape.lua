@@ -227,7 +227,15 @@ local function Start(minimap)
 	if isGlobe then
 		-- dragging turns the globe under the mouse
 		local lastX, lastY;
-		ContextPtr:SetUpdate(function()
+		local waited = 0;
+		ContextPtr:SetUpdate(function(seconds)
+			-- the 64-bit patch may take the minimap over only now
+			waited = on and 0 or waited + seconds;
+			if waited > 0.5 then
+				waited = 0;
+				Apply();
+				if on then UI:RequestMinimapBroadcast(); end
+			end
 			if not on or not minimap:IsTrackingLeftMouseButton() then
 				if lastX then Map.SpinMinimap(0, 0, false); end
 				lastX = nil;

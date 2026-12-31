@@ -100,6 +100,9 @@ void LiveOptionsLooksElsewhere(bool on);
 bool LiveOptionsSet(const char* key, const char* value, std::string* why);
 // The values in force and their revision (0 = the boot's). Any thread.
 void LiveOptionsValues(Vp64Opt::Options* out, unsigned* revision);
+// Globe maps: whether the map on the screen is a globe. On one the options it depends on are on, whatever the file says; the
+// next poll applies the change. The menu goes on showing the file's values.
+void LiveOptionsGlobe(bool globe);
 // Ticket 5732: before a game is started or loaded (proxy_terrainpool.cpp, before ICvGame1::Init or ::Read is forwarded; the
 // EXE's main thread). Looks at the file now, because no ICvGame1::Update, and so no poll, runs in the menu or under the load
 // screen; sends a revision the server does not have yet; then has the options that count from the next load taken on both
