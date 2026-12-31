@@ -703,6 +703,12 @@ void* ExePlay(void*, int script, const float pos[3])
 	DWORD obj = 0;
 	if (!ReadDword(g_exe.objGlobal, obj) || !obj) return NULL;   // the game's audio is not up: nothing to play
 	float p[3] = {pos[0], pos[1], pos[2]};
+	// globe maps: the player listens from the camera over the globe; what is beside it over a cut is far away on the flat net
+	typedef int(__cdecl * GlobePlaceFn)(float*);
+	static GlobePlaceFn s_place = NULL;
+	if (!s_place)
+		if (HMODULE m = GetModuleHandleA("shell_composite.dll")) s_place = (GlobePlaceFn)GetProcAddress(m, "VPShell_GlobePlace");
+	if (s_place) s_place(p);
 	return CallPlay((void*)(ULONG_PTR)obj, script, p);
 }
 bool ExeLive(void*, void* s, int script)
