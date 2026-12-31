@@ -56,5 +56,8 @@ void GlobeCam_SlantShadow(const float m[16], float out[16]);
 // A place on the flat map (x, y, height) as this frame shows it on the sphere; the camera, the point in the middle of the
 // view, and the camera's axis pointing back, all in the same frame. False when no globe is shown.
 bool GlobeCam_Place(const float place[3], double out[3], double eye[3], double middle[3], double back[3]);
+// Around the ground in view: least x, y, most x, y in the flat world. All around the map where the view reaches over its
+// eastern edge or a pole. False when no globe is shown.
+bool GlobeCam_SeenBox(float box[4]);
 // A globe is being shown.
 bool GlobeCam_On();

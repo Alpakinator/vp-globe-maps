@@ -35,6 +35,9 @@ public:
     void reset();
     ID3D11Device* device() const;
     ID3D11DeviceContext* context() const;   // the wrapper: draws into the targets given to begin() are bent
+    // Before begin() and shadow(), every frame: the fog mask and the matrix from the flat world to it. What was never seen is
+    // then not drawn: its ground lies level, nothing stands on it and it casts no shadow. Null: all is drawn.
+    void seen(ID3D11ShaderResourceView* mask, const float* window);
     // The scene's picture under globe::frame(); no-ops when the module is off.
     void begin(ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv);
     void end();

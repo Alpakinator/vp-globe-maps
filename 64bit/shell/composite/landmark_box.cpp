@@ -178,12 +178,16 @@ void LbWidenBoxes(const LbParams& p, LbWiden* w)
 		strip.x0 = w->world.x0 + s * (float)w->strip; strip.x1 = w->strip == w->strips - 1 ? w->world.x1 : strip.x0 + s;
 		strip.y0 = w->world.y0; strip.y1 = w->world.y1;
 	}
+	LbBox more[2];
+	int extra = 0;
+	if (sweep) more[extra++] = strip;
+	if (w->haveSeen && Finite(w->seen)) more[extra++] = w->seen;
 	if (n == 1)
 	{
-		if (sweep)
+		for (int i = 0; i < extra; ++i)
 		{
-			want[0].x0 = Minf(want[0].x0, strip.x0); want[0].x1 = Maxf(want[0].x1, strip.x1);
-			want[0].y0 = Minf(want[0].y0, strip.y0); want[0].y1 = Maxf(want[0].y1, strip.y1);
+			want[0].x0 = Minf(want[0].x0, more[i].x0); want[0].x1 = Maxf(want[0].x1, more[i].x1);
+			want[0].y0 = Minf(want[0].y0, more[i].y0); want[0].y1 = Maxf(want[0].y1, more[i].y1);
 		}
 		w->out[0] = want[0];
 	}
@@ -196,8 +200,9 @@ void LbWidenBoxes(const LbParams& p, LbWiden* w)
 		const float room = iR.x0 - iL.x1 - LB_FACING_GAP;
 		if (room < 0.0f) return;   // the EXE's own boxes already meet: leave them as they are
 		LbBox oL = want[Li], oR = want[Ri];
-		if (sweep)
+		for (int i = 0; i < extra; ++i)
 		{
+			const LbBox& strip = more[i];
 			const float split = iL.x1 + 0.5f * LB_FACING_GAP;   // strip parts left of it are L's, right of it R's
 			if (strip.x0 < split)
 			{
@@ -220,8 +225,9 @@ void LbWidenBoxes(const LbParams& p, LbWiden* w)
 		}
 		// the strip's rows for every view whose final x range meets it: a facing side cut by the share above may leave part
 		// of the strip to the other view, which then needs the strip's y range too
-		if (sweep)
+		for (int i = 0; i < extra; ++i)
 		{
+			const LbBox& strip = more[i];
 			LbBox* o[2] = { &oL, &oR };
 			for (int k = 0; k < 2; ++k)
 				if (o[k]->x1 + 0.5f * LB_FACING_GAP >= strip.x0 && o[k]->x0 - 0.5f * LB_FACING_GAP <= strip.x1)
@@ -293,6 +299,8 @@ static const void* Prepare(const void* snap)
 		w.strip = (int)k; w.strips = g_sweepTotal;
 	}
 	else w.strip = -1;
+	// The server keeps what stands still from one round of the sweep to the next, but not the animals, which move.
+	w.haveSeen = GlobeCam_SeenBox(&w.seen.x0);
 	LbWidenBoxes(g_p, &w);
 	if (w.views >= 1 && Finite(w.in[0])) { g_havePrev = true; g_prev = w.in[0]; }
 	if (w.jump) g_st.jumps++;

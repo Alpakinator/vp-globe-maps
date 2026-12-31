@@ -28,6 +28,8 @@ cbuffer Globe : register(b0) {
     float4 cEyeDir;                // the sphere point under the camera; w the horizon's cosine
     float4 cEyeAt;                 // the camera in the bent space
     float4 cTouch;                 // the touching point in the world, x y; z whole turns to the map's own q; w the sea's height (the overlay: 1 for the ring)
+    float4 cSeen;                  // the fog mask's u and v from an offset: x scale, x shift, y scale, y shift
+    float4 cSeen2;                 // x: one time around the map in u, 0 without a mask
 };
 )";
 
@@ -77,6 +79,22 @@ float3 toSphereOf(float2 at, float N, float strip, bool given) {
     return normalize(w.x * v0 + w.y * v1 + w.z * v2);
 }
 float3 toSphere(float2 at, float N) { return toSphereOf(at, N, 0, false); }
+)";
+
+// What the player has never seen is not there: clouds hide it from above only, and a globe is looked at from the side too.
+// Its ground lies level at the sea's height and nothing stands on it. The mask is the one the clouds are drawn with: 1 on a
+// seen tile, less and less outside of it. For kMain with FOG 1 (the ground) or 2 (what stands on it), and for kShadow.
+static const char kSeen[] = R"(
+Texture2D tSeen : register(t0);
+SamplerState sSeen : register(s0);
+float seen(float2 at) {
+    if (cSeen2.x == 0) return 1;
+    float2 uv = at * cSeen.xz + cSeen.yw;
+    uv.x -= floor(uv.x / cSeen2.x) * cSeen2.x;
+    return saturate((tSeen.SampleLevel(sSeen, uv, 0).x - 0.6) / 0.35);
+}
+float seen(float4 clip) { const float4 w = mul(clip, cUnproj); return seen(w.xy / w.w); }
+bool unseen(float4 a, float4 b, float4 c) { return max(seen(a), max(seen(b), seen(c))) == 0; }
 )";
 
 // Macros: V the program's outputs, POS its position; GROUND, MAXV; OVERLAY 1 for the overlay's target;
@@ -145,6 +163,9 @@ P place(float4 clip, float strip, bool given, float down) {
     p.front = 1;
     float4 w = mul(clip, cUnproj);
     float3 at = w.xyz / w.w;
+#if FOG == 1
+    at.z = lerp(cTouch.w, at.z, seen(at.xy));
+#endif
     p.lat = lattice(at);
     p.on = turned(toSphereOf(p.lat, cLatInt.z, strip, given), cUp.xyz, cUp.w);
     float k = cLatInt.w + at.z - down;
@@ -274,6 +295,9 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
         s.RestartStrip();
         return;
     }
+#endif
+#if FOG == 2
+    if (unseen(i[0].POS, i[1].POS, i[2].POS)) return;
 #endif
     P a = place(i[0].POS, 0, false);
     P b = place(i[1].POS, 0, false);
@@ -503,6 +527,9 @@ void main(triangle V i[3], inout TriangleStream<V> s) {
     const float3 a = mul(i[0].POS, cUnproj).xyz, b = mul(i[1].POS, cUnproj).xyz, c = mul(i[2].POS, cUnproj).xyz;
     const float2 mid = lattice((a.xy + b.xy + c.xy) / 3);
     if (stray(mid)) return;
+#if FOG
+    if (max(seen(a.xy), max(seen(b.xy), seen(c.xy))) == 0) return;
+#endif
     put(s, i[0], a, mid);      // cProj may be slanted against the matrix of the draw: every corner is laid anew
     put(s, i[1], b, mid);
     put(s, i[2], c, mid);

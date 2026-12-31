@@ -86,6 +86,7 @@ struct LbWiden
 	bool havePrev; LbBox prev;
 	bool haveWorld; LbBox world;
 	int strip, strips;
+	bool haveSeen; LbBox seen;   // a globe: around all the ground in view, which the flat box is not
 	float grow[4];               // the motion margin given: -x, +x, -y, +y
 	bool jump, changed;
 };

@@ -627,6 +627,61 @@ void GlobeCam_AfterViews(const float min[3], const float max[3])
 	__except (EXCEPTION_EXECUTE_HANDLER) {}
 }
 
+// Every third plot that is a tile of its own; a model stands within two plots of one of them.
+bool GlobeCam_SeenBox(float box[4])
+{
+	if (!s.on || !s.proj) return false;
+	struct Spot { float x, y; Vec p; };
+	static Spot s_spots[(GlobeNet::MAX_N * 5 / 3 + 2) * (GlobeNet::MAX_N + 6)];
+	static int s_count, s_n;
+	static uint32_t s_map;
+	const int step = 3;
+	if (s_n != s.n || s_map != s.maps)
+	{
+		s_n = s.n; s_map = s.maps; s_count = 0;
+		for (int y = 1; y < GlobeNet::height(s.n); y += step)
+			for (int x = 1; x < GlobeNet::width(s.n); x += step)
+			{
+				int q, r, cx, cy, turn;
+				GlobeNet::toLattice(x, y, q, r);
+				GlobeNet::canonical(s.n, q, r, cx, cy, turn);
+				GlobeNet::toLattice(cx, cy, q, r);
+				double fx, fy;
+				ToWorld(q, r, fx, fy);
+				if (s_count == (int)(sizeof(s_spots) / sizeof(s_spots[0]))) return false;
+				Spot& a = s_spots[s_count++];
+				a.x = (float)fx; a.y = (float)fy;
+				a.p = GlobeNet::toSphere(s.n, q, r);
+			}
+	}
+	// how far around the globe from the middle of the view the ground can be in view at all
+	const double room = 3 * 64, far_ = (Angle(s.up, s.eyeDir) + acos(s.cosHorizon < -1 ? -1 : s.cosHorizon)) / s.flat + room / s.radius;
+	const double least = far_ < GlobeNet::PI ? cos(far_) : -2;
+	const double eye[3] = { s.eye[0], s.eye[1], s.eye[2] };
+	const double kx = room * sqrt(1.0 + (double)s.proj[0] * s.proj[0]), ky = room * sqrt(1.0 + (double)s.proj[5] * s.proj[5]);
+	bool any = false;
+	for (int i = 0; i < s_count; ++i)
+	{
+		const Spot& a = s_spots[i];
+		if (GlobeNet::dot(a.p, s.up) < least) continue;
+		const Vec p = GlobeFlat_Turned(a.p, s.up, s.flat);
+		const double d[3] = { GlobeNet::dot(p, s.east) * s.ball - eye[0], GlobeNet::dot(p, s.north) * s.ball - eye[1], GlobeNet::dot(p, s.up) * s.ball - eye[2] };
+		// along the camera's right, up and back
+		const double r = d[0] * s.cam[0] + d[1] * s.cam[1] + d[2] * s.cam[2], u = d[0] * s.cam[4] + d[1] * s.cam[5] + d[2] * s.cam[6];
+		const double w = -(d[0] * s.cam[8] + d[1] * s.cam[9] + d[2] * s.cam[10]);
+		if (w < -room || fabs(r * s.proj[0]) > w + kx || fabs(u * s.proj[5]) > w + ky) continue;
+		if (!any) { box[0] = box[2] = a.x; box[1] = box[3] = a.y; any = true; }
+		if (a.x < box[0]) box[0] = a.x;
+		if (a.x > box[2]) box[2] = a.x;
+		if (a.y < box[1]) box[1] = a.y;
+		if (a.y > box[3]) box[3] = a.y;
+	}
+	if (!any) return false;
+	const float more = 64.0f * step;
+	box[0] -= more; box[1] -= more; box[2] += more; box[3] += more;
+	return true;
+}
+
 // The ambient sound asks the game about every plot in view, once a second and each time that rectangle changes. In view on the
 // globe can be many times the net: it gets the ground around the middle of the picture. The EXE hands one snapshot of its
 // views to all who listen; its plots are four views of x, y, first the least, then the most.

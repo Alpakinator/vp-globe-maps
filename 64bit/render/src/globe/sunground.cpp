@@ -72,6 +72,17 @@ float highest(float2 p) {
     return Highest.Load(int3(x - floor(x / around) * around, clamp(floor((p.y / ROW + 0.5) / 8), 0, cField.w * 8 - 1), 0));
 }
 
+// 0 where the player has never been: what stands there casts no shadow on what they know
+float seen(float2 p) {
+    if (cScreen.z == 0) return 1;
+    const float Y = (p.y / ROW - 128) / 64;
+    const float3 cell = float3((p.x - 32) / 64 - Y * 0.5, Y - cNet.y, 1);
+    float2 at = float2(dot(cell, cFog.xyz), dot(cell, cFog2.xyz));
+    const float turn = 5 * cNet.x * cFog.x;
+    at.x -= floor(at.x / turn) * turn;
+    return saturate((Fog.SampleLevel(Smooth, at, 0).r - 0.6) / 0.35);
+}
+
 // how near (the cosine) the next of the twelve tiles with five sides is
 float five(float3 on) {
     const float up = on.z < 0 ? -1 : 1, half_ = on.z < 0 ? 0.5 : 0;
@@ -102,8 +113,9 @@ float shaded(float2 p, float2 d, float3 on, float3 way) {
                 [branch] if (round_) q = sampleAt(latticeOf(normalize(on + step_ * k), cNet.x));
                 const float h = height(q);
                 // the game's rule is yes or no; this is soft where a shadow ends, and where the walk does
-                const float under = saturate((h * cNet.z - start - rise * k) / SOFT) * saturate((41 - k) / 3.0);
-                lit = min(lit, 1 - under * saturate((h * 255 - 64) / 96));
+                float under = saturate((h * cNet.z - start - rise * k) / SOFT) * saturate((41 - k) / 3.0) * saturate((h * 255 - 64) / 96);
+                [branch] if (under > 0) under *= seen(q);
+                lit = min(lit, 1 - under);
             }
         }
     }

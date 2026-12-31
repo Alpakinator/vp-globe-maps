@@ -27,6 +27,7 @@ namespace {
 using globehlsl::kConstants;
 using globehlsl::kMain;
 using globehlsl::kNet;
+using globehlsl::kSeen;
 using globehlsl::kShadow;
 
 #include "forward.inl"
@@ -45,7 +46,7 @@ struct Stage {   // one output signature with its geometry shaders: whole or cut
 
 // The bending stage's program for the outputs e; pos: the member with the clip position, empty when there is none.
 std::string source(const std::vector<Element>& e, bool shadow, bool veil, std::string& pos) {
-    std::string src = std::string(kConstants) + kNet;
+    std::string src = std::string(kConstants) + kNet + kSeen;
     src += "struct V {\n";
     // members in register order; the packing rule then gives back the same registers (checked below)
     for (size_t i = 0; i < e.size(); ++i) {
@@ -78,7 +79,8 @@ struct Kind {
 
 // ahead: only have it compiled on another thread, for later
 HRESULT compile(const std::string& src, const std::string& pos, const Kind& k, bool ahead, ID3DBlob** b, ID3DBlob** err, double* ms) {
-    const D3D_SHADER_MACRO mac[] = {{"POS", pos.c_str()}, {"GROUND", k.ground ? "1" : "0"}, {"MAXV", k.veil ? "11" : k.ground ? "6" : "3"}, {"OVERLAY", "0"}, {"LIT", k.light ? "1" : "0"}, {"SEAM", k.seam ? "1" : "0"}, {"SINK", k.ice ? "1" : "0"}, {"VEIL", k.veil ? "1" : "0"}, {nullptr, nullptr}};
+    const char* const fog = k.veil ? "0" : (k.ground || k.seam) && !k.ice ? "1" : "2";
+    const D3D_SHADER_MACRO mac[] = {{"FOG", fog}, {"POS", pos.c_str()}, {"GROUND", k.ground ? "1" : "0"}, {"MAXV", k.veil ? "11" : k.ground ? "6" : "3"}, {"OVERLAY", "0"}, {"LIT", k.light ? "1" : "0"}, {"SEAM", k.seam ? "1" : "0"}, {"SINK", k.ice ? "1" : "0"}, {"VEIL", k.veil ? "1" : "0"}, {nullptr, nullptr}};
     if (!ahead) return hlslahead::Compile(&D3DCompile, src.data(), src.size(), "globe_bend.hlsl", mac, "main", "gs_5_0", b, err, ms);
     hlslahead::Ahead(&D3DCompile, src.data(), src.size(), "globe_bend.hlsl", mac, "main", "gs_5_0");
     return S_OK;
@@ -165,11 +167,12 @@ struct Lit {     // a pixel shader that takes the light from the bending stage
 };
 
 struct Constants {
-    float unproj[16], proj[16], latInt[4], lat[4], east[4], north[4], up[4], eyeDir[4], eyeAt[4], touch[4];
+    float unproj[16], proj[16], latInt[4], lat[4], east[4], north[4], up[4], eyeDir[4], eyeAt[4], touch[4], seen[4], seen2[4];
 };
 
 Layer s_layer = Layer::Ground;
 float s_sea = 10;
+float s_window[4] = {};                   // of the fog mask, see Bend::seen
 ID3D11SamplerState* s_shadow = nullptr;   // of the one Bend
 
 }  // namespace
@@ -269,6 +272,8 @@ struct Bend::Impl {
     ID3D11RenderTargetView* rtvShadow = nullptr;
     ID3D11BlendState* over = nullptr;
     ID3D11SamplerState* edge = nullptr;
+    ID3D11ShaderResourceView* mask = nullptr;   // what was seen; the fog's, not referenced
+    ID3D11SamplerState* smooth = nullptr;
     ID3D11VertexShader* vs = nullptr;
     ID3D11DomainShader* ds = nullptr;
     ID3D11GeometryShader* bound = nullptr;
@@ -589,9 +594,19 @@ struct Bend::Impl {
         if (want != bound) {
             ctx.r->GSSetShader(want, nullptr, 0);
             bound = want;
-            if (want) ctx.r->GSSetConstantBuffers(0, 1, inShadow ? &cbShadow : &cb);
+            if (want) {
+                ctx.r->GSSetConstantBuffers(0, 1, inShadow ? &cbShadow : &cb);
+                ctx.r->GSSetShaderResources(0, 1, &mask);
+                ctx.r->GSSetSamplers(0, 1, &smooth);
+            }
         }
         return true;
+    }
+
+    void unbind() {
+        ID3D11ShaderResourceView* const none = nullptr;     // the fog draws into it
+        ctx.r->GSSetShader(nullptr, nullptr, 0);
+        ctx.r->GSSetShaderResources(0, 1, &none);
     }
 
     bool seamState() {
@@ -638,6 +653,9 @@ struct Bend::Impl {
         rtvShadow = nullptr;
         if (over) over->Release();
         if (edge) edge->Release();
+        if (smooth) smooth->Release();
+        smooth = nullptr;
+        mask = nullptr;
         over = nullptr;
         edge = s_shadow = nullptr;
         if (ctx.r) ctx.r->Release();
@@ -714,7 +732,36 @@ static Constants constants() {
     c.touch[0] = static_cast<float>(f.tx);
     c.touch[1] = static_cast<float>(f.ty);
     c.touch[3] = s_sea;
+    if (s_window[0] != 0) {
+        const float* m = s_window;               // clip x = x m0 + m1, clip y = y m2 + m3; the window begins with the map
+        c.seen[0] = 0.5f * m[0];
+        c.seen[1] = static_cast<float>(0.5 * (f.tx * m[0] + m[1]) + 0.5);
+        c.seen[2] = -0.5f * m[2];
+        c.seen[3] = static_cast<float>(0.5 - 0.5 * (f.ty * m[2] + m[3]));
+        c.seen2[0] = static_cast<float>(0.5 * m[0] * 64 * f.place.sx * 5 * f.n);
+    }
     return c;
+}
+
+void Bend::seen(ID3D11ShaderResourceView* mask, const float* window) {
+    Impl& p = *p_;
+    p.mask = nullptr;
+    std::fill(s_window, s_window + 4, 0.0f);
+    if (!mask || !window || !on() || !p.dev.r) return;
+    if (!p.smooth) {
+        D3D11_SAMPLER_DESC d = {};
+        d.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        d.AddressU = d.AddressV = d.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+        d.MaxAnisotropy = 1;
+        d.ComparisonFunc = D3D11_COMPARISON_NEVER;
+        d.MaxLOD = D3D11_FLOAT32_MAX;
+        if (FAILED(p.dev.r->CreateSamplerState(&d, &p.smooth))) return;
+    }
+    p.mask = mask;
+    s_window[0] = window[0];
+    s_window[1] = window[12];
+    s_window[2] = window[5];
+    s_window[3] = window[13];
 }
 
 void Bend::begin(ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv) {
@@ -740,7 +787,7 @@ void Bend::begin(ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv) {
 void Bend::end() {
     Impl& p = *p_;
     p.active = p.inScene = false;
-    if (p.bound && p.ctx.r) p.ctx.r->GSSetShader(nullptr, nullptr, 0);
+    if (p.bound && p.ctx.r) p.unbind();
     if (p.psBound != p.ps && p.ctx.r) p.ctx.r->PSSetShader(p.ps, nullptr, 0);
     p.psBound = p.ps;
     p.bound = nullptr;
@@ -751,7 +798,7 @@ void Bend::shadow(ID3D11RenderTargetView* rtv, const float m[16]) {
     p.rtvShadow = nullptr;
     p.inShadow = false;
     if (!rtv || !on() || !p.dev.r) {
-        if (p.bound && p.ctx.r) p.ctx.r->GSSetShader(nullptr, nullptr, 0);
+        if (p.bound && p.ctx.r) p.unbind();
         p.bound = nullptr;
         return;
     }
