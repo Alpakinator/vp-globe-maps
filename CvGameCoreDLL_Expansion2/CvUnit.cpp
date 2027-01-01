@@ -16,6 +16,7 @@
 #include "CvEconomicAI.h"
 #include "CvEnumSerialization.h"
 #include "CvGameCoreUtils.h"
+#include "CvGlobeTopology.h"
 #include "CvGlobals.h"
 #include "CvImprovementClasses.h"
 #include "CvInfos.h"
@@ -9972,7 +9973,8 @@ float CvUnit::calculateExoticGoodsDistanceFactor(const CvPlot* pPlot) const
 	CvCity* pCapital = GET_PLAYER(getOwner()).getCapitalCity();
 	if (pPlot && pCapital)
 	{
-		int iDistanceThreshold = (GC.getMap().getGridWidth() + GC.getMap().getGridHeight()) / 2;
+		// about the longest trip there is. A globe's grid has more columns and rows than any trip has plots, so take the trip itself
+		int iDistanceThreshold = GC.getMap().isGlobe() ? GC.getMap().maxPlotDistance() : (GC.getMap().getGridWidth() + GC.getMap().getGridHeight()) / 2;
 		fDistanceFactor = plotDistance(pPlot->getX(), pPlot->getY(), pCapital->getX(), pCapital->getY()) / (float) iDistanceThreshold;
 	}
 
@@ -15559,7 +15561,12 @@ void CvUnit::DoSquadPlotAssignmentsByDomain(std::vector<CvUnit*> eligibleUnits, 
 	{
 		CvPlot* pLoopPlot = iterateRingPlots(pDestPlot, targetPlotIdx);
 		if (!pLoopPlot)
+		{
+			// On a globe the last place of a ring can fall into a pentagon's gap
+			if (GC.getMap().isGlobe() && targetPlotIdx == (RING_PLOTS[currRingEndIdx] - 1) && eligiblePlots.size() < eligibleUnits.size())
+				currRingEndIdx++;
 			continue;
+		}
 
 		bool isCandidateSameTypeAsDest = isDestWater == pLoopPlot->isWater();
 		// Special case for when the destination is a port city and the unit domain is DOMAIN_SEA
@@ -20938,7 +20945,12 @@ void CvUnit::setXY(int iX, int iY, bool bGroup, bool bUpdate, bool bShow, bool b
 		{
 			DirectionTypes newDirection = directionXY(pOldPlot, pNewPlot);
 			if(newDirection != NO_DIRECTION)
+			{
+				// on a globe the new plot's directions are turned against the old one's behind a cut of the net
+				if(GC.getMap().isGlobe())
+					newDirection = (DirectionTypes)((directionXY(pNewPlot, pOldPlot) + 3) % NUM_DIRECTION_TYPES);
 				m_eFacingDirection = newDirection;
+			}
 		}
 
 		//update cargo mission animations
@@ -30588,14 +30600,29 @@ bool CvUnit::SentryAlert(bool bAllowAttacks) const
 		if (getDomainType() == DOMAIN_AIR)
 			iRange = GetRange();
 
-		for(int iX = -iRange; iX <= iRange; ++iX)
+		if (GC.getMap().isGlobe() && iRange > CvGlobeTopology::CHART_RADIUS)
 		{
-			for(int iY = -iRange; iY <= iRange; ++iY)
+			// offsets end at the chart radius, so ask every plot for its distance
+			for (int iI = 0; iI < GC.getMap().numPlots(); iI++)
 			{
-				CvPlot* pPlot = ::plotXYWithRangeCheck(getX(), getY(), iX, iY, iRange);
-				if(pPlot && pPlot->isEnemyUnit(getOwner(),false,true))
+				const CvPlot* pPlot = GC.getMap().plotByIndexUnchecked(iI);
+				if (plotDistance(*plot(), *pPlot) <= iRange && pPlot->isEnemyUnit(getOwner(),false,true))
 				{
 					return true;
+				}
+			}
+		}
+		else
+		{
+			for(int iX = -iRange; iX <= iRange; ++iX)
+			{
+				for(int iY = -iRange; iY <= iRange; ++iY)
+				{
+					CvPlot* pPlot = ::plotXYWithRangeCheck(getX(), getY(), iX, iY, iRange);
+					if(pPlot && pPlot->isEnemyUnit(getOwner(),false,true))
+					{
+						return true;
+					}
 				}
 			}
 		}
@@ -30725,7 +30752,12 @@ int CvUnit::ComputePath(const CvPlot* pToPlot, int iFlags, int iMaxTurns, bool b
 			{
 				CvPlot* pLoopPlot = iterateRingPlots(pTargetPlot, i);
 				if (!pLoopPlot)
+				{
+					// On a globe the last place of a ring can fall into a pentagon's gap
+					if (GC.getMap().isGlobe() && i == (RING_PLOTS[currRingEndIdx] - 1) && eligiblePlots.empty())
+						currRingEndIdx++;
 					continue;
+				}
 
 				if ((pToPlot->isWater() == pLoopPlot->isWater()) && canMoveInto(*pLoopPlot, iFlags | CvUnit::MOVEFLAG_DESTINATION))
 				{
@@ -32288,6 +32320,40 @@ void CvUnit::DoPlagueTransfer(CvUnit& defender, bool bAttacking)
 
 //	--------------------------------------------------------------------------------
 
+// The plots a unit can be driven back to: the one opposite to the attacker and the two beside it. Returns their number.
+// An entry is NULL past the edge of a flat map.
+static int GetFallBackPlots(const CvPlot* pAttackerPlot, const CvPlot* pPlot, CvPlot* apFallBackPlots[3])
+{
+	// On a globe a cut turns the frame, so the attacker's direction means nothing at our plot: start from our own
+	// direction back to the attacker and turn away from it. A pentagon has only two plots that don't touch the attacker.
+	if (GC.getMap().isGlobe())
+	{
+		DirectionTypes eBack = directionXY(pPlot, pAttackerPlot);
+		if (eBack != NO_DIRECTION)
+		{
+			DirectionTypes eFirst = turnDirection(pPlot, turnDirection(pPlot, eBack, 1), 1);
+			DirectionTypes eMiddle = turnDirection(pPlot, eFirst, 1);
+			DirectionTypes eLast = turnDirection(pPlot, turnDirection(pPlot, eBack, -1), -1);
+
+			int iCount = 0;
+			apFallBackPlots[iCount++] = plotDirection(pPlot->getX(), pPlot->getY(), eFirst);
+			if (eMiddle != eLast)
+				apFallBackPlots[iCount++] = plotDirection(pPlot->getX(), pPlot->getY(), eMiddle);
+			apFallBackPlots[iCount++] = plotDirection(pPlot->getX(), pPlot->getY(), eLast);
+			return iCount;
+		}
+	}
+
+	DirectionTypes eAttackDirection = directionXY(pAttackerPlot, pPlot);
+	for (int i = 0; i < 3; i++)
+	{
+		int iMovementDirection = (NUM_DIRECTION_TYPES + eAttackDirection + i - 1) % NUM_DIRECTION_TYPES;
+		apFallBackPlots[i] = plotDirection(pPlot->getX(), pPlot->getY(), (DirectionTypes)iMovementDirection);
+	}
+	return 3;
+}
+
+//	--------------------------------------------------------------------------------
 int CvUnit::GetNumFallBackPlotsAvailable(const CvUnit& attacker) const
 {
 	VALIDATE_OBJECT();
@@ -32300,14 +32366,13 @@ int CvUnit::GetNumFallBackPlotsAvailable(const CvUnit& attacker) const
 		return 0;
 
 	// Are some of the retreat hexes away from the attacker blocked?
-	int iFreeHexes = 3;
-	DirectionTypes eAttackDirection = directionXY(attacker.plot(), plot());
-	int iBiases[3] = { 0,-1,1 };
+	CvPlot* apFallBackPlots[3];
+	const int iNumPlots = GetFallBackPlots(attacker.plot(), plot(), apFallBackPlots);
+	int iFreeHexes = iNumPlots;
 
-	for (int i = 0; i < 3; i++)
+	for (int i = 0; i < iNumPlots; i++)
 	{
-		int iMovementDirection = (NUM_DIRECTION_TYPES + eAttackDirection + iBiases[i]) % NUM_DIRECTION_TYPES;
-		CvPlot* pDestPlot = plotDirection(getX(), getY(), (DirectionTypes)iMovementDirection);
+		CvPlot* pDestPlot = apFallBackPlots[i];
 
 		if (pDestPlot && !canMoveInto(*pDestPlot, MOVEFLAG_DESTINATION | MOVEFLAG_NO_EMBARK))
 		{
@@ -32369,7 +32434,6 @@ bool CvUnit::DoFallBack(const CvUnit& attacker, bool bWithdraw, bool bCaptured)
 
 	CvPlot* pDestPlot = NULL;
 	CvPlot* pAttackerFromPlot = attacker.plot();
-	DirectionTypes eAttackDirection = directionXY(pAttackerFromPlot, plot());
 	std::vector<CvUnit*> aEscortedUnits;
 	std::vector<CvPlot*> aValidPlotList;
 
@@ -32399,10 +32463,11 @@ bool CvUnit::DoFallBack(const CvUnit& attacker, bool bWithdraw, bool bCaptured)
 		return true;
 
 	// possible plots to withdraw to are the plot opposite to the attacker and the two plots next to that plot
-	for (int i = 0; i < 3; i++)
+	CvPlot* apFallBackPlots[3];
+	const int iNumPlots = GetFallBackPlots(pAttackerFromPlot, plot(), apFallBackPlots);
+	for (int i = 0; i < iNumPlots; i++)
 	{
-		int iMovementDirection = (NUM_DIRECTION_TYPES + eAttackDirection + i - 1) % NUM_DIRECTION_TYPES; 
-		CvPlot* pDirectionPlot = plotDirection(getX(), getY(), (DirectionTypes)iMovementDirection);
+		CvPlot* pDirectionPlot = apFallBackPlots[i];
 
 		if (pDirectionPlot && (bCaptured || (isNativeDomain(pDirectionPlot) && canMoveInto(*pDirectionPlot, MOVEFLAG_DESTINATION | MOVEFLAG_NO_EMBARK))))
 		{

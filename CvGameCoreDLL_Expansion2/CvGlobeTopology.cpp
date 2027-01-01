@@ -11,7 +11,7 @@
 namespace
 {
 	// Icosahedron vertices: 0 north pole, 1..5 upper ring, 6..10 lower ring (36 degrees turned), 11 south pole.
-	enum { NORTH = 0, SOUTH = 11, NUM_VERTICES = 12, NUM_FACES = 20, UNFOLD_STEPS = 5 };
+	enum { NORTH = 0, SOUTH = 11, NUM_VERTICES = 12, NUM_FACES = 20, UNFOLD_STEPS = 5, PRUNE_STEPS = 4 };
 
 	struct Vec3
 	{
@@ -107,14 +107,6 @@ namespace
 	// Counterclockwise slot s (0 = E) to the game's clockwise direction.
 	inline int dirOfSlot(int s) { return (1 - s + 6) % 6; }
 
-	inline int hexLength120(int x, int y)
-	{
-		int ax = x < 0 ? -x : x;
-		int ay = y < 0 ? -y : y;
-		int axy = (x - y) < 0 ? (y - x) : (x - y);
-		return std::max(ax, std::max(ay, axy));
-	}
-
 	// chart index tables, shared by every topology
 	enum { CR = CvGlobeTopology::CHART_RADIUS, CW = 2 * CvGlobeTopology::CHART_RADIUS + 1 };
 	int s_aiChartIndex[CW * CW];
@@ -140,17 +132,7 @@ void CvGlobeTopology::clear()
 	m_iDiameter = 0;
 	m_aiNeighbor.clear(); m_aiBack.clear(); m_aiDegree.clear(); m_aiKey.clear(); m_afPos.clear();
 	m_aiLatitude.clear(); m_aiLongitude.clear(); m_aiStorageX.clear(); m_aiStorageY.clear(); m_aiStorageCell.clear(); m_aiGhostCell.clear(); m_aiGhostTurn.clear();
-	m_aiCellFaceStart.clear(); m_aiCellFace.clear(); m_aUnfoldings.clear(); m_asChart.clear();
-	m_aiCellFaceWeight.clear();
-}
-
-int CvGlobeTopology::hexLength(int iDX, int iDY)
-{
-	if ((iDX >= 0) == (iDY >= 0))
-		return (iDX >= 0 ? iDX : -iDX) + (iDY >= 0 ? iDY : -iDY);
-	int iAX = iDX >= 0 ? iDX : -iDX;
-	int iAY = iDY >= 0 ? iDY : -iDY;
-	return iAX >= iAY ? iAX : iAY;
+	m_aCellPlace.clear(); m_aStoragePlace.clear(); m_aUnfoldings.clear(); m_asChart.clear();
 }
 
 void CvGlobeTopology::initChartIndex()
@@ -274,7 +256,13 @@ void CvGlobeTopology::buildCells()
 				aiW[i] = (int)std::floor(w[i] * N + 0.5);
 			m_aiKey.push_back(packKey(aiV[0], aiW[0], aiV[1], aiW[1], aiV[2], aiW[2]));
 
-			const GlobeNet::Vec p = GlobeNet::toSphere(N, q, r);
+			// sin and cos come from the system's C runtime, whose last bits differ between Windows and Wine and between
+			// processors. Rounded to 2^-29 the table is the same everywhere (no place of any size lies near enough to a border).
+			GlobeNet::Vec p = GlobeNet::toSphere(N, q, r);
+			const double fUnit = 536870912.0;
+			p.x = std::floor(p.x * fUnit + 0.5) / fUnit;
+			p.y = std::floor(p.y * fUnit + 0.5) / fUnit;
+			p.z = std::floor(p.z * fUnit + 0.5) / fUnit;
 			m_afPos.push_back(p.x);
 			m_afPos.push_back(p.y);
 			m_afPos.push_back(p.z);
@@ -403,21 +391,16 @@ void CvGlobeTopology::buildFaces()
 			stack.pop_back();
 			const int f = fr.aiPath[fr.iLen - 1];
 
+			const int* aiV = m_aaiFace[f];
 			Unfolding u;
-			for (int k = 0; k < 3; k++)
-			{
-				u.aiX[k] = fr.aiX[m_aaiFace[f][k]];
-				u.aiY[k] = fr.aiY[m_aaiFace[f][k]];
-			}
+			u.iX = fr.aiX[aiV[0]]; u.iXX = fr.aiX[aiV[1]] - fr.aiX[aiV[0]]; u.iXY = fr.aiX[aiV[2]] - fr.aiX[aiV[1]];
+			u.iY = fr.aiY[aiV[0]]; u.iYX = fr.aiY[aiV[1]] - fr.aiY[aiV[0]]; u.iYY = fr.aiY[aiV[2]] - fr.aiY[aiV[1]];
 			std::vector<Unfolding>& list = aaPair[f0 * NUM_FACES + f];
 			bool bDup = false;
 			for (size_t n = 0; n < list.size() && !bDup; n++)
 			{
-				bool bSame = true;
-				for (int k = 0; k < 3; k++)
-					if (list[n].aiX[k] != u.aiX[k] || list[n].aiY[k] != u.aiY[k])
-						bSame = false;
-				bDup = bSame;
+				const Unfolding& o = list[n];
+				bDup = o.iX == u.iX && o.iXX == u.iXX && o.iXY == u.iXY && o.iY == u.iY && o.iYX == u.iYX && o.iYY == u.iYY;
 			}
 			if (!bDup)
 				list.push_back(u);
@@ -458,70 +441,64 @@ void CvGlobeTopology::buildFaces()
 			}
 		}
 	}
+	// of each pair's unfoldings, distance() gets those without which some two places would come out too far apart. Places
+	// PRUNE_STEPS to an edge find the same ones as every size's cells do (tools/globe/check.sh).
 	m_aUnfoldings.clear();
 	for (int p = 0; p < NUM_FACES * NUM_FACES; p++)
 	{
 		m_aiPairStart[p] = (int)m_aUnfoldings.size();
-		m_aUnfoldings.insert(m_aUnfoldings.end(), aaPair[p].begin(), aaPair[p].end());
+		const std::vector<Unfolding>& list = aaPair[p];
+		std::vector< std::vector<int> > aaiLength(list.size());
+		for (size_t n = 0; n < list.size(); n++)
+		{
+			const Unfolding& u = list[n];
+			for (int ax = 0; ax <= PRUNE_STEPS; ax++)
+				for (int ay = 0; ay <= ax; ay++)
+					for (int bx = 0; bx <= PRUNE_STEPS; bx++)
+						for (int by = 0; by <= bx; by++)
+							aaiLength[n].push_back(hexLength(u.iX * PRUNE_STEPS + bx * u.iXX + by * u.iXY - ax, ay - (u.iY * PRUNE_STEPS + bx * u.iYX + by * u.iYY)));
+		}
+		std::vector<bool> abKept(list.size(), true);
+		for (size_t n = list.size(); n-- > 0; )
+		{
+			bool bNeeded = false;
+			for (size_t i = 0; i < aaiLength[n].size() && !bNeeded; i++)
+			{
+				bNeeded = true;
+				for (size_t o = 0; o < list.size() && bNeeded; o++)
+					if (o != n && abKept[o] && aaiLength[o][i] <= aaiLength[n][i])
+						bNeeded = false;
+			}
+			abKept[n] = bNeeded;
+		}
+		for (size_t n = 0; n < list.size(); n++)
+		{
+			if (!abKept[n])
+				continue;
+			Unfolding u = list[n];
+			u.iX *= m_iN;
+			u.iY *= m_iN;
+			m_aUnfoldings.push_back(u);
+		}
 	}
 	m_aiPairStart[NUM_FACES * NUM_FACES] = (int)m_aUnfoldings.size();
 
-	// the faces each cell lies on, with its weights over the face's three vertices
-	m_aiCellFaceStart.assign(m_iNumCells + 1, 0);
-	m_aiCellFace.clear();
-	m_aiCellFaceWeight.clear();
+	m_aCellPlace.resize(m_iNumCells);
 	for (int c = 0; c < m_iNumCells; c++)
-	{
-		m_aiCellFaceStart[c] = (int)m_aiCellFace.size();
 		for (int f = 0; f < NUM_FACES; f++)
 		{
-			int iSum = 0;
-			int aiW[3];
-			for (int k = 0; k < 3; k++)
-			{
-				aiW[k] = cellWeight(c, m_aaiFace[f][k]);
-				iSum += aiW[k];
-			}
-			if (iSum != m_iN)
+			const int w0 = cellWeight(c, m_aaiFace[f][0]), w1 = cellWeight(c, m_aaiFace[f][1]), w2 = cellWeight(c, m_aaiFace[f][2]);
+			if (w0 + w1 + w2 != m_iN)
 				continue;
-			m_aiCellFace.push_back(f);
-			for (int k = 0; k < 3; k++)
-				m_aiCellFaceWeight.push_back(aiW[k]);
+			m_aCellPlace[c].iFace = (short)f;
+			m_aCellPlace[c].iX = (short)(w1 + w2);
+			m_aCellPlace[c].iY = (short)w2;
+			break;
 		}
-	}
-	m_aiCellFaceStart[m_iNumCells] = (int)m_aiCellFace.size();
-}
-
-int CvGlobeTopology::distance(int iCellA, int iCellB) const
-{
-	if (iCellA == iCellB)
-		return 0;
-	int iBest = 1 << 30;
-	const int aiCanonX[3] = { 0, 1, 1 };
-	const int aiCanonY[3] = { 0, 0, 1 };
-	for (int ea = m_aiCellFaceStart[iCellA]; ea < m_aiCellFaceStart[iCellA + 1]; ea++)
-	{
-		const int fa = m_aiCellFace[ea];
-		const int* wa = &m_aiCellFaceWeight[ea * 3];
-		const int ax = wa[0] * aiCanonX[0] + wa[1] * aiCanonX[1] + wa[2] * aiCanonX[2];
-		const int ay = wa[0] * aiCanonY[0] + wa[1] * aiCanonY[1] + wa[2] * aiCanonY[2];
-		for (int eb = m_aiCellFaceStart[iCellB]; eb < m_aiCellFaceStart[iCellB + 1]; eb++)
-		{
-			const int fb = m_aiCellFace[eb];
-			const int* wb = &m_aiCellFaceWeight[eb * 3];
-			const int iPair = fa * NUM_FACES + fb;
-			for (int n = m_aiPairStart[iPair]; n < m_aiPairStart[iPair + 1]; n++)
-			{
-				const Unfolding& u = m_aUnfoldings[n];
-				const int bx = wb[0] * u.aiX[0] + wb[1] * u.aiX[1] + wb[2] * u.aiX[2];
-				const int by = wb[0] * u.aiY[0] + wb[1] * u.aiY[1] + wb[2] * u.aiY[2];
-				const int h = hexLength120(bx - ax, by - ay);
-				if (h < iBest)
-					iBest = h;
-			}
-		}
-	}
-	return iBest;
+	const FacePlace kVoid = { -1, 0, 0 };
+	m_aStoragePlace.assign(m_aiStorageCell.size(), kVoid);
+	for (int c = 0; c < m_iNumCells; c++)
+		m_aStoragePlace[m_aiStorageY[c] * storageWidth() + m_aiStorageX[c]] = m_aCellPlace[c];
 }
 
 void CvGlobeTopology::buildCharts()
@@ -643,13 +620,6 @@ int CvGlobeTopology::directionTo(int iCell, int iOther) const
 		if (m_aiNeighbor[iCell * 6 + d] == iOther)
 			return d;
 	return -1;
-}
-
-int CvGlobeTopology::cellAtStorage(int iX, int iY) const
-{
-	if (iX < 0 || iY < 0 || iX >= storageWidth() || iY >= storageHeight())
-		return NO_CELL;
-	return m_aiStorageCell[iY * storageWidth() + iX];
 }
 
 int CvGlobeTopology::shownCell(int iX, int iY, int& iTurn) const

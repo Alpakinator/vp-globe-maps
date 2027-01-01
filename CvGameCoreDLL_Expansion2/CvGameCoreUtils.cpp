@@ -678,6 +678,16 @@ namespace
 		}
 		return (DirectionTypes)iBest;
 	}
+
+	// A cell's place on the unit sphere in millionths: a tile of the largest globe is about 30,000 wide
+	void GlobeIntegerPosition(const CvGlobeTopology* pGlobe, int iCell, long long& iX, long long& iY, long long& iZ)
+	{
+		double x, y, z;
+		pGlobe->position(iCell, x, y, z);
+		iX = (long long)floor(x * 1000000 + 0.5);
+		iY = (long long)floor(y * 1000000 + 0.5);
+		iZ = (long long)floor(z * 1000000 + 0.5);
+	}
 }
 
 CvPlot* plotXY(int iX, int iY, int iDX, int iDY)
@@ -734,11 +744,8 @@ int plotDistance(int iX1, int iY1, int iX2, int iY2)
 		const CvMap& kGlobeMap = GC.getMap();
 		if (kGlobeMap.isGlobe())
 		{
-			const int iCellA = kGlobeMap.plotCell(iX1, iY1);
-			const int iCellB = kGlobeMap.plotCell(iX2, iY2);
-			if (iCellA < 0 || iCellB < 0)
-				return MAX_INT / 2;  // a void plot is out of reach of everything
-			return kGlobeMap.getGlobe()->distance(iCellA, iCellB);
+			const int iDistance = kGlobeMap.getGlobe()->storageDistance(iX1, iY1, iX2, iY2);
+			return iDistance < 0 ? MAX_INT / 2 : iDistance;  // a void plot is out of reach of everything
 		}
 	}
 
@@ -807,6 +814,54 @@ CvPlot* globeCentroid(const CvPlot& kRef, const std::vector<const CvPlot*>& vPlo
 	const int iAvgY = fAvgY > 0 ? int(fAvgY + 0.5f) : int(fAvgY - 0.5f);
 	CvPlot* pCentroid = plotXY(kRef.getX(), kRef.getY(), iAvgX, iAvgY);
 	return pCentroid ? pCentroid : GC.getMap().plot(kRef.getX(), kRef.getY());
+}
+
+void CvGlobeMean::Add(const CvPlot* pPlot)
+{
+	const CvMap& kMap = GC.getMap();
+	const int iCell = pPlot ? kMap.plotCell(pPlot->getX(), pPlot->getY()) : -1;
+	if (iCell < 0)
+		return;
+	long long iX, iY, iZ;
+	GlobeIntegerPosition(kMap.getGlobe(), iCell, iX, iY, iZ);
+	m_iX += iX;
+	m_iY += iY;
+	m_iZ += iZ;
+	if (m_iStart < 0 || iCell < m_iStart)
+		m_iStart = iCell;
+}
+
+CvPlot* CvGlobeMean::GetPlot() const
+{
+	if (m_iStart < 0)
+		return NULL;
+
+	//walk to the cell that lies farthest in the direction of the sum: on a sphere every other cell has a neighbour that does better
+	const CvMap& kMap = GC.getMap();
+	const CvGlobeTopology* pGlobe = kMap.getGlobe();
+	long long iX, iY, iZ;
+	GlobeIntegerPosition(pGlobe, m_iStart, iX, iY, iZ);
+	long long iBest = m_iX * iX + m_iY * iY + m_iZ * iZ;
+	int iBestCell = m_iStart;
+	int iCell = -1;
+	while (iCell != iBestCell)
+	{
+		iCell = iBestCell;
+		for (int iDir = 0; iDir < NUM_DIRECTION_TYPES; iDir++)
+		{
+			const int iNeighbor = pGlobe->neighbor(iCell, iDir);
+			if (iNeighbor < 0)
+				continue;
+			GlobeIntegerPosition(pGlobe, iNeighbor, iX, iY, iZ);
+			const long long iDot = m_iX * iX + m_iY * iY + m_iZ * iZ;
+			if (iDot > iBest)
+			{
+				iBest = iDot;
+				iBestCell = iNeighbor;
+			}
+		}
+	}
+	return kMap.cellPlot(iCell);
 }
 
 DirectionTypes backDirection(const CvPlot* pPlot, DirectionTypes eDirection)

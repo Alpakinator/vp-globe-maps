@@ -224,18 +224,27 @@ local function Start(minimap)
 		end
 	end);
 
-	if isGlobe then
+	-- The 64-bit patch may take the minimap over only now, and on a flat map its option can be switched at any time: a click
+	-- has to go by the picture that is there. (Asking ends a drag, so a globe, which keeps the option on, asks no more then.)
+	local waited = 0;
+	local function Watch(seconds)
+		waited = on and isGlobe and 0 or waited + seconds;
+		if waited > 0.5 then
+			waited = 0;
+			if Map.SetMinimapPanel(look, PictureSize()) ~= on then
+				Apply();
+				UI:RequestMinimapBroadcast();
+			end
+		end
+	end
+
+	if not isGlobe then
+		ContextPtr:SetUpdate(Watch);
+	else
 		-- dragging turns the globe under the mouse
 		local lastX, lastY;
-		local waited = 0;
 		ContextPtr:SetUpdate(function(seconds)
-			-- the 64-bit patch may take the minimap over only now
-			waited = on and 0 or waited + seconds;
-			if waited > 0.5 then
-				waited = 0;
-				Apply();
-				if on then UI:RequestMinimapBroadcast(); end
-			end
+			Watch(seconds);
 			if not on or not minimap:IsTrackingLeftMouseButton() then
 				if lastX then Map.SpinMinimap(0, 0, false); end
 				lastX = nil;

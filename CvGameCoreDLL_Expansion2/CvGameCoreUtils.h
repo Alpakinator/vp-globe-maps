@@ -204,6 +204,18 @@ bool hexDisplacement(const CvPlot& kFrom, const CvPlot& kTo, int& iDX, int& iDY)
 // offset is from the chart's center). Plots past the chart radius are left out; kRef if the mean falls into a pentagon's
 // gap. Flat maps keep their own averaging of grid coordinates, so this is only called on a globe.
 CvPlot* globeCentroid(const CvPlot& kRef, const std::vector<const CvPlot*>& vPlots);
+// Globe maps: the middle of plots that may lie farther apart than a chart reaches. It adds up their places on the sphere,
+// rounded to integers, so the order of the plots makes no difference; only called on a globe.
+class CvGlobeMean
+{
+public:
+	CvGlobeMean() : m_iX(0), m_iY(0), m_iZ(0), m_iStart(-1) {}
+	void Add(const CvPlot* pPlot);
+	CvPlot* GetPlot() const;  // the plot nearest to the mean, NULL if there are no plots
+private:
+	long long m_iX, m_iY, m_iZ;
+	int m_iStart;  // the lowest cell added
+};
 DirectionTypes backDirection(const CvPlot* pPlot, DirectionTypes eDirection);  // NO_DIRECTION if no neighbour (globe)
 DirectionTypes turnDirection(const CvPlot* pPlot, DirectionTypes eDirection, int iTurn);  // +1 clockwise, -1 counter
 

@@ -87,8 +87,14 @@ local LEFT, RIGHT, BOTTOM, TOP = -0.45, 0.45, -0.25, 0.275;  -- the edges of the
 local x0, y0 = GridToWorld(0, 0);
 local x1 = GridToWorld(1, 0);
 local _, y1 = GridToWorld(0, 1);
+-- On the way out to the whole globe thousands of tiles come into view, and no yield icon on them can be read: making them
+-- all stops the game for a moment. Zoom 1 is as far as a flat map goes. The worker planner's colours do show from there.
+local ICONS_UP_TO = 1.25;
+local PLANNER = GameInfoTypes.INTERFACEMODE_WORKER_PLANNER;
 
 local function PlotsInView(cam, plots)
+	local _, zoom = Map.GetGlobeCamera();
+	if zoom and zoom > ICONS_UP_TO and not (PLANNER and UI.GetInterfaceMode() == PLANNER) then return; end
 	-- the point of the net in the middle of the screen
 	local a, b, c, d = cam[1][1], cam[2][1], cam[1][2], cam[2][2];
 	local det = a * d - b * c;
@@ -113,9 +119,9 @@ local function TakeCameraView()
 				if place.update_3d_view and place.should_update then
 					Scripts.SetUpvalue(task.callback, place.update_3d_view, PlotsInView);
 					Scripts.SetUpvalue(task.callback, place.should_update, true);
-					Events.CameraViewChanged.Add(function()
-						Scripts.SetUpvalue(task.callback, place.should_update, true);
-					end);
+					local function Update() Scripts.SetUpvalue(task.callback, place.should_update, true); end
+					Events.CameraViewChanged.Add(Update);
+					Events.InterfaceModeChanged.Add(Update);  -- the worker planner opens or closes
 					return true;
 				end
 			end
@@ -166,7 +172,6 @@ Events.EndUnitMoveHexRange.Add(function()
 	local unit = player and player:GetUnitByID(rangeUnit);
 	if not sent or not unit then return; end
 
-	local fights = unit:IsCombatUnit() and not unit:IsRanged();
 	local function Add(plot, attack)
 		if sent[plot:GetPlotIndex()] then return; end
 		sent[plot:GetPlotIndex()] = true;
@@ -175,12 +180,7 @@ Events.EndUnitMoveHexRange.Add(function()
 	end
 	for _, index in ipairs(Map.GetGlobeUnitRange(rangeOwner, rangeUnit)) do
 		local plot = Map.GetPlotByIndex(index);
-		Add(plot, false);
-		if fights then
-			for direction = 0, DirectionTypes.NUM_DIRECTION_TYPES - 1 do
-				local beside = Map.PlotDirection(plot:GetX(), plot:GetY(), direction);
-				if beside and beside:IsVisibleEnemyUnit(rangeOwner) then Add(beside, true); end
-			end
-		end
+		-- an enemy is among them only if the unit can attack it this turn; a city on a tile never seen is not told
+		Add(plot, plot:IsVisibleEnemyUnit(rangeOwner) or plot:IsEnemyCity(unit) and plot:IsRevealed(player:GetTeam(), false));
 	end
 end);

@@ -57,6 +57,7 @@ struct State
 	double ball, flat;             // the ground lies on a larger ball close up: its radius, and an angle on it per one on the globe
 	Vec at, goal;                  // sphere points
 	double ax, ay, gx, gy;         // their flat ground points as last left in the EXE
+	double gz;                     // and the goal's height
 	double mx, my;                 // the goal's move in the last frame
 	double tx, ty;                 // this frame's touching point, and the sphere's axes there
 	Vec east, north, up;
@@ -67,6 +68,9 @@ struct State
 	const float* proj;
 	const unsigned char* heights;  // the EXE's height field, and the height of one of its steps
 	double step;
+	int picked;                    // the ground under the mouse: 1 known, -1 the sky, 0 not asked yet
+	Vec pick;                      // its sphere point, and the place the EXE was given for it
+	double px, py, pz;
 	uint32_t moves, jumps, maps;
 	DWORD since;                   // when what the player knows was last there, or this globe came up
 	void (*projected)(const float* v, const float* out);
@@ -120,6 +124,15 @@ Vec OffPole(const Vec& p)
 	const double z = p.z > 0 ? kPole : -kPole;
 	return l > 1e-12 ? GlobeNet::vec(p.x / l * k, p.y / l * k, z) : GlobeNet::vec(k, 0, z);
 }
+// Where a step of the player's own ends. At the pole, and where it would pass the pole, it stops on the meridian it came on:
+// beyond the pole north points back, and a pan held on would turn the picture over and over.
+Vec ShortOfPole(const Vec& from, const Vec& to)
+{
+	const double l = sqrt(from.x * from.x + from.y * from.y);
+	if ((fabs(to.z) <= kPole && from.x * to.x + from.y * to.y >= 0) || l < 1e-12) return OffPole(to);
+	const double k = sqrt(1 - kPole * kPole) / l;
+	return GlobeNet::vec(from.x * k, from.y * k, from.z + to.z > 0 ? kPole : -kPole);
+}
 // from p, dx east and dy north along the ground
 Vec Move(const Vec& p, double dx, double dy)
 {
@@ -139,7 +152,14 @@ Vec Between(const Vec& a, const Vec& b, double k)
 {
 	const double t = Angle(a, b);
 	if (t < 1e-9) return b;
-	if (t > GlobeNet::PI - 1e-4) return k < 1 ? a : b;
+	if (t > GlobeNet::PI - 1e-4)
+	{
+		// opposite places: every way is as short. Due east, which keeps clear of the poles
+		if (k >= 1) return b;
+		Vec e, n;
+		Axes(a, e, n);
+		return GlobeNet::unit(Mix(a, cos(k * t), e, sin(k * t)));
+	}
 	return GlobeNet::unit(Mix(a, sin((1 - k) * t), b, sin(k * t)));
 }
 // the middle of a plot: what a look at a plot sets
@@ -284,6 +304,8 @@ float* WINAPI Line(float* out, const float* plane, const float* p1, const float*
 		out[0] = (float)s.tx;
 		out[1] = (float)((64.0 * (GlobeNet::height(s.n) + 6) + 128.0) * s.sy - s.oy);
 		s_last.x = out[0]; s_last.y = out[1];
+		s.picked = -1;
+		s.px = out[0]; s.py = out[1]; s.pz = h;
 		return out;
 	}
 	const double x = o[0] + d[0] * t, y = o[1] + d[1] * t, z = o[2] + d[2] * t;
@@ -305,7 +327,30 @@ float* WINAPI Line(float* out, const float* plane, const float* p1, const float*
 	out[0] = (float)wx;
 	out[1] = (float)wy;
 	s_last.x = out[0]; s_last.y = out[1];
+	s.picked = 1;
+	s.pick = p;
+	s.px = out[0]; s.py = out[1]; s.pz = h;
 	return out;
+}
+
+// A step of the mouse wheel takes the goal a part of the way to the ground under the mouse, or away from it. The place the
+// EXE has for that ground is on the net and may lie across a cut, far from where it is on the globe. So the same part is
+// gone on the globe. False: this move of the goal (dx, dy, and now at height z) is none of those. A look from far out at the
+// very city the mouse is on goes that way too, but all of it: three notches in one frame go little more than half.
+bool Zoomed(double dx, double dy, double z, Vec& to)
+{
+	if (!s.picked || fabs(z - s.gz) < 0.01 || !(s.gz - s.pz > 1)) return false;
+	const double t = (s.gz - z) / (s.gz - s.pz);
+	if (t > 0.7) return false;
+	const double ex = WrapX(dx - t * (s.px - s.gx)), ey = dy - t * (s.py - s.gy);
+	// a pan in the same frame, or a mouse that has just moved, may have added a little
+	if (sqrt(ex * ex + ey * ey) > 4 + 0.25 * sqrt(dx * dx + dy * dy)) return false;
+	to = s.goal;
+	if (s.picked < 0) return true;                       // the sky: nothing to go to
+	const double a = Angle(s.goal, s.pick) * t;
+	GlobeKnown_Toward(to, s.pick, fmax(-1.2, fmin(1.2, a)));
+	to = ShortOfPole(s.goal, to);
+	return true;
 }
 
 // The EXE makes its shadow map's place out of the box of the ground in view, and does so once more when it draws, after
@@ -881,6 +926,7 @@ void GlobeCam_OnViews(const GlobeCamEnv& e)
 		s.maps++;
 		s.since = GetTickCount();
 		s.mx = s.my = 0;
+		s.picked = 0;
 		e.log("globe camera: on, GP(%d,0), radius %.1f", n, s.radius);
 	}
 	else
@@ -893,11 +939,17 @@ void GlobeCam_OnViews(const GlobeCamEnv& e)
 			// A pan goes on in its direction frame after frame, and one of its steps may end on the middle of a plot by chance.
 			const double m = sqrt(s.mx * s.mx + s.my * s.my);
 			const bool pan = m > 0.02 && dx * s.mx + dy * s.my > 0.99 * d * m;
-			const bool place = d > 40 && !pan && PlotCentre(gx, gy);
 			Vec to;
-			if (d > kJump || place) { to = Sphere(gx, gy); s.jumps++; }
-			else { to = Move(s.goal, dx, dy); s.moves++; }
-			to = OffPole(to);
+			const bool zoom = Zoomed(dx, dy, goal[2], to);
+			const bool place = !zoom && d > 40 && !pan && PlotCentre(gx, gy);
+			if (zoom)
+			{
+				static bool s_told;
+				if (!s_told) s.log("globe camera: the wheel goes by the ground under the mouse, %.0f units on the net", d);
+				s_told = true;
+			}
+			else if (d > kJump || place) { to = OffPole(Sphere(gx, gy)); s.jumps++; }
+			else { to = ShortOfPole(s.goal, Move(s.goal, dx, dy)); s.moves++; }
 			// A look at a tile goes wherever that is; the player's own moves end near what they know, one tile past it as on
 			// a flat map. For a moment that may be missing, after a load or while another player takes over: then the camera
 			// waits. If it stays away there is no limit at all.
@@ -921,11 +973,12 @@ void GlobeCam_OnViews(const GlobeCamEnv& e)
 	lx = back[0] / back[2];
 	ly = back[1] / back[2];
 
-	// back to the net: the camera at its point, the goal as far and in the direction it really is
+	// back to the net: the camera at its point, the goal as far and in the direction it really is. Short of half the map's
+	// width, though: farther out the shorter way on the net is the other way around
 	double nx, ny;
 	Flat(s.at, nx, ny);
 	Axes(s.at, s.east, s.north);
-	const double a = Angle(s.at, s.goal) * s.radius;
+	const double a = fmin(Angle(s.at, s.goal) * s.radius, 0.45 * s.width);
 	double hx = nx, hy = ny;
 	if (a > 0.01)
 	{
@@ -943,7 +996,7 @@ void GlobeCam_OnViews(const GlobeCamEnv& e)
 		goal[1] = (float)(hy + ly * goal[2]);
 	}
 	s.ax = pos[0] - lx * pos[2]; s.ay = pos[1] - ly * pos[2];
-	s.gx = goal[0] - lx * goal[2]; s.gy = goal[1] - ly * goal[2];
+	s.gx = goal[0] - lx * goal[2]; s.gy = goal[1] - ly * goal[2]; s.gz = goal[2];
 	float* box = &Mem<float>(e.gvs + GVS_BOX);
 	box[0] = box[2] = -1e6f;
 	box[1] = box[3] = 1e6f;

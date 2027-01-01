@@ -101,6 +101,56 @@ function GlobeMaps.TeachDistances()
 			end;
 		end
 	end
+	-- Communitu_79a finds its continents and deserts with area maps of its own, to give each a style of ground. They fill the
+	-- grid row by row; on a globe they go from neighbour to neighbour, and the void plots are one area for themselves.
+	local areaMap, area = script.PWAreaMap, script.PWArea;
+	if areaMap and area then
+		local flat = areaMap.DefineAreas;
+		function areaMap:DefineAreas(match)
+			if not OnGlobe() then return flat(self, match); end
+			self.areaList = {};
+			local function Add(x, y, isMatch)
+				local new = area:New(#self.areaList + 1, x, y, isMatch);
+				self.areaList[new.id] = new;
+				return new;
+			end
+			local matches, void = {}, nil;
+			for i = 0, self.width * self.height - 1 do
+				local x, y = self:GetXYFromIndex(i);
+				self.data[i] = 0;
+				matches[i] = match(x, y);
+				if Map.IsVoidPlot(x, y) then
+					void = void or Add(x, y, matches[i]);
+					void.size = void.size + 1;
+					self.data[i] = void.id;
+				end
+			end
+			for i = 0, self.width * self.height - 1 do
+				if self.data[i] == 0 then
+					local x, y = self:GetXYFromIndex(i);
+					local new = Add(x, y, matches[i]);
+					local queue = { i };
+					self.data[i] = new.id;
+					local k = 1;
+					while queue[k] do
+						x, y = self:GetXYFromIndex(queue[k]);
+						for dir = 0, DirectionTypes.NUM_DIRECTION_TYPES - 1 do
+							local to = Map.PlotDirection(x, y, dir);
+							local j = to and to:GetPlotIndex();
+							if j and self.data[j] == 0 and matches[j] == new.trueMatch then
+								self.data[j] = new.id;
+								queue[#queue + 1] = j;
+							end
+						end
+						k = k + 1;
+					end
+					new.size = #queue;
+				end
+			end
+		end
+	end
+	-- the hills it remembers as mountains were those of the flat map
+	if script.MG and script.MG.mountainPasses then script.MG.mountainPasses = {}; end
 end
 
 -------------------------------------------------------------------------------

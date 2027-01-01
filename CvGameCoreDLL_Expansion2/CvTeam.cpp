@@ -6176,10 +6176,12 @@ void CvTeam::ChangeNumRevealedPlots(int iChange)
 	ASSERT(m_iNumRevealedPlots >= 0 && m_iNumRevealedPlots <= GC.getMap().numPlots());
 }
 
-/// After loading a globe: void plots that an older version revealed do not count
+/// After loading a globe: void plots that an older version revealed do not count.
+/// The maximum is how many plots the recon units have had their XP for (UpdateXPFromExploration), and plots revealed since the
+/// team's last turn are still owed: it must not rise here, or a player who joins a running game pays less than the others.
 void CvTeam::SetNumRevealedPlotsFromMap(int iCount)
 {
-	m_iMaxNumRevealedPlots = max(iCount, m_iMaxNumRevealedPlots - max(0, m_iNumRevealedPlots - iCount));
+	m_iMaxNumRevealedPlots = max(0, m_iMaxNumRevealedPlots - max(0, m_iNumRevealedPlots - iCount));
 	m_iNumRevealedPlots = iCount;
 }
 

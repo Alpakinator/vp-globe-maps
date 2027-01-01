@@ -307,9 +307,10 @@ LoadDefaults();
 -- World Shape, Flat or Globe: a choice in the setup screen that has this window. The basic and the advanced screen, the
 -- staging room and the variants of other mods all have it, so none of them needs a change of its own. A window loaded this way
 -- can't look up the screen around it, so it asks for its place while it loads: the picture in the row of the map size (a button does not show what is put into it), or the
--- list of choices.
+-- list of choices, with the stack and the scrolled panel it stands in.
 local function GiveWorldShapePlace( take )
-	take( ContextPtr:LookUpControl( "../SizeIcon" ), ContextPtr:LookUpControl( "../DropDownOptionsStack" ) );
+	take( ContextPtr:LookUpControl( "../SizeIcon" ), ContextPtr:LookUpControl( "../DropDownOptionsStack" ),
+		ContextPtr:LookUpControl( "../GameOptionsFullStack" ), ContextPtr:LookUpControl( "../OptionsScrollPanel" ) );
 end
 LuaEvents.WorldShapePlace.Add( GiveWorldShapePlace );
 ContextPtr:LookUpControl( ".." ):LoadNewContext( "WorldShape" );

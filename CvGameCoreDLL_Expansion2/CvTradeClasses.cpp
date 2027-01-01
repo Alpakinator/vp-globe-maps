@@ -5488,7 +5488,7 @@ int CvPlayerTrade::GetTradeRouteRange (DomainTypes eDomain, CvCity* pOriginCity)
 	iRange = iBaseRange;
 	iRange += iTraitRange;
 	iRange += iExtendedRange;
-	iRange = (iRange * (GC.getMap().getWorldInfo().getTradeRouteDistanceMod() + iRangeModifier)) / 100;
+	iRange = (iRange * (GC.getMap().getTradeRouteDistanceMod() + iRangeModifier)) / 100;
 	return iRange;
 }
 

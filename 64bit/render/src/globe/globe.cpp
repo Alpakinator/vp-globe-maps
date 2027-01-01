@@ -65,16 +65,7 @@ void build(int n) {
             int cx, cy, turn;
             GlobeNet::canonical(n, q, r, cx, cy, turn);
             t.own[i] = cx == x && cy == y;
-            // steps to the net: rows beyond a pole, and hexes east or west of the cap's triangle
-            const int a = r > 2 * n ? q : -q, b = r > 2 * n ? r : 3 * n - r;
-            if (b > 2 * n) {
-                int m = 2 * a + b - 3 * n;   // half steps from the first apex
-                m = ((m % (2 * n)) + 2 * n) % (2 * n);
-                if (m > n) m = 2 * n - m;
-                const int half = b <= 3 * n ? 3 * n - b : 0;
-                const int side = m > half ? (m - half + 1) / 2 : 0;
-                t.away[i] = static_cast<uint8_t>(std::min(255, std::max(side, b - 3 * n)));
-            }
+            t.away[i] = static_cast<uint8_t>(std::min(255, stepsToNet(n, q, r)));
         }
     t.fine.clear();
     t.fine.reserve(static_cast<size_t>(4 * t.w + 1) * (4 * (t.h + 4) + 1) * 3);
@@ -363,6 +354,18 @@ bool boxHidden(float x0, float x1, float y0, float y1, float z0, float z1) {
     for (const double* k : f.planes)
         if (k[0] * b[0] + k[1] * b[1] + k[2] * b[2] + k[3] < -ball) return true;
     return false;
+}
+
+int stepsToNet(int n, int q, int r) {
+    // rows beyond a pole, and hexes east or west of the cap's triangle
+    const int a = r > 2 * n ? q : -q, b = r > 2 * n ? r : 3 * n - r;
+    if (b <= 2 * n) return 0;
+    int m = 2 * a + b - 3 * n;   // half steps from the first apex
+    m = ((m % (2 * n)) + 2 * n) % (2 * n);
+    if (m > n) m = 2 * n - m;
+    const int half = b <= 3 * n ? 3 * n - b : 0;
+    const int side = m > half ? (m - half + 1) / 2 : 0;
+    return std::max(side, b - 3 * n);
 }
 
 bool offSeams(float x0, float x1, float y0, float y1) {

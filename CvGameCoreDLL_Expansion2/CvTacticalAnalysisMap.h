@@ -257,6 +257,7 @@ public:
 	int getHospitalityScore() const;
 
 	void Extend(CvPlot* pPlot);
+	void SetCenter(const CvPlot* pPlot);
 	int GetCenterX() const { return (m_iAvgX+500)/1000; }
 	int GetCenterY() const { return (m_iAvgY+500)/1000; }
 	int GetNumPlots() const { return m_iPlotCount; }
@@ -331,6 +332,7 @@ public:
 
 protected:
 	void CreateDominanceZones();
+	void CenterGlobeZones();
 	void CalculateMilitaryStrengths();
 	void PrioritizeZones();
 	void LogZones();

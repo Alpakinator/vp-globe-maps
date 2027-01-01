@@ -30,6 +30,7 @@
 #include "srv_render_scene.h"          // issue 4755: RenderUnitsPositionsOption, SceneOptions::kUnitsPositionsExe
 #include "c5r/units/draw.h"   // issue 4468: loadStringDatabases (the clip durations read ahead)
 #include "c5r/units/scene_file.h"
+#include "c5r/globe/globe.h"
 #include "c5r/fow/fow.h"   // issue 4463: PlotState (setPlotStates' values)
 #include "c5r/effects/model_effect_draw.h"   // ticket 4791: the model effects drawn after the units
 #include "c5r/shaders/shadersection.h"       // ticket 4791: the FX programs by digest
@@ -1632,6 +1633,7 @@ private:
 	struct SmokeInstance
 	{
 		uint32_t handle = 0;
+		float pos[2] = {0, 0};   // where it was last
 	};
 	std::map<int64_t, SmokeInstance> m_smoke;
 	uint32_t m_smokeNextHandle = 1;
@@ -3623,6 +3625,8 @@ void UnitsHost::smokeFrame(double t)
 					pos[0] = fp[0];
 					pos[1] = fp[1];
 					pos[2] = fp[2];
+					double turn;   // globe maps: yaw is the net's already, as the figure is drawn
+					srvunits::ToNet(geo->wayOf(up.player, up.id), pos[0], pos[1], turn);
 				}
 				else
 				{
@@ -3672,9 +3676,27 @@ void UnitsHost::smokeFrame(double t)
 	using R = c5r::effects::ParticleEffectSet::Result;
 	for(const auto& wv : want)
 	{
+		const float* const at = wv.second.world.m + 12;
 		auto it = m_smoke.find(wv.first);
+		if(it != m_smoke.end() && c5r::globe::on())
+		{
+			// over a cut of the net its place jumps: the births of a move would spread over the way between, so it starts anew
+			double was[3], is[3];
+			c5r::globe::bend(it->second.pos[0], it->second.pos[1], 0, was);
+			c5r::globe::bend(at[0], at[1], 0, is);
+			if(std::hypot(at[0] - it->second.pos[0], at[1] - it->second.pos[1]) >
+			   2 * std::hypot(std::hypot(is[0] - was[0], is[1] - was[1]), is[2] - was[2]) + 32)   // half a tile, as TriggerEmitter
+			{
+				x->stop(it->second.handle);
+				++m_smokeStops;
+				m_smoke.erase(it);
+				it = m_smoke.end();
+			}
+		}
 		if(it != m_smoke.end())
 		{
+			it->second.pos[0] = at[0];
+			it->second.pos[1] = at[1];
 			x->move(it->second.handle, wv.second.world, c5r::effects::PlotSight::Visible);   // drawn, so seen
 			++m_smokeMoves;
 			continue;
@@ -3692,7 +3714,10 @@ void UnitsHost::smokeFrame(double t)
 		const R r = x->start(s);
 		if(r == R::Started || r == R::Extended)
 		{
-			m_smoke[wv.first].handle = s.handle;
+			SmokeInstance& n = m_smoke[wv.first];
+			n.handle = s.handle;
+			n.pos[0] = at[0];
+			n.pos[1] = at[1];
 			++m_smokeStarts;
 			continue;
 		}

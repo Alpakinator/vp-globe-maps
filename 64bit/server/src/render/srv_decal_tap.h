@@ -225,6 +225,7 @@ private:
 
 	mutable std::mutex m_mu;   // guards everything below
 	std::shared_ptr<const c5r::decal::DecalSet> m_set;
+	std::shared_ptr<const c5r::decal::DecalSet> m_own;   // on a globe: m_set as the image gave it, without the copies (render thread)
 	std::shared_ptr<const std::vector<uint8_t>> m_raw;   // the current set's image bytes (for writeCurrentImage)
 	std::vector<DecalChange> m_changes;
 	DecalTapCounters m_counters;

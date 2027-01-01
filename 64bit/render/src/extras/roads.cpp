@@ -490,8 +490,16 @@ Status checkMap(const MapIn& m, const char* who)
                                                     std::to_string(m.plots[i].band) + ", city " + std::to_string(m.plots[i].city) +
                                                     ", river " + std::to_string(m.plots[i].river) + ", lake " +
                                                     std::to_string(m.plots[i].lake));
+    bool globe = m.of.size() == m.turn.size() && (m.of.empty() || m.of.size() == m.plots.size());
+    for (size_t i = 0; globe && i < m.of.size(); ++i) globe = m.of[i] < m.plots.size() && m.turn[i] < kDirs;
+    if (!globe) return Status::fail(Err::BadLayout, std::string(who) + ": the globe's copies do not fit the map");
     return Status::Ok();
 }
+
+// Globe maps (MapIn::of): the plot of the cell that plot i shows, and the cell's own name for direction d there; both as they
+// are on a flat map.
+uint32_t cellOf(const MapIn& m, uint32_t i) { return m.of.empty() ? i : m.of[i]; }
+int cellDir(const MapIn& m, uint32_t i, int d) { return m.of.empty() ? d : (d + kDirs - m.turn[i]) % kDirs; }
 
 bool isRoute(const MapIn& m, int x, int y) { return m.plots[static_cast<size_t>(y) * m.width + x].band != kBandNone; }
 
@@ -859,6 +867,49 @@ void findAside(const MapIn& m, Network& n)
     }
 }
 
+// Globe maps: a link over a cut of the net, and one along it, is in the table twice, each time among other copies, and the
+// ring rule may have decided it in two ways: the road would end in the middle of the cut. So every cell takes its links as
+// its own plot or that of the cell at the other end has them, and its copies take the cell's. A link is left out only where
+// both leave it out, which never takes a plot its last way; a small ring stays there now and then.
+void joinOverCuts(const MapIn& m, Network& n)
+{
+    if (m.of.empty()) return;
+    const uint32_t count = static_cast<uint32_t>(m.plots.size());
+    auto besideOf = [&](uint32_t i, int d, uint32_t& j) {
+        int nx, ny;
+        if (!neighbour(m, static_cast<int>(i % m.width), static_cast<int>(i / m.width), d, nx, ny) || !isRoute(m, nx, ny)) return false;
+        j = static_cast<uint32_t>(ny) * m.width + nx;
+        return true;
+    };
+    std::vector<uint8_t> links(count, 0);   // by cell, in its own directions
+    for (uint32_t i = 0; i < count; ++i) {
+        uint32_t j;
+        for (int d = 0; m.of[i] == i && d < kDirs; ++d)
+            if ((n.edges[i] & (1u << d)) && besideOf(i, d, j) && m.of[j] != i) {   // itself: beside a five-sided cell
+                links[i] = static_cast<uint8_t>(links[i] | (1u << d));
+                links[m.of[j]] = static_cast<uint8_t>(links[m.of[j]] | (1u << cellDir(m, j, (d + 3) % kDirs)));
+            }
+    }
+    for (uint32_t i = 0; i < count; ++i) {   // the same cell in two directions: from a five-sided one
+        uint32_t j, k;
+        for (int d = 0; m.of[i] == i && links[i] && d < kDirs; ++d)
+            if (besideOf(i, d, j) && besideOf(i, (d + 1) % kDirs, k) && m.of[j] == m.of[k]) {
+                const uint8_t both = static_cast<uint8_t>((1u << d) | (1u << ((d + 1) % kDirs)));
+                if (links[i] & both) links[i] = static_cast<uint8_t>(links[i] | both);
+            }
+    }
+    std::fill(n.edges.begin(), n.edges.end(), static_cast<uint8_t>(0));
+    for (uint32_t i = 0; i < count; ++i) {
+        uint32_t j;
+        if (m.plots[i].band == kBandNone) continue;
+        for (int d = 0; d < kDirs; ++d)
+            if ((links[m.of[i]] & (1u << cellDir(m, i, d))) && besideOf(i, d, j)) {   // both halves, also where the table's
+                n.edges[i] = static_cast<uint8_t>(n.edges[i] | (1u << d));             // neighbour is not the cell's, in a gap
+                n.edges[j] = static_cast<uint8_t>(n.edges[j] | (1u << ((d + 3) % kDirs)));
+            }
+    }
+}
+
 }  // namespace
 
 Status buildNetwork(const MapIn& m, Network& out, Connect connect, uint8_t riverKinds)
@@ -929,7 +980,9 @@ Status buildNetwork(const MapIn& m, Network& out, Connect connect, uint8_t river
                     }
                 }
                 const uint64_t fewer = static_cast<uint64_t>(2 - c.t);
-                const uint64_t h = mix(c.p, static_cast<uint32_t>(d), 0x52D0ADu);
+                const uint32_t cp = cellOf(m, c.p), cq = cellOf(m, c.q);
+                const uint64_t h = m.of.empty() ? mix(c.p, static_cast<uint32_t>(d), 0x52D0ADu)
+                                                : mix((std::min)(cp, cq), (std::max)(cp, cq), 0x52D0ADu);
                 // ticket 5173 (fork #44): a city's edges (its spokes) rank above everything, the straight runs included,
                 // so that in a triangle cluster every route plot next to a city keeps its spoke and the link between two
                 // of the city's neighbours is the edge that gives way (the triangle with the city in it is empty). Until
@@ -956,6 +1009,7 @@ Status buildNetwork(const MapIn& m, Network& out, Connect connect, uint8_t river
             setEdge(c, true);
             if (c.t == 0) ++n.edges0;
         }
+        joinOverCuts(m, n);
         findAside(m, n);
         out = std::move(n);
         return Status::Ok();
@@ -1089,6 +1143,7 @@ Status buildNetwork(const MapIn& m, Network& out, Connect connect, uint8_t river
                 unite(cands[i].p, cands[i].q);
             }
     }
+    joinOverCuts(m, n);
     findAside(m, n);
     out = std::move(n);
     return Status::Ok();
@@ -1150,13 +1205,15 @@ uint8_t asideOf(const Ctx& c, int x, int y)
 
 // The pass point of plot (x, y), iso, around the given unwrapped centre: the centre, moved by the plot's fixed jitter in
 // style (c), or by lineJitter in style Line (ticket 4940 part 1b). The jitter depends on the wrapped plot only, so both
-// sides of an edge agree.
+// sides of an edge agree; on a globe a copy has its cell's, turned with it.
 Pt passPoint(const Ctx& c, int x, int y, Pt centre)
 {
     const float amount = c.o.style == Style::SplineJitter ? c.o.jitter : (c.o.style == Style::Line ? c.o.lineJitter : 0.0f);
     if (amount <= 0) return centre;
-    const uint32_t h = mix(static_cast<uint32_t>(y) * c.m.width + static_cast<uint32_t>(x), 0x71u, 0x0A11CEu);
-    const float ang = static_cast<float>(h & 0xFFFFu) * (6.2831853f / 65536.0f);
+    const uint32_t i = static_cast<uint32_t>(y) * c.m.width + static_cast<uint32_t>(x);
+    const uint32_t h = mix(cellOf(c.m, i), 0x71u, 0x0A11CEu);
+    float ang = static_cast<float>(h & 0xFFFFu) * (6.2831853f / 65536.0f);
+    if (!c.m.of.empty()) ang += c.m.turn[i] * (6.2831853f / 6.0f);
     const float r = amount * std::sqrt(static_cast<float>(h >> 16) / 65536.0f);
     return Pt{centre.x + r * std::cos(ang), centre.y + r * std::sin(ang)};
 }
@@ -1238,6 +1295,7 @@ void bestPairIn(const Ctx& c, int x, int y, uint8_t mask, int& d1, int& d2)
     d1 = d2 = -1;
     int bestSep = -1;
     uint32_t bestTie = 0;
+    const uint32_t i = static_cast<uint32_t>(y) * c.m.width + x;
     for (int a = 0; a < kDirs; ++a) {
         if (!(mask & (1u << a))) continue;
         for (int b = a + 1; b < kDirs; ++b) {
@@ -1248,7 +1306,8 @@ void bestPairIn(const Ctx& c, int x, int y, uint8_t mask, int& d1, int& d2)
             neighbour(c.m, x, y, b, bx, by);
             const uint32_t rail = (isRail(static_cast<Band>(c.m.plots[static_cast<size_t>(ay) * c.m.width + ax].band)) ? 1u : 0u) +
                                   (isRail(static_cast<Band>(c.m.plots[static_cast<size_t>(by) * c.m.width + bx].band)) ? 1u : 0u);
-            const uint32_t tie = (rail << 28) | (mix(static_cast<uint32_t>(y) * c.m.width + x, static_cast<uint32_t>(a * 8 + b), 0x7A1Bu) >> 4);
+            const int ca = cellDir(c.m, i, a), cb = cellDir(c.m, i, b);
+            const uint32_t tie = (rail << 28) | (mix(cellOf(c.m, i), static_cast<uint32_t>((std::min)(ca, cb) * 8 + (std::max)(ca, cb)), 0x7A1Bu) >> 4);
             if (sep > bestSep || (sep == bestSep && tie > bestTie)) {
                 bestSep = sep;
                 bestTie = tie;
@@ -1886,7 +1945,8 @@ void piecesOf(const Ctx& c, int x, int y, std::vector<Piece>& pieces, Pt shift =
         return;
     }
     if (!e) {   // a stub through the centre along one of the three axes (fixed per plot)
-        const int axis = static_cast<int>(mix(static_cast<uint32_t>(y) * c.m.width + x, 3u, 0x5707u) % 3u);
+        const uint32_t i = static_cast<uint32_t>(y) * c.m.width + x;
+        const int axis = static_cast<int>(mix(cellOf(c.m, i), 3u, 0x5707u) % 3u + (c.m.of.empty() ? 0u : c.m.turn[i])) % 3;
         const Pt dir = unit(Pt{kOffX[axis], kOffY[axis]});
         const Pt S = moved ? C + shift : C;
         Piece pc;

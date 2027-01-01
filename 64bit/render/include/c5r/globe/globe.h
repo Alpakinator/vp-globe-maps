@@ -73,6 +73,8 @@ void bend(double x, double y, double z, double out[3]);
 GlobeNet::Vec ofBall(const GlobeNet::Vec& p);
 // True when nothing in the box of flat ground can be seen.
 bool boxHidden(float x0, float x1, float y0, float y1, float z0, float z1);
+// How many steps lattice place (q, r) of a globe of size n is from the drawn net, 0 inside it.
+int stepsToNet(int n, int q, int r);
 // True when none of the ground there runs on over a cut (Layer::Seam draws nothing of it).
 bool offSeams(float x0, float x1, float y0, float y1);
 // True when the nearest plot is a copy beside a cut (its object is drawn at the cell itself).

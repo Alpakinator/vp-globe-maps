@@ -238,6 +238,55 @@ int CvLuaMap::lGetPlotByIndex(lua_State* L)
 }
 
 //------------------------------------------------------------------------------
+// The scripts find what lies within a range by going through all offsets up to it and measuring the distance of each plot, for
+// rebasing out to 60. A globe's offsets name places only out to CHART_RADIUS. Farther out the offsets of length d stand for the
+// cells at distance d, each for one, in no particular direction: there are never more such cells than offsets.
+static CvPlot* farGlobePlot(const CvMap& kMap, int iX, int iY, int iDX, int iDY)
+{
+	const CvGlobeTopology* pGlobe = kMap.getGlobe();
+	const int iCenter = kMap.plotCell(iX, iY);
+	const int iDistance = CvGlobeTopology::hexLength(iDX, iDY);
+	if (iCenter < 0)
+		return NULL;
+
+	// all cells by their distance from the last center: the same for all globes of a size
+	static int s_iN = 0;
+	static int s_iCenter = -1;
+	static std::vector< std::vector<int> > s_vviRings;
+	if (s_iN != pGlobe->getN() || s_iCenter != iCenter)
+	{
+		s_vviRings.clear();
+		for (int iCell = 0; iCell < pGlobe->numCells(); iCell++)
+		{
+			const size_t uiRing = pGlobe->distance(iCenter, iCell);
+			if (uiRing >= s_vviRings.size())
+				s_vviRings.resize(uiRing + 1);
+			s_vviRings[uiRing].push_back(iCell);
+		}
+		s_iN = pGlobe->getN();
+		s_iCenter = iCenter;
+	}
+	if (iDistance >= (int)s_vviRings.size())
+		return NULL;
+
+	// the offset's place among the 6d of its length, side by side from (d, 0)
+	int iPlace;
+	if (iDX > 0 && iDY >= 0)
+		iPlace = iDY;
+	else if (iDY == iDistance && iDX > -iDistance)
+		iPlace = iDistance - iDX;
+	else if (iDX == -iDistance && iDY > 0)
+		iPlace = 3 * iDistance - iDY;
+	else if (iDX < 0 && iDY <= 0)
+		iPlace = 3 * iDistance - iDY;
+	else if (iDY == -iDistance && iDX < iDistance)
+		iPlace = 4 * iDistance + iDX;
+	else
+		iPlace = 6 * iDistance + iDY;
+	const std::vector<int>& viRing = s_vviRings[iDistance];
+	return iPlace < (int)viRing.size() ? kMap.cellPlot(viRing[iPlace]) : NULL;
+}
+//------------------------------------------------------------------------------
 // plot GetPlotXY([int x], [int y], int dx, int dy)
 int CvLuaMap::lGetPlotXY(lua_State* L)
 {
@@ -260,7 +309,9 @@ int CvLuaMap::lGetPlotXY(lua_State* L)
 		dy = lua_tointeger(L, 4);
 	}
 
-	CvPlot* pkPlot = plotXY(x, y, dx, dy);
+	const CvMap& kMap = GC.getMap();
+	const bool bFar = kMap.isGlobe() && CvGlobeTopology::hexLength(dx, dy) > CvGlobeTopology::CHART_RADIUS;
+	CvPlot* pkPlot = bFar ? farGlobePlot(kMap, x, y, dx, dy) : plotXY(x, y, dx, dy);
 	luaEx_pushPlot(L, pkPlot);
 	return 1;
 }
@@ -375,6 +426,12 @@ static unsigned int GlobeCameraCall(int iWhat, unsigned int uiValue)
 	typedef unsigned int (__cdecl* Fn)(int, unsigned int);
 	static const Fn s_pfn = reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(NULL), "VP64GlobeCameraCall")));
 	return s_pfn ? s_pfn(iWhat, uiValue) : 0;
+}
+// How many times as large as the globe the ball is that the ground lies on, for CvMap::globePlotsInView
+static double GlobeBall(int iN, double fHeight)
+{
+	const unsigned int uiBall = GlobeCameraCall(2, (unsigned int)iN << 24 | (unsigned int)(fHeight > 0 ? std::min(fHeight * 16, 16777215.0) : 0));
+	return uiBall > 0 ? uiBall / 10000.0 : 1.0;
 }
 //------------------------------------------------------------------------------
 // Map.SetGlobeCamera(close, middle, far, flatter) -> close, middle, far, flatter: how steeply the camera looks down on a globe at the closest,
@@ -561,6 +618,7 @@ int CvLuaMap::lGetGlobePlotsInView(lua_State* L)
 	kView.fRight = luaL_checknumber(L, 7);
 	kView.fBottom = luaL_checknumber(L, 8);
 	kView.fTop = luaL_checknumber(L, 9);
+	kView.pfnBall = GlobeBall;
 	std::vector<int> viPlots;
 	kMap.globePlotsInView(luaL_checknumber(L, 4), luaL_checknumber(L, 5), kView, viPlots);
 	lua_createtable(L, 0, (int)viPlots.size());

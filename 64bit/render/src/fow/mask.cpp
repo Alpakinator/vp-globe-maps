@@ -399,6 +399,7 @@ struct MaskRenderer::Impl {
     ID3D11RenderTargetView* rtv = nullptr;
     ID3D11ShaderResourceView* srv = nullptr;
     uint32_t size = 0, high = 0;
+    uint32_t own = 0;                          // what init() was asked for: a flat map's size
     Status target(uint32_t w, uint32_t h)
     {
         rel(srv); rel(rtv); rel(tex);
@@ -451,7 +452,7 @@ Status MaskRenderer::init(ID3D11Device* dev, const std::wstring& exePath, uint32
     std::unique_ptr<Impl> p(new Impl());
     p->dev = dev;
     dev->AddRef();
-    p->size = size;
+    p->own = size;
     auto blob = [&](uint32_t va, shaders::Stage st, const shaders::ShaderBlob** out) -> Status {
         char v[16];
         std::snprintf(v, sizeof v, "0x%08x", va);
@@ -600,11 +601,9 @@ Status MaskRenderer::build(ID3D11DeviceContext* ctx, const MaskInput& in, MaskSt
     }
 
     Impl& p = *m_impl;
-    if (globe::on()) {   // one window over the whole globe
-        uint32_t w, h;
-        globeSize(w, h);
-        if (p.size != w || p.high != h) C5R_TRY(p.target(w, h));
-    }
+    uint32_t w = p.own, h = p.own;
+    if (globe::on()) globeSize(w, h);   // one window over the whole globe
+    if (p.size != w || p.high != h) C5R_TRY(p.target(w, h));
     const float zero[4] = {0, 0, 0, 0};
     ctx->ClearRenderTargetView(p.rtv, zero);
     ctx->OMSetRenderTargets(1, &p.rtv, nullptr);

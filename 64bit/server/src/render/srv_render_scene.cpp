@@ -12,6 +12,7 @@
 #include "vp64_options.h"
 #include "vp_pacing.h"                   // ticket 0688: the pass's stage marks (shell/common)
 #include "globe_angle.h"                 // the camera's angles on a globe (shell/common)
+#include "globe_flat.h"                  // and how flat the ground lies close up
 #include "globe_known.h"                 // the part of a globe the player knows (shell/common)
 #include <cstdarg>   // ticket 5801
 #include <algorithm>
@@ -1307,6 +1308,10 @@ bool Scene::stitchGlobe()
 	const int n = c5r::globe::announced();
 	if(!m_haveGrid || m_globeStitched || !n)
 		return false;
+	// other threads read m_grid: the bake's, and a live apply's, whose change is written first, to the field it was made for
+	if(m_res)
+		m_res->prepJoin();
+	liveTerrainFinish(false);
 	m_globeStitched = true;
 	m_globeSun.changed();
 	const int64_t q0 = Qpc();
@@ -4789,11 +4794,17 @@ void Scene::handFog()
 // Globe maps: the camera panel of the interface speaks to the compositor through here. Its calls come on the DLL's thread.
 static std::atomic<uint32_t> s_globeAngles{0}, s_globeLook{0};
 // what 0: sets the camera's angles (value: GlobeAngles_Pack, 0 the suggested ones) -> the angles in force; 1: -> the camera's
-// angle and zoom now (GlobeLook_Pack), 0 when no globe is shown.
+// angle and zoom now (GlobeLook_Pack), 0 when no globe is shown; 2: -> how many times as large the ball under the ground is
+// (GlobeFlat_Factor), in ten thousandths; value: the globe's N in the top byte, below it the camera's height in sixteenths.
 extern "C" __declspec(dllexport) unsigned int __cdecl VP64GlobeCameraCall(int what, unsigned int value)
 {
 	if(what == 1)
 		return s_globeLook.load();
+	if(what == 2)
+	{
+		const double share = GlobeAngles_Unpack(s_globeAngles.load()).flatter / 100.0;
+		return (unsigned int)(GlobeFlat_Factor(share, (value & 0xFFFFFF) / 16.0, GlobeNet::radius(value >> 24)) * 10000 + 0.5);
+	}
 	if(what != 0)
 		return 0;
 	const uint32_t angles = GlobeAngles_Pack(GlobeAngles_Unpack(value));

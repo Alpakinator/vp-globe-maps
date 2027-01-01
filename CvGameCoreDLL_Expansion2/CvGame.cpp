@@ -602,6 +602,7 @@ bool CvGame::InitMap(CvGameInitialItemsOverrides& kGameInitialItemsOverrides)
 		CvBarbarians::MapInit(kMap.numPlots());
 
 		pGenerator->GenerateRandomMap();
+		kMap.EndGlobePlan();
 		pGenerator->GetGameInitialItemsOverrides(kGameInitialItemsOverrides);
 
 		delete pGenerator;
@@ -15054,6 +15055,11 @@ int CvGame::CopyModFiles(const string& strModDirectory, const string& strDLCDire
 
 				if (FileInformation.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
 				{
+					// What a mod's DLL is built from, and parts of it, is not for the game: the EXE finds a DLL by its name in any folder
+					// of a modpack, so a second CvGameCore_Expansion2.dll could be taken for the real one
+					if (strRootModSource.empty() && _stricmp(cName.c_str(), "DllSource") == 0)
+						continue;
+
 					// Safely create the matching subdirectory structure in the DLC folder layout
 					::CreateDirectoryA(strNewFilePath.c_str(), NULL);
 

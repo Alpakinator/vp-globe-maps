@@ -94,6 +94,7 @@ public:
 	// Globe maps: the ground the fight is on; what is asked here is answered on it, and toNet takes the records off it.
 	void fightWay(uint32_t seq, const srvunits::FightRoute& way) { ways_[seq] = way; }
 	bool toNet(VPTrigRecord& r) override;
+	srvunits::FightRoute wayOf(int32_t player, int32_t unit) const;   // the ground a unit's newest fight is on
 	// Fight ends (not clip ends) drop the fight's state.
 	void ownerEnds(const std::vector<srvunits::OwnerEnd>& ends);
 
@@ -137,7 +138,6 @@ private:
 	const FightState* fightOf(int32_t player, int32_t unit) const;
 	const c5r::units::MemberArt* memberOf(int32_t player, int32_t unit, int32_t figure) const;
 	bool frameOf(int32_t player, int32_t unit, int32_t figure, c5r::effects::FigureFrame& out);
-	srvunits::FightRoute wayOf(int32_t player, int32_t unit) const;
 	float ground(float x, float y, const srvunits::FightRoute& way) const;   // way: (x, y) is on it
 	bool cityCentre(const FightState& f, const srvunits::FightRoute& way, float nearX, float out[3]) const;   // 5978: nearX: the launch
 

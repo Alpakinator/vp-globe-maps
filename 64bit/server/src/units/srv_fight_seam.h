@@ -72,6 +72,53 @@ inline int SeamBringFight(const c5r::unitanim::CombatUnitFigures& att, c5r::unit
 	return n;
 }
 
+// ---- globe maps: the cell under a flat place, its own or a ghost beside a cut (CvGlobeNet.h)
+struct NetSpot
+{
+	int q = 0, r = 0;       // the nearest lattice point
+	int x = 0, y = 0;       // the grid place of the cell it stands for
+	int turn = 0;           // direction d there is direction (d + turn) % 6 of the cell
+	bool ghost = false;     // it is not the cell's own place
+	double off = 0;         // how far the flat place is from its middle, in plots
+};
+inline NetSpot SpotAt(int n, int q, int r)
+{
+	NetSpot s;
+	s.q = q;
+	s.r = r;
+	GlobeNet::canonical(n, q, r, s.x, s.y, s.turn);
+	int gx, gy;
+	GlobeNet::toStorage(n, q, r, gx, gy);
+	s.ghost = gx != s.x || gy != s.y;
+	if(s.ghost && (r == 0 || r == 3 * n) && q % n == 0)
+	{
+		// a pole's other corners of the net: each step to the next one turns by a direction, the fifth is beside the first
+		const int k = (((r ? q : n - q) / n) % 5 + 5) % 5;
+		s.turn = k == 4 ? 1 : (6 - k) % 6;
+	}
+	return s;
+}
+inline NetSpot SpotAt(int n, const c5r::heightfield::HeightGrid& g, double x, double y)
+{
+	c5r::globe::Place p;
+	p.sx = g.sx;
+	p.sy = g.sy;
+	p.ox = g.ox;
+	p.oy = g.oy;
+	double q, r;
+	p.toLattice(x, y, q, r);
+	int a = (int)std::floor(q + 0.5), b = (int)std::floor(r + 0.5);
+	const double da = std::fabs(q - a), db = std::fabs(r - b), dc = std::fabs(q + r - std::floor(q + r + 0.5));
+	if(da > db && da > dc)
+		a = (int)std::floor(q + r + 0.5) - b;
+	else if(db > dc)
+		b = (int)std::floor(q + r + 0.5) - a;
+	NetSpot s = SpotAt(n, a, b);
+	const double u = q - a, v = r - b;
+	s.off = std::sqrt(u * u + u * v + v * v);
+	return s;
+}
+
 // ---- globe maps: a fight on the ground unrolled along its way (c5r/globe/route.h), in place of a copy of the map a period
 // aside. Every place of the fight is taken onto that ground before the fight sees it, and back to the net when it is drawn.
 

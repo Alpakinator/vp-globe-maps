@@ -791,8 +791,15 @@ void DecalTapReader::refuse(uint32_t reason, const std::string& why, bool fromFi
 void DecalTapReader::apply(DecalSet&& set, std::vector<DecalRect>&& changed, std::vector<uint8_t>&& raw, double ms,
                            const DecalDeltaInfo& delta, int64_t q0)
 {
-	if(const size_t copied = c5r::globe::copyDecals(set))   // on a globe: what lies on a cell is seen from both sides of a cut
+	const bool prevCopies = m_own != nullptr;
+	m_own.reset();
+	DecalSet with;
+	if(const size_t copied = c5r::globe::copyDecals(set, with))   // on a globe: what lies on a cell is seen from both sides of a cut
+	{
 		RNote("decals: generation %u: %zu more on the copies beside the globe's cuts", set.generation, copied);
+		m_own = std::make_shared<const DecalSet>(std::move(set));   // the next image's changes are counted from it
+		set = std::move(with);
+	}
 	if(delta.changedOutside)
 	{
 		{
@@ -811,8 +818,8 @@ void DecalTapReader::apply(DecalSet&& set, std::vector<DecalRect>&& changed, std
 	memcpy(c.worldRect, set.worldRect, sizeof(c.worldRect));
 	// the image's changed rectangles, plus every added or removed decal (by content) whose rectangle they do not hold.
 	// 0365: after a delta there is none (every decal added or removed has its rectangle in the list: TryDelta), so the
-	// diff of the two sets is skipped; its result would be the list itself.
-	const bool skipDiff = delta.used && prev && prev->generation < set.generation;
+	// diff of the two sets is skipped; its result would be the list itself. Not on a globe: the list knows no copies.
+	const bool skipDiff = delta.used && prev && prev->generation < set.generation && !prevCopies && !m_own;
 	std::vector<RectKey> listed;
 	if(!skipDiff)
 	{
@@ -1087,7 +1094,7 @@ bool DecalTapReader::poll()
 	DecalSet set;
 	std::vector<DecalRect> changed;
 	DecalDeltaInfo delta;
-	const std::shared_ptr<const DecalSet> prev = m_delta && !c5r::globe::announced() ? current() : nullptr;   // 0365: the base of a delta; a globe's set holds copies the image does not number
+	const std::shared_ptr<const DecalSet> prev = !m_delta ? nullptr : m_own ? m_own : current();   // 0365: the base of a delta; a globe's set holds copies the image does not number
 	if(!reason)
 		reason = CheckDecalImage(raw.data(), raw.size(), &tb, set, changed, why, prev.get(), &delta);
 	if(!m_delta)
@@ -1127,7 +1134,7 @@ c5r::Status DecalTapReader::loadImage(const uint8_t* image, size_t n)
 	DecalSet set;
 	std::vector<DecalRect> changed;
 	DecalDeltaInfo delta;
-	const std::shared_ptr<const DecalSet> prev = m_delta && !c5r::globe::announced() ? current() : nullptr;   // 0365: the base of a delta; a globe's set holds copies the image does not number
+	const std::shared_ptr<const DecalSet> prev = !m_delta ? nullptr : m_own ? m_own : current();   // 0365: the base of a delta; a globe's set holds copies the image does not number
 	if(!reason)
 		reason = CheckDecalImage(raw.data(), raw.size(), nullptr, set, changed, why, prev.get(), &delta);
 	if(!m_delta)

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "srv_extra_roads.h"
 #include "c5r/heightfield/heightfield.h"   // ticket 5850: the field's margin columns (marginLeft)
+#include "c5r/globe/globe.h"
+#include "units/srv_fight_seam.h"   // globe maps: SpotAt
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -157,6 +159,24 @@ std::string RoadLayoutChoiceText(const RoadLayoutChoice& c)
 	return s;
 }
 
+// Globe maps: which cell each plot shows (MapIn::of). Nothing on a flat map.
+static void SetGlobeCells(roadsx::MapIn& m)
+{
+	const int n = c5r::globe::announced();
+	if(!n || !m.wrapX || m.width != (uint32_t)GlobeNet::width(n) || m.height != (uint32_t)GlobeNet::height(n))
+		return;
+	m.of.resize(m.plots.size());
+	m.turn.resize(m.plots.size());
+	for(uint32_t i = 0; i < m.plots.size(); ++i)
+	{
+		int q, r;
+		GlobeNet::toLattice((int)(i % m.width), (int)(i / m.width), q, r);
+		const srvunits::NetSpot s = srvunits::SpotAt(n, q, r);
+		m.of[i] = (uint32_t)s.y * m.width + s.x;
+		m.turn[i] = (uint8_t)s.turn;
+	}
+}
+
 bool RoadMapFromTable(const std::vector<SrvFeed::PlotRecord>& rec, uint32_t width, uint32_t height, bool wrapX,
                       roadsx::MapIn& out)
 {
@@ -226,6 +246,7 @@ bool RoadMapFromTable(const std::vector<SrvFeed::PlotRecord>& rec, uint32_t widt
 			}
 		}
 	MarkLakeShores(rec, out);
+	SetGlobeCells(out);
 	return true;
 }
 
@@ -689,7 +710,7 @@ bool RoadLayoutProducer::readTable(const char* why)
 	}
 	latchPillage(now);
 	bool same = now.width == m_in.width && now.height == m_in.height && now.wrapX == m_in.wrapX && now.marginLeft == m_in.marginLeft &&
-	            now.plots.size() == m_in.plots.size();
+	            now.plots.size() == m_in.plots.size() && now.of == m_in.of;
 	for(size_t i = 0; same && i < now.plots.size(); ++i)
 		same = now.plots[i].band == m_in.plots[i].band && now.plots[i].city == m_in.plots[i].city &&
 		       now.plots[i].river == m_in.plots[i].river;   // ticket 5241: river edges read after the first table
@@ -710,6 +731,8 @@ bool RoadLayoutProducer::readTable(const char* why)
 	m_in.wrapX = now.wrapX;
 	m_in.marginLeft = now.marginLeft;   // ticket 5850
 	m_in.plots.swap(now.plots);
+	m_in.of.swap(now.of);
+	m_in.turn.swap(now.turn);
 	m_dirty = true;
 	char hubs[192] = "";   // ticket 5192: only when there is one (the line as before otherwise)
 	if(forts)
@@ -1840,6 +1863,7 @@ bool RoadLayoutProducer::restoreSpanInput(const std::string& text, std::string& 
 	if(!ParseRoadSpanText(text, in, why))
 		return false;
 	m_in = std::move(in);
+	SetGlobeCells(m_in);
 	m_in.marginLeft = FieldMarginLeft(m_worldRect, m_haveWorld, m_in.wrapX, m_in.width);   // ticket 5850
 	m_frozen = true;
 	m_haveTable = false;

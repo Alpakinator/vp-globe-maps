@@ -530,6 +530,10 @@ public:
 	// The unit's root in mode exe: true with x, y, z when its newest record is a position (not snapped by an arrival).
 	bool rootOf(int32_t owner, int32_t id, float& x, float& y, float& z) const;
 	bool walking(int32_t owner, int32_t id) const;
+	// Globe maps: how the ground at a flat place is turned against its cell's (NetSpot::turn), and whether the way between
+	// two places a walk was seen at leaps over a cut of the net (from a ghost to its cell). 0 and false on a flat map.
+	int groundTurn(float x, float y) const;
+	bool leapsCut(float x0, float y0, float x1, float y1) const;
 	// Ticket 5176: the unit's open walk has had an EXE position since its kind 12 (false: no walk open, or none yet). Mode
 	// exe only (mode own keeps no positions). Defined inline below, after UnitKeyOf.
 	bool walkHasPos(int32_t owner, int32_t id) const;
@@ -651,6 +655,7 @@ private:
 		uint64_t stillMark = 0;       // the EXE frame (PosCounters::lastExeFrame) of the newest of them
 		bool stood = false;           // the stop was given (AnimFeed::rootStopped); a step gives the move again
 		int64_t stoodFrame = -1;      // the drawn frame stamp of the stop
+		int32_t walkGhost = -1;       // globe maps: the cell's plot when the walk's newest kind 12 ends on a ghost of it
 		// ticket 5219: the EXE's position and arrival records of the unit, and their counts when its last walk ended
 		uint32_t exePositions = 0, exeArrivals = 0, positionsAtEnd = 0, arrivalsAtEnd = 0, walkEnds = 0;
 	};
@@ -705,6 +710,9 @@ private:
 	uint64_t m_visLineAt = 0;         // ticket 0973: the visual counters' sum at the last turn line
 	void posEvent(const SrvFeed::Event& e, const std::map<int64_t, int32_t>& oldPlots);
 	void posRecord(const SrvFeed::Event& e);
+	int globeN() const;               // the globe's size when the feed's grid is the announced globe's, else 0
+	int32_t ghostCell(int32_t plot) const;          // globe maps: the plot of the cell that plot is a ghost of, -1 otherwise
+	void offGhost(float& x, float& y) const;        // globe maps: a unit that stands on a ghost stands on its cell
 	void endWalk(int64_t key, PosState& s, const char* why, uint32_t seq, bool giveArrive);
 	void closeLedger(PosState& s, const char* end, uint32_t seq);
 	void openLedger(int64_t key, PosState& s, uint16_t kind, uint32_t seq);

@@ -99,6 +99,11 @@ struct MapIn {
     // of the layout is moved 64 x marginLeft samples east (plotCentre(m, ...)). The producer sets it from the field's wrap;
     // 0 keeps the frame of every earlier layout.
     uint32_t marginLeft = 0;
+    // Globe maps: beside a cut of the net a plot is a copy of a cell beyond it. Per plot, the plot of the cell it shows (its
+    // own away from the copies), and by how many sixths the copy is turned: direction d there is the cell's d - turn. What
+    // is decided by a plot's number is decided by the cell's, so that the two halves of a road meet. Empty: a flat map.
+    std::vector<uint32_t> of;
+    std::vector<uint8_t> turn;
 };
 const uint32_t kMaxPlotsPerAxis = 1024;
 

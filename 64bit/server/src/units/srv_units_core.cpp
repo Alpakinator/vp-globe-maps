@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "srv_fight_seam.h"
 #include "srv_units_anim.h"
 #include "c5r/terrain/terrain.h"
 #include "c5r/units/placement.h"
@@ -909,6 +910,17 @@ bool UnitsCore::onBatch(const SrvFeed::Batch& b, double tMs)
 			m_alloc->SetFrameGrouping(false);
 			m_c.loadSetups++;
 		}
+		if(m_posExe && e.kind == SrvFeed::kUnitTeleported)
+		{
+			// globe maps: a walk over a cut of the net goes on to the ghost beside it, and the DLL then puts the unit on the cell
+			// itself (CvUnit::PublishQueuedVisualizationMoves): the same place on the globe, so the walk goes on
+			auto ps = m_pos.find(UnitKeyOf(e.a[0], e.a[1]));
+			if(ps != m_pos.end() && ps->second.walking && ps->second.walkGhost >= 0 && ps->second.walkGhost == e.a[2])
+			{
+				ps->second.walkGhost = -1;
+				continue;
+			}
+		}
 		VisQueue vq = kVisPass;
 		if(m_posExe)
 		{
@@ -917,6 +929,14 @@ bool UnitsCore::onBatch(const SrvFeed::Batch& b, double tMs)
 			vq = queueVisual(e, seedOk, seedBefore, b);   // ticket 0973 (5171: the batch for a queued kind 12's path)
 			if(vq != kVisQueued)
 				posEvent(e, oldPlots);   // issue 4755: walks, snaps, the load's clear (before the controller takes the event)
+			if(e.kind == SrvFeed::kUnitMoved)
+			{
+				const SrvFeed::PathEntry& pe = b.paths[(size_t)e.a[2]];
+				auto ps = m_pos.find(UnitKeyOf(e.a[0], e.a[1]));
+				if(ps != m_pos.end())
+					ps->second.walkGhost = pe.length && (size_t)pe.first + pe.length <= b.pathPlots.size()
+					                           ? ghostCell(b.pathPlots[(size_t)pe.first + pe.length - 1]) : -1;
+			}
 			eraseGone();
 		}
 		if(vq != kVisPass)
@@ -1168,6 +1188,64 @@ bool UnitsCore::rootOf(int32_t owner, int32_t id, float& x, float& y, float& z) 
 	return true;
 }
 
+// ---- globe maps (header)
+int UnitsCore::globeN() const
+{
+	const int n = c5r::globe::announced();
+	return n && m_width == (uint32_t)GlobeNet::width(n) && m_height == (uint32_t)GlobeNet::height(n) ? n : 0;
+}
+
+int32_t UnitsCore::ghostCell(int32_t plot) const
+{
+	const int n = globeN();
+	if(!n || plot < 0 || (uint32_t)plot >= m_width * m_height)
+		return -1;
+	int q, r;
+	GlobeNet::toLattice(plot % (int32_t)m_width, plot / (int32_t)m_width, q, r);
+	const NetSpot s = SpotAt(n, q, r);
+	return s.ghost ? s.y * (int32_t)m_width + s.x : -1;
+}
+
+// A fight over a cut is shown on a ghost (CvMap::showCombatTogether), and the EXE leaves the unit there. Its cell is the same
+// place on the globe, but in view wherever that is, and its heading is the record's there.
+void UnitsCore::offGhost(float& x, float& y) const
+{
+	const int n = m_geoOk ? globeN() : 0;
+	if(!n)
+		return;
+	const NetSpot s = SpotAt(n, m_geo, x, y);
+	float cx = 0, cy = 0;
+	if(s.ghost && s.off < 0.03 && cu::plotCentre(m_geo, s.x, s.y, cx, cy).ok())
+	{
+		x = cx;
+		y = cy;
+	}
+}
+
+int UnitsCore::groundTurn(float x, float y) const
+{
+	const int n = m_geoOk ? globeN() : 0;
+	return n ? SpotAt(n, m_geo, x, y).turn : 0;
+}
+
+bool UnitsCore::leapsCut(float x0, float y0, float x1, float y1) const
+{
+	const int n = m_geoOk ? globeN() : 0;
+	const double dx = x1 - x0, dy = y1 - y0, flat = std::sqrt(dx * dx + dy * dy);
+	if(!n || flat < 32.0)
+		return false;
+	c5r::globe::Place p;
+	p.sx = m_geo.sx;
+	p.sy = m_geo.sy;
+	p.ox = m_geo.ox;
+	p.oy = m_geo.oy;
+	double q0, r0, q1, r1;
+	p.toLattice(x0, y0, q0, r0);
+	p.toLattice(x1, y1, q1, r1);
+	const double c = GlobeNet::dot(GlobeNet::toSphere(n, q0, r0), GlobeNet::toSphere(n, q1, r1));
+	return flat > 1.5 * std::acos(c > 1 ? 1 : c < -1 ? -1 : c) * GlobeNet::radius(n) + 16.0;
+}
+
 // Ticket 5502 (header): the notes of the last buildList
 bool UnitsCore::trackRootOf(int32_t owner, int32_t id, float& x, float& y) const
 {
@@ -1261,6 +1339,7 @@ void UnitsCore::endWalk(int64_t key, PosState& s, const char* why, uint32_t seq,
 	s.still = 0;
 	s.stood = false;
 	s.stoodFrame = -1;
+	s.walkGhost = -1;
 	closeLedger(s, why, seq);
 	if(giveArrive && m_anim)
 		m_anim->arrive((int32_t)(key >> 32), (int32_t)(uint32_t)key);
@@ -1546,6 +1625,8 @@ void UnitsCore::posRecord(const SrvFeed::Event& e)
 	if(s.held)
 		endHold(key, s, m_pc.teleByPos, true, nullptr);   // ticket 0971: the EXE has moved its unit (and its flag): the figure follows
 	s.noHold = false;
+	if(!s.walking)
+		offGhost(x, y);
 	s.have = true;
 	s.x = x;
 	s.y = y;

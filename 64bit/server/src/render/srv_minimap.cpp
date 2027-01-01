@@ -1587,6 +1587,8 @@ void MinimapPass::tick(ID3D11Device* dev, ID3D11DeviceContext* ctx, VPShellHeade
 	const int globe = c5r::globe::announced();
 	if((ask.look != mm::Look::Flat) != (globe != 0))
 		ask.on = false;               // a panel of the game before: the interface asks again
+	if(globe && (in.map.width != GlobeNet::width(globe) || in.map.height != GlobeNet::height(globe)))
+		ask.on = false;               // the plots are still those of the map before
 	in.fit = mm::Fit::Stock;
 	bool changed = false;
 	c5r::Status st;

@@ -30,6 +30,7 @@ ROADS_SRC = [
     REPO / 'render' / 'src' / 'forest' / 'cut.cpp',
     REPO / 'render' / 'src' / 'bakegrid' / 'grid.cpp',
     REPO / 'render' / 'src' / 'bakeblend' / 'blend.cpp',   # grid.cpp's slopeClass
+    REPO / 'render' / 'src' / 'globe' / 'globe.cpp',   # globe maps: the announced size
 ]
 MODULE_SRC = sorted((REPO / 'server' / 'src' / 'extras').glob('*.cpp')) + [
     REPO / 'render' / 'src' / 'heightfield' / 'heightfield.cpp',

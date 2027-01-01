@@ -775,12 +775,35 @@ int CvSiteEvaluatorForSettler::PlotFoundValue(CvPlot* pPlot, const CvPlayer* pPl
 		else if (pPlayer->GetNumCitiesFounded() < 4) //early game
 		{
 			//if we're still inside our sphere of influence, see if we can make a strategic claim to territory
-			DirectionTypes eDirectionFromCapital = directionXY(pPlayer->getCapitalCity()->plot(), pPlot);
-
 			//go two steps outward
-			CvPlot* pOutwardPlot = pPlot->getNeighboringPlot(eDirectionFromCapital);
-			if (pOutwardPlot)
-				pOutwardPlot = pOutwardPlot->getNeighboringPlot(eDirectionFromCapital);
+			CvPlot* pOutwardPlot = NULL;
+			if (GC.getMap().isGlobe())
+			{
+				//a direction turns across a cut, so take the neighbor farthest from the capital each time
+				pOutwardPlot = pPlot;
+				for (int iStep = 0; iStep < 2; iStep++)
+				{
+					CvPlot** aNeighbors = GC.getMap().getNeighborsUnchecked(pOutwardPlot);
+					int iFarthest = -1;
+					for (int iDir = 0; iDir < NUM_DIRECTION_TYPES; iDir++)
+					{
+						CvPlot* pNeighbor = aNeighbors[iDir];
+						int iDistance = pNeighbor ? plotDistance(*pNeighbor, *pPlayer->getCapitalCity()->plot()) : -1;
+						if (iDistance > iFarthest)
+						{
+							iFarthest = iDistance;
+							pOutwardPlot = pNeighbor;
+						}
+					}
+				}
+			}
+			else
+			{
+				DirectionTypes eDirectionFromCapital = directionXY(pPlayer->getCapitalCity()->plot(), pPlot);
+				pOutwardPlot = pPlot->getNeighboringPlot(eDirectionFromCapital);
+				if (pOutwardPlot)
+					pOutwardPlot = pOutwardPlot->getNeighboringPlot(eDirectionFromCapital);
+			}
 
 			if (pOutwardPlot)
 			{

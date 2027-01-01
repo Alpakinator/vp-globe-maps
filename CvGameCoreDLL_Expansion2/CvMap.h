@@ -233,6 +233,7 @@ public:
 	// the Globe option: sets the grid of the globe a new map will become; false when it stays flat
 	static bool PlanGlobe(CvMapInitData& kData);
 	static int GetPlannedGlobe();
+	void EndGlobePlan();	// the map is made: the plan is this process's own, a player who loads the game does not have it
 	void initGlobeGhosts();
 	// Globe maps: the camera may go out until the whole globe is in view. From the start with its game option, else for
 	// everyone once somebody has been around the globe, or knows the technology that shows the map. Sends it to the renderer.
@@ -331,8 +332,9 @@ public:
 	// The plots a camera sees on the globe. fX, fY: the point of the grid it looks at, in columns and rows (a part of a hex
 	// counts). kView: the camera's matrix, for places in the flat world seen from that point: x east, y north, z up. A plot is
 	// in view when its middle comes out between the edges (x / depth, y / depth) or is less than a hex outside of them, and it
-	// is not behind the horizon.
-	struct GlobeView { double m[4][3]; double fLeft, fRight, fBottom, fTop; };
+	// is not behind the horizon. pfnBall: for a globe of size N and a camera's height, how many times as large the ball is that
+	// the ground is laid on for the picture (the slider for flatter ground); 1 the globe itself.
+	struct GlobeView { double m[4][3]; double fLeft, fRight, fBottom, fTop; double (*pfnBall)(int iN, double fHeight); };
 	void globePlotsInView(double fX, double fY, const GlobeView& kView, std::vector<int>& viPlots) const;
 	int plotCell(int iX, int iY) const;     // the globe cell of a plot, -1 for a void plot (globe only)
 	CvPlot* cellPlot(int iCell) const;      // the plot of a globe cell (globe only)
@@ -343,6 +345,7 @@ public:
 	// Coordinates of a void plot, which only a script can come up with, become those of the cell shown there. Units and
 	// cities take their place through this.
 	void toWorld(int& iX, int& iY) const;
+	void spreadContinentStyles();  // globe: for DefaultContinentStamper, and after loading
 	void clearVoidPlots();  // after loading: saves of older versions have revealed void plots
 	void recountRevealedPlots();  // and counted them for the teams
 	// A map script asks for a globe of GP(iN,0) in its GetMapInitData, which must then return a 5N x (3N+7) grid
@@ -378,6 +381,7 @@ public:
 	SeaLevelTypes getSeaLevel();
 
 	const CvWorldInfo& getWorldInfo() const;
+	int getTradeRouteDistanceMod() const;  // the world size's; Huge's on a giant globe
 	const CvClimateInfo& getClimateInfo() const;
 	const CvSeaLevelInfo& getSeaLevelInfo() const;
 
@@ -561,6 +565,7 @@ protected:
 	CvGlobeTopology* m_pGlobe;			//globe maps only; owned
 	bool m_bGlobeFarView;
 	int m_iGlobeFarViewTurn;	//the turn it was last asked in, -1 not yet on this map
+	int m_iGiantTradeDistanceMod;	//0 unless the globe is giant; not saved
 	vector<unsigned short> m_vGlobeRiver;	//globe maps only: per plot, bit d a river on edge d, bit 8+d its flow clockwise
 	vector<int> m_viGhostSource;			//globe maps only, not saved: see ghostSource
 	vector<int> m_viGhostTurn;

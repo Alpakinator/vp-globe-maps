@@ -309,6 +309,11 @@ public:
 	// walk's first tangent (track), from which advance turns it at its rate: no snap from an extra's heading (a moored ship's,
 	// a garrison's) to the facing it had before the walk. A heading two or more frames old is never taken.
 	void extraHeadings(const std::function<bool(int64_t, float&)>& extraYawOf, const std::function<bool(int64_t)>& walkRoot);
+	// Globe maps: before track, each frame: a unit whose root leaps over a cut of the net (from a ghost to its cell, leapsCut) is
+	// in the same place, on ground that lies turned there (turnOf: NetSpot::turn): its drawn yaw turns with the ground, and
+	// the leap gives the walk no tangent.
+	void groundTurns(const std::function<bool(int64_t, float&, float&)>& rootOf, const std::function<int(float, float)>& turnOf,
+	                 const std::function<bool(float, float, float, float)>& leapsCut);
 	void setCurveOn(bool on) { m_curveOn = on; }
 	bool curveOn() const { return m_curveOn; }
 	// 0783: the drawn yaw of a unit whose drawn yaw is not its facing's this frame (turning, or on the walk's tangent);
@@ -351,6 +356,9 @@ private:
 		bool xHold = false;           // 5502: the drawn yaw starts at that heading and is kept until the walk's first tangent
 		bool kept = false;            // 5508: standing at the turned heading its fight gave it (keepTurned)
 		float keptYaw = 0;            // 5591: that heading; the facing's own yaw when it is one of the six
+		bool onRoot = false;          // groundTurns: the last frame's root (rx, ry) and the turn of the ground there
+		float rx = 0, ry = 0;
+		int ground = 0;
 	};
 	std::map<int64_t, Heading> m_h;
 	bool m_turnOn = true;

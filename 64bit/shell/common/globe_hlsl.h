@@ -160,15 +160,11 @@ float afloat(float4 clip, float e, float f) {
 }
 #endif
 
-P place(float4 clip, float strip, bool given, float down) {
+// at: the flat place; lat: where its ground is on the net; east: a short step there
+P place(float3 at, float2 lat, float2 east, float strip, bool given, float down) {
     P p;
     p.front = 1;
-    float4 w = mul(clip, cUnproj);
-    float3 at = w.xyz / w.w;
-#if FOG == 1
-    at.z = lerp(cTouch.w, at.z, seen(at.xy));
-#endif
-    p.lat = lattice(at);
+    p.lat = lat;
     p.on = turned(toSphereOf(p.lat, cLatInt.z, strip, given), cUp.xyz, cUp.w);
     float k = cLatInt.w + at.z - down;
 #if SEAM
@@ -177,7 +173,7 @@ P place(float4 clip, float strip, bool given, float down) {
     float3 b = float3(dot(p.on, cEast.xyz) * k, dot(p.on, cNorth.xyz) * k, dot(p.on, cUp.xyz) * k - cLatInt.w);
     p.pos = mul(float4(b, 1), cProj);
 #if LIT
-    const float3 ahead = turned(toSphereOf(p.lat + float2(0.02, 0), cLatInt.z, strip, given), cUp.xyz, cUp.w);
+    const float3 ahead = turned(toSphereOf(p.lat + east, cLatInt.z, strip, given), cUp.xyz, cUp.w);
     const float3 x = normalize(ahead - p.on * dot(ahead, p.on)), y = cross(p.on, x);
     const float3 d = cEyeAt.xyz - b, w3 = d.x * cEast.xyz + d.y * cNorth.xyz + d.z * cUp.xyz;
     const float3 eye = at + float3(cTouch.xy, 0) + float3(dot(w3, x), dot(w3, y), dot(w3, p.on));
@@ -185,6 +181,16 @@ P place(float4 clip, float strip, bool given, float down) {
     p.ly = float4(sunward(y, p.on), eye.y);
     p.lz = float4(sunward(p.on, p.on), eye.z);
 #endif
+    return p;
+}
+
+P place(float4 clip, float strip, bool given, float down) {
+    const float4 w = mul(clip, cUnproj);
+    float3 at = w.xyz / w.w;
+#if FOG == 1
+    at.z = lerp(cTouch.w, at.z, seen(at.xy));
+#endif
+    P p = place(at, lattice(at), float2(0.02, 0), strip, given, down);
 #if OVERLAY
     p.pos.z = clip.z * p.pos.w;                          // the order of the overlay's layers
     p.front = dot(p.on, cEyeDir.xyz) - cEyeDir.w;        // what lies beyond the horizon falls on what is before it
@@ -207,6 +213,40 @@ P beside(float3 on, float3 x, float3 y, float2 to, float height) {
 #endif
 
 P place(float4 clip, float strip, bool given) { return place(clip, strip, given, 0); }
+
+#if !GROUND && !SEAM && !OVERLAY
+// A corner of a thing beside a cut; m, k: the middle of its triangle, seen from the north, and the polar triangle that one
+// is on. On a tile with five sides the gap begins in the tile's own middle, and at a pole the net is such a gap too: a sixth
+// of what stands around that middle has no ground of its own, and a ship over the gap would be torn along it. There that
+// sixth is drawn together onto the ground at the two cuts, and the sixths beside it make room. So it is up to 0.45 of a tile
+// from the middle; from 0.65 on, where the neighbours stand, all is where the net has it.
+P stand(float4 clip, float2 lat, float2 m, float k, bool north) {
+    const float N = cLatInt.z;
+    const float row = m.y > 2.5 * N ? 3 * N : 2 * N, q = N * round((m.x + 0.5 * (m.y - row)) / N);
+    const float2 h = north ? lat : float2(-lat.x, 3 * N - lat.y);
+    const float2 v = float2(h.x - q + 0.5 * (h.y - row), 0.8660254 * (h.y - row));   // from that middle; the gap's middle is up
+    const float l = length(v);
+    float2 to = lat, east = float2(0.02, 0);
+    if (l < 0.65) {
+        float side = m.x - q + 0.5 * (m.y - row) < 0 ? -1 : 1;
+        float off = side * atan2(v.x, l > 0 ? v.y : 1);  // from the gap's middle
+        if (off < -PI / 6) {                             // well on the other side of it: as its own side has it
+            side = -side;
+            off = -off;
+        }
+        if (row < 2.5 * N) k = q / N - (side < 0 ? 1 : 0);
+        float sn, cs;
+        sincos(side * max(0, PI / 6 - off / 3) * (1 - smoothstep(0.45, 0.65, l)), sn, cs);
+        to.y = (v.y * cs - v.x * sn) / 0.8660254;
+        to.x = v.x * cs + v.y * sn - 0.5 * to.y;
+        to += float2(q, row);
+        if (!north) to = float2(-to.x, 3 * N - to.y);
+        east = 0.02 * float2(cs + 0.5 * sn / 0.8660254, -sn / 0.8660254);
+    }
+    const float4 w = mul(clip, cUnproj);
+    return place(w.xyz / w.w, to, east, k, true, 0);
+}
+#endif
 
 #if GRID
 // The grid's picture is one hexagon, and its six sides are not alike: two are a third thicker. On the flat map each side
@@ -481,7 +521,11 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
             float2 m = (a.lat + b.lat + c.lat) / 3;
             if (!north) m = float2(-m.x, 3 * N - m.y);
             const float k = floor((2 * m.x + m.y - 2 * N) / (2 * N));
+#if GROUND || SEAM || OVERLAY                             // the first two never get here, but they are compiled with it
             a = place(i[0].POS, k, true); b = place(i[1].POS, k, true); c = place(i[2].POS, k, true);
+#else
+            a = stand(i[0].POS, a.lat, m, k, north); b = stand(i[1].POS, b.lat, m, k, north); c = stand(i[2].POS, c.lat, m, k, north);
+#endif
         }
     }
     put(s, i[0], a, a.front, 0);

@@ -215,21 +215,8 @@ void CvTacticalDominanceZone::Extend(CvPlot* pPlot)
 	}
 	else if (GC.getMap().isGlobe())
 	{
-		//on a globe the center is a plot: move it toward the new plot by 1/n of its offset in the center's chart
+		//the center comes at the end, from all plots: see CenterGlobeZones
 		m_iPlotCount++;
-		CvPlot* pCenter = GC.getMap().plot(GetCenterX(), GetCenterY());
-		int iDX = 0, iDY = 0;
-		if (pCenter && hexDisplacement(*pCenter, *pPlot, iDX, iDY))
-		{
-			const int iStepX = (iDX >= 0 ? iDX * 2 + m_iPlotCount : iDX * 2 - m_iPlotCount) / (2 * m_iPlotCount);
-			const int iStepY = (iDY >= 0 ? iDY * 2 + m_iPlotCount : iDY * 2 - m_iPlotCount) / (2 * m_iPlotCount);
-			CvPlot* pNewCenter = plotXY(pCenter->getX(), pCenter->getY(), iStepX, iStepY);
-			if (pNewCenter)
-			{
-				m_iAvgX = pNewCenter->getX() * 1000;
-				m_iAvgY = pNewCenter->getY() * 1000;
-			}
-		}
 	}
 	else
 	{
@@ -262,6 +249,12 @@ void CvTacticalDominanceZone::Extend(CvPlot* pPlot)
 		if (m_iAvgY > iHalfHeight * 2)
 			m_iAvgY -= iHalfHeight * 2;
 	}
+}
+
+void CvTacticalDominanceZone::SetCenter(const CvPlot* pPlot)
+{
+	m_iAvgX = pPlot->getX() * 1000;
+	m_iAvgY = pPlot->getY() * 1000;
 }
 
 //=====================================
@@ -706,6 +699,8 @@ void CvTacticalAnalysisMap::RefreshIfOutdated()
 
 	//this is where the sausage is made
 	CreateDominanceZones();
+	if (GC.getMap().isGlobe())
+		CenterGlobeZones();
 
 	//barbarians don't care about tactical dominance
 	if(m_ePlayer!=BARBARIAN_PLAYER)
@@ -718,6 +713,37 @@ void CvTacticalAnalysisMap::RefreshIfOutdated()
 		//only temporary measure, creates a huge amount of logs
 		if (g_bLogZones)
 			LogZones();
+	}
+}
+
+/// Globe maps: put each zone's center in the middle of its plots. Grid coordinates have no mean there, and zones without a
+/// city can be wider than any chart.
+void CvTacticalAnalysisMap::CenterGlobeZones()
+{
+	vector<CvGlobeMean> vMeans(m_vDominanceZones.size());
+	int iLastID = 0;
+	int iZone = -1;
+	for (size_t iPlot = 0; iPlot < m_vPlotZoneID.size(); iPlot++)
+	{
+		//ID 0 is the "unknown zone"
+		const int iID = m_vPlotZoneID[iPlot];
+		if (iID == 0)
+			continue;
+		if (iID != iLastID)
+		{
+			std::map<int, int>::iterator itZone = m_IdLookup.find(iID);
+			iZone = (itZone != m_IdLookup.end()) ? itZone->second : -1;
+			iLastID = iID;
+		}
+		if (iZone >= 0)
+			vMeans[iZone].Add(GC.getMap().plotByIndexUnchecked((int)iPlot));
+	}
+
+	for (size_t iI = 0; iI < vMeans.size(); iI++)
+	{
+		const CvPlot* pCenter = vMeans[iI].GetPlot();
+		if (pCenter)
+			m_vDominanceZones[iI].SetCenter(pCenter);
 	}
 }
 

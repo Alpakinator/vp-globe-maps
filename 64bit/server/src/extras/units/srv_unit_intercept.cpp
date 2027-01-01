@@ -8,6 +8,7 @@
 #include "c5r/heightfield/heightfield.h"
 #include "c5r/units/placement.h"
 #include "c5r/units/unit_scene.h"
+#include "units/srv_fight_seam.h"   // globe maps
 
 namespace srvextras {
 
@@ -235,6 +236,8 @@ struct Patrol
 	PatrolPose last;
 	bool haveStart = false;   // a landing's start pose
 	PatrolPose start;
+	srvunits::FightRoute way;   // globe maps: the ground about its base, where the poses above are (srv_fight_seam.h); null on a flat map
+	float wayX = 0, wayY = 0;   // that base
 };
 
 class AirInterceptPatrol : public UnitExtra
@@ -480,6 +483,15 @@ public:
 			return true;
 		p.last = pose;
 		p.haveLast = true;
+		if(!p.way || p.wayX != bx || p.wayY != by)
+		{
+			p.way = srvunits::MakeFightRoute(*m_grid, bx, by, bx, by);
+			p.wayX = bx;
+			p.wayY = by;
+		}
+		double turn;
+		srvunits::ToNet(p.way, pose.x, pose.y, turn);   // a ring over a cut of the net goes on over the piece beyond it
+		pose.yaw += (float)turn;
 		io.show = true;
 		io.root = true;
 		io.rootX = pose.x;

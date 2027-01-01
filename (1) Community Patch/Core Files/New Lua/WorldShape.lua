@@ -98,8 +98,8 @@ end
 
 -- Into the screen: beside the size on the basic one, else as a row of the list with the map's type and size. A network
 -- game keeps the check box, whose changes the host sends to everyone.
-local g_sizePicture, g_choices;
-LuaEvents.WorldShapePlace(function(sizePicture, choices) g_sizePicture, g_choices = sizePicture, choices; end);
+local g_sizePicture, g_choices, g_around, g_scroll;	-- around, scroll: what holds the list, and where it is scrolled
+LuaEvents.WorldShapePlace(function(sizePicture, ...) g_sizePicture, g_choices, g_around, g_scroll = sizePicture, ...; end);
 
 local function Place()
 	if PreGame.IsMultiplayerGame() and not PreGame.IsHotSeatGame() then return; end
@@ -115,8 +115,12 @@ local function Place()
 	part:ChangeParent(home);
 	part:SetHide(false);
 	if part == Controls.AdvancedShape then
-		home:CalculateSize();
-		home:ReprocessAnchoring();
+		-- the screen has measured its list before the row came: without this the last option can't be scrolled to
+		for _, stack in ipairs({ home, g_around }) do
+			stack:CalculateSize();
+			stack:ReprocessAnchoring();
+		end
+		if g_scroll then g_scroll:CalculateInternalSize(); end
 	end
 end
 

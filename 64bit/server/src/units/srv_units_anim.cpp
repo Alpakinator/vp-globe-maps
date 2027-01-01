@@ -3073,7 +3073,9 @@ void WalkFacings::advance(double dt, const std::function<float(int64_t)>& rateOf
 		Heading& h = kv.second;
 		if(h.facing < 0 || h.facing > 5)
 			continue;
-		const float facingGoal = h.kept ? h.keptYaw : cu::facingYaw(h.facing);   // 5591: a kept heading stays
+		float facingGoal = h.kept ? h.keptYaw : cu::facingYaw(h.facing);   // 5591: a kept heading stays
+		if(h.ground && !h.walking && !h.kept)
+			facingGoal += (float)(h.ground * pi / 3);   // arrived on a ghost: the facing is the one on its cell
 		// the yaw its placement is laid at (applyKept; a held walk, holdWalks, is laid at the facing)
 		const float laid = h.kept && !h.walking ? h.keptYaw : cu::facingYaw(h.facing);
 		// 0783: a walking unit with a tangent turns towards it (stock's arc), any other towards its facing (0685)
@@ -3129,6 +3131,31 @@ void WalkFacings::advance(double dt, const std::function<float(int64_t)>& rateOf
 	}
 }
 
+void WalkFacings::groundTurns(const std::function<bool(int64_t, float&, float&)>& rootOf, const std::function<int(float, float)>& turnOf,
+                              const std::function<bool(float, float, float, float)>& leapsCut)
+{
+	for(auto& kv : m_h)
+	{
+		Heading& h = kv.second;
+		float x = 0, y = 0;
+		const bool root = rootOf(kv.first, x, y) && std::isfinite(x) && std::isfinite(y);
+		if(!root && !h.onRoot)
+			continue;
+		const int ground = root ? turnOf(x, y) : 0;   // without a root the unit is on its own plot
+		if(h.onRoot && (!root || leapsCut(h.rx, h.ry, x, y)))
+		{
+			const double turn = (ground - h.ground) * 3.14159265358979323846 / 3;
+			h.yaw = (float)std::remainder((double)h.yaw + turn, 2.0 * 3.14159265358979323846);
+			h.tanYaw = (float)std::remainder((double)h.tanYaw + turn, 2.0 * 3.14159265358979323846);
+			h.hasSample = false;
+		}
+		h.onRoot = root;
+		h.rx = x;
+		h.ry = y;
+		h.ground = ground;
+	}
+}
+
 void WalkFacings::track(const std::function<bool(int64_t, float&, float&)>& rootOf)
 {
 	if(!rootOf)
@@ -3175,6 +3202,14 @@ void TrackWalkRoots(WalkFacings& wf, const UnitsCore& core)
 			    float x = 0, y = 0, z = 0;
 			    return core.rootOf((int32_t)(key >> 32), (int32_t)(uint32_t)key, x, y, z);
 		    });
+	if(c5r::globe::announced())
+		wf.groundTurns(
+		    [&core](int64_t key, float& x, float& y) -> bool {
+			    float z = 0;
+			    return core.rootOf((int32_t)(key >> 32), (int32_t)(uint32_t)key, x, y, z);
+		    },
+		    [&core](float x, float y) { return core.groundTurn(x, y); },
+		    [&core](float x0, float y0, float x1, float y1) { return core.leapsCut(x0, y0, x1, y1); });
 	wf.track([&core, xTrack](int64_t key, float& x, float& y) -> bool {
 		float z = 0;
 		if(xTrack && core.trackRootOf((int32_t)(key >> 32), (int32_t)(uint32_t)key, x, y))

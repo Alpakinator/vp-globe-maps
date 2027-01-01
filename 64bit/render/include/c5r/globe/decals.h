@@ -7,10 +7,11 @@
 namespace c5r {
 namespace globe {
 
-// Adds every decal of a cell to the copies of the cell too, turned as the cell is seen from there; one that the game has
-// put there itself stays the only one. The set is unchanged on a flat map, and when it cannot be extended.
-// Returns the number added.
-size_t copyDecals(decal::DecalSet& set);
+// Makes `out` the set with every decal of a cell on the copies of the cell too, turned as the cell is seen from there; one
+// that the game has put there itself stays the only one. Copies so deep in a gap of the net that none of them is seen are
+// left out. Returns the number added; 0, and `out` untouched, on a flat map and when the set cannot be extended.
+// Render thread.
+size_t copyDecals(const decal::DecalSet& set, decal::DecalSet& out);
 
 }  // namespace globe
 }  // namespace c5r

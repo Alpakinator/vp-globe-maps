@@ -283,8 +283,8 @@ CvPlot* CvArmyAI::GetCenterOfMass(bool bClampToUnit, float* pfVarX, float* pfVar
 
 
 /// Center of mass on a globe: the mean of the units' hex-space offsets in the first unit's local chart, mapped back
-/// through that chart (exact, since every offset is measured from the chart's center). Units past the chart radius
-/// are left out.
+/// through that chart (exact, since every offset is measured from the chart's center). With a unit past the chart radius
+/// it is the middle on the sphere, and both variances are the mean square distance from there.
 CvPlot* CvArmyAI::GetCenterOfMassGlobe(bool bClampToUnit, float* pfVarX, float* pfVarY)
 {
 	CvUnit* pRefUnit = GetFirstUnit();
@@ -293,11 +293,17 @@ CvPlot* CvArmyAI::GetCenterOfMassGlobe(bool bClampToUnit, float* pfVarX, float* 
 	const CvPlot* pRef = pRefUnit->plot();
 
 	int iTotalX = 0, iTotalY = 0, iTotalX2 = 0, iTotalY2 = 0, iNumUnits = 0;
+	bool bPastChart = false;
+	CvGlobeMean kMean;
 	for (CvUnit* pUnit = pRefUnit; pUnit; pUnit = GetNextUnit(pUnit))
 	{
 		int iDX = 0, iDY = 0;
+		kMean.Add(pUnit->plot());
 		if (!hexDisplacement(*pRef, *pUnit->plot(), iDX, iDY))
+		{
+			bPastChart = true;
 			continue;
+		}
 		iTotalX += iDX;
 		iTotalY += iDY;
 		iTotalX2 += iDX * iDX;
@@ -305,7 +311,7 @@ CvPlot* CvArmyAI::GetCenterOfMassGlobe(bool bClampToUnit, float* pfVarX, float* 
 		iNumUnits++;
 	}
 
-	const float fNUnits = (float)iNumUnits;
+	float fNUnits = (float)iNumUnits;
 	const float fAvgX = iTotalX / fNUnits;
 	const float fAvgY = iTotalY / fNUnits;
 	const int iAvgX = fAvgX > 0 ? int(fAvgX + 0.5f) : int(fAvgX - 0.5f);
@@ -315,10 +321,28 @@ CvPlot* CvArmyAI::GetCenterOfMassGlobe(bool bClampToUnit, float* pfVarX, float* 
 	if (!pCOM)
 		pCOM = pRefUnit->plot();  // the mean fell into a pentagon's gap
 
+	float fVarX = (iTotalX2 / fNUnits) - fAvgX * fAvgX;
+	float fVarY = (iTotalY2 / fNUnits) - fAvgY * fAvgY;
+
+	if (bPastChart)
+	{
+		pCOM = kMean.GetPlot();
+		int iTotalSquare = 0;
+		iNumUnits = 0;
+		for (CvUnit* pUnit = pRefUnit; pUnit; pUnit = GetNextUnit(pUnit))
+		{
+			const int iDistance = plotDistance(*pUnit->plot(), *pCOM);
+			iTotalSquare += iDistance * iDistance;
+			iNumUnits++;
+		}
+		fNUnits = (float)iNumUnits;
+		fVarX = fVarY = iTotalSquare / fNUnits;
+	}
+
 	if (pfVarX)
-		*pfVarX = (iTotalX2 / fNUnits) - fAvgX * fAvgX;
+		*pfVarX = fVarX;
 	if (pfVarY)
-		*pfVarY = (iTotalY2 / fNUnits) - fAvgY * fAvgY;
+		*pfVarY = fVarY;
 
 	if (bClampToUnit)
 	{

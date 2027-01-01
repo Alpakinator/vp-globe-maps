@@ -107,6 +107,32 @@ CvPlot* PlotFromHexOffset(CvMap& kMap, int iStartHexX, int iStartY, int iDX, int
 	return PlotFromHex(kMap, iStartHexX + iDX, iStartY + iDY);
 }
 
+// The same for a plot on a line of sight; bGap is set if there is none.
+static CvPlot* PlotOnLine(CvMap& kMap, int iStartHexX, int iStartY, int iDX, int iDY, bool& bGap)
+{
+	CvPlot* pPlot = PlotFromHexOffset(kMap, iStartHexX, iStartY, iDX, iDY);
+	if (!pPlot)
+		bGap = true;
+	return pPlot;
+}
+
+// The way back along a line of sight that met a gap, in the target's own chart (hex-space start and displacement).
+// On a globe the wedge a pentagon leaves in the start's chart is no obstacle: nothing is there, and seen from the
+// target the line passes beside the pentagon. Off the edge of a flat map there really is nothing to look across.
+static bool ReverseLineOverGap(CvMap& kMap, const CvPlot& kTarget, int& iHexX, int& iY, int& iDX, int& iDY)
+{
+	if (!kMap.isGlobe())
+		return false;
+
+	const CvPlot* pStart = PlotFromHexOffset(kMap, iHexX, iY, 0, 0);
+	if (!pStart || !hexDisplacement(kTarget, *pStart, iDX, iDY))
+		return false;
+
+	iHexX = xToHexspaceX(kTarget.getX(), kTarget.getY());
+	iY = kTarget.getY();
+	return true;
+}
+
 #define STRICT_LOOSE_CUTOFF	2
 //	---------------------------------------------------------------------------
 //	Test if the team can see from the supplied hex to a displacement in HEXSPACE
@@ -114,7 +140,7 @@ CvPlot* PlotFromHexOffset(CvMap& kMap, int iStartHexX, int iStartY, int iDX, int
 //	This is the strict version that prevents you from seeing through partially blocked hexes
 //	after a certain distance threshold is reached.  Even when below the distance threshold
 //	more than one blockage will cause the LOS to fail.
-static bool CanSeeDisplacementPlot_Strict(int startX, int startY, int dx, int dy, int fromLevel)
+static bool CanSeeDisplacementPlot_Strict(int startX, int startY, int dx, int dy, int fromLevel, bool& bGap)
 {
 	int originalDX = dx;
 	int originalDY = dy;
@@ -195,7 +221,7 @@ static bool CanSeeDisplacementPlot_Strict(int startX, int startY, int dx, int dy
 					// Look back to see if we were possibly blocked by the alternate route to this hex.  We will ignore the check if inside the rings that allow the user to look around obstacles.
 					if (!straightThrough && lookbackDirection != -1)
 					{
-						CvPlot* passThroughPlot = PlotFromHexOffset(kMap, startX, startY, currentDX + ms_LookBackX[lookbackDirection], currentDY + ms_LookBackY[lookbackDirection]);
+						CvPlot* passThroughPlot = PlotOnLine(kMap, startX, startY, currentDX + ms_LookBackX[lookbackDirection], currentDY + ms_LookBackY[lookbackDirection], bGap);
 						TRACK_LAST_TARGET_PATH_ENTRY(passThroughPlot);
 						if(!passThroughPlot || fromLevel < passThroughPlot->seeThroughLevel())
 						{
@@ -209,7 +235,7 @@ static bool CanSeeDisplacementPlot_Strict(int startX, int startY, int dx, int dy
 					if (currentDX == originalDX && currentDY == originalDY)
 						break;	
 
-					CvPlot* passThroughPlot = PlotFromHexOffset(kMap, startX, startY, currentDX, currentDY);
+					CvPlot* passThroughPlot = PlotOnLine(kMap, startX, startY, currentDX, currentDY, bGap);
 					TRACK_LAST_TARGET_PATH_ENTRY(passThroughPlot);
 					if(!passThroughPlot || fromLevel < passThroughPlot->seeThroughLevel())
 						return false;
@@ -228,7 +254,7 @@ static bool CanSeeDisplacementPlot_Strict(int startX, int startY, int dx, int dy
 			// Look back to see if we were possibly blocked by the alternate route to this hex.
 			if (!straightThrough && lookbackDirection != -1)
 			{
-				CvPlot* passThroughPlot = PlotFromHexOffset(kMap, startX, startY, currentDX + ms_LookBackX[lookbackDirection], currentDY + ms_LookBackY[lookbackDirection]);
+				CvPlot* passThroughPlot = PlotOnLine(kMap, startX, startY, currentDX + ms_LookBackX[lookbackDirection], currentDY + ms_LookBackY[lookbackDirection], bGap);
 				TRACK_LAST_TARGET_PATH_ENTRY(passThroughPlot);
 				if(!passThroughPlot || fromLevel < passThroughPlot->seeThroughLevel())
 				{
@@ -241,7 +267,7 @@ static bool CanSeeDisplacementPlot_Strict(int startX, int startY, int dx, int dy
 			if (currentDX == originalDX && currentDY == originalDY)
 				break;	
 
-			CvPlot* passThroughPlot = PlotFromHexOffset(kMap, startX, startY, currentDX, currentDY);
+			CvPlot* passThroughPlot = PlotOnLine(kMap, startX, startY, currentDX, currentDY, bGap);
 			TRACK_LAST_TARGET_PATH_ENTRY(passThroughPlot);
 			if(!passThroughPlot || fromLevel < passThroughPlot->seeThroughLevel())
 				return false;
@@ -281,7 +307,7 @@ static bool CanSeeDisplacementPlot_Strict(int startX, int startY, int dx, int dy
 					// Look back to see if we were possibly blocked by the alternate route to this hex.
 					if (!straightThrough && lookbackDirection != -1)
 					{
-						CvPlot* passThroughPlot = PlotFromHexOffset(kMap, startX, startY, currentDX + ms_LookBackX[lookbackDirection], currentDY + ms_LookBackY[lookbackDirection]);
+						CvPlot* passThroughPlot = PlotOnLine(kMap, startX, startY, currentDX + ms_LookBackX[lookbackDirection], currentDY + ms_LookBackY[lookbackDirection], bGap);
 						TRACK_LAST_TARGET_PATH_ENTRY(passThroughPlot);
 						if(!passThroughPlot || fromLevel < passThroughPlot->seeThroughLevel())
 						{
@@ -294,7 +320,7 @@ static bool CanSeeDisplacementPlot_Strict(int startX, int startY, int dx, int dy
 					if (currentDX == originalDX && currentDY == originalDY)
 						break;	
 
-					CvPlot* passThroughPlot = PlotFromHexOffset(kMap, startX, startY, currentDX, currentDY);
+					CvPlot* passThroughPlot = PlotOnLine(kMap, startX, startY, currentDX, currentDY, bGap);
 					TRACK_LAST_TARGET_PATH_ENTRY(passThroughPlot);
 					if(!passThroughPlot || fromLevel < passThroughPlot->seeThroughLevel())
 						return false;
@@ -313,7 +339,7 @@ static bool CanSeeDisplacementPlot_Strict(int startX, int startY, int dx, int dy
 			// Look back to see if we were possibly blocked by the alternate route to this hex.
 			if (!straightThrough && lookbackDirection != -1)
 			{
-				CvPlot* passThroughPlot = PlotFromHexOffset(kMap, startX, startY, currentDX + ms_LookBackX[lookbackDirection], currentDY + ms_LookBackY[lookbackDirection]);
+				CvPlot* passThroughPlot = PlotOnLine(kMap, startX, startY, currentDX + ms_LookBackX[lookbackDirection], currentDY + ms_LookBackY[lookbackDirection], bGap);
 				TRACK_LAST_TARGET_PATH_ENTRY(passThroughPlot);
 				if(!passThroughPlot || fromLevel < passThroughPlot->seeThroughLevel())
 				{
@@ -326,7 +352,7 @@ static bool CanSeeDisplacementPlot_Strict(int startX, int startY, int dx, int dy
 			if (currentDX == originalDX && currentDY == originalDY)
 				break;	
 
-			CvPlot* passThroughPlot = PlotFromHexOffset(kMap, startX, startY, currentDX, currentDY);
+			CvPlot* passThroughPlot = PlotOnLine(kMap, startX, startY, currentDX, currentDY, bGap);
 			TRACK_LAST_TARGET_PATH_ENTRY(passThroughPlot);
 			if(!passThroughPlot || fromLevel < passThroughPlot->seeThroughLevel())
 				return false;
@@ -630,7 +656,13 @@ bool CvTargeting::CanSeeDisplacementPlot(int startX, int startY, int dx, int dy,
 
 		// If over STRICT_LOOSE_CUTOFF away, any blockage past the STRICT_LOOSE_CUTOFF will result in not being able to target.
 		if (iHexDistanceBetweenPlots > STRICT_LOOSE_CUTOFF /*&& GC.getGame().isOption("STRICT_RANGE_TARGETING")*/)
-			return CanSeeDisplacementPlot_Strict(startX, startY, dx, dy, fromLevel);
+		{
+			bool bGap = false;
+			if (CanSeeDisplacementPlot_Strict(startX, startY, dx, dy, fromLevel, bGap))
+				return true;
+			return bGap && ReverseLineOverGap(kMap, *pPlot, startX, startY, dx, dy)
+				&& CanSeeDisplacementPlot_Strict(startX, startY, dx, dy, fromLevel, bGap);
+		}
 		else
 			return CanSeeDisplacementPlot_Loose(startX, startY, dx, dy, fromLevel);
 
@@ -650,7 +682,7 @@ bool CvTargeting::CanSeeDisplacementPlot(int startX, int startY, int dx, int dy,
 //	This is the strict version that prevents you from seeing through partially blocked hexes
 //	after a certain distance threshold is reached.  Even when below the distance threshold
 //	more than one blockage will cause the LOS to fail.
-static bool CanMaybeSeeDisplacementPlot_Strict(int startX, int startY, int dx, int dy, int fromLevel, TeamTypes eTeam)
+static bool CanMaybeSeeDisplacementPlot_Strict(int startX, int startY, int dx, int dy, int fromLevel, TeamTypes eTeam, bool& bGap)
 {
 	int originalDX = dx;
 	int originalDY = dy;
@@ -731,7 +763,7 @@ static bool CanMaybeSeeDisplacementPlot_Strict(int startX, int startY, int dx, i
 					// Look back to see if we were possibly blocked by the alternate route to this hex.  We will ignore the check if inside the rings that allow the user to look around obstacles.
 					if (!straightThrough && lookbackDirection != -1)
 					{
-						CvPlot* passThroughPlot = PlotFromHexOffset(kMap, startX, startY, currentDX + ms_LookBackX[lookbackDirection], currentDY + ms_LookBackY[lookbackDirection]);
+						CvPlot* passThroughPlot = PlotOnLine(kMap, startX, startY, currentDX + ms_LookBackX[lookbackDirection], currentDY + ms_LookBackY[lookbackDirection], bGap);
 						if (!passThroughPlot || (fromLevel < passThroughPlot->seeThroughLevel() && (passThroughPlot->isRevealed(eTeam) || passThroughPlot->isAdjacentRevealed(eTeam))))
 						{
 							++iBlockedCount;
@@ -744,7 +776,7 @@ static bool CanMaybeSeeDisplacementPlot_Strict(int startX, int startY, int dx, i
 					if (currentDX == originalDX && currentDY == originalDY)
 						break;
 
-					CvPlot* passThroughPlot = PlotFromHexOffset(kMap, startX, startY, currentDX, currentDY);
+					CvPlot* passThroughPlot = PlotOnLine(kMap, startX, startY, currentDX, currentDY, bGap);
 					if (!passThroughPlot || (fromLevel < passThroughPlot->seeThroughLevel() && (passThroughPlot->isRevealed(eTeam) || passThroughPlot->isAdjacentRevealed(eTeam))))
 						return false;
 
@@ -762,7 +794,7 @@ static bool CanMaybeSeeDisplacementPlot_Strict(int startX, int startY, int dx, i
 			// Look back to see if we were possibly blocked by the alternate route to this hex.
 			if (!straightThrough && lookbackDirection != -1)
 			{
-				CvPlot* passThroughPlot = PlotFromHexOffset(kMap, startX, startY, currentDX + ms_LookBackX[lookbackDirection], currentDY + ms_LookBackY[lookbackDirection]);
+				CvPlot* passThroughPlot = PlotOnLine(kMap, startX, startY, currentDX + ms_LookBackX[lookbackDirection], currentDY + ms_LookBackY[lookbackDirection], bGap);
 				if (!passThroughPlot || (fromLevel < passThroughPlot->seeThroughLevel() && (passThroughPlot->isRevealed(eTeam) || passThroughPlot->isAdjacentRevealed(eTeam))))
 				{
 					if (stepCount > STRICT_LOOSE_CUTOFF || ++iBlockedCount >= 2)
@@ -774,7 +806,7 @@ static bool CanMaybeSeeDisplacementPlot_Strict(int startX, int startY, int dx, i
 			if (currentDX == originalDX && currentDY == originalDY)
 				break;
 
-			CvPlot* passThroughPlot = PlotFromHexOffset(kMap, startX, startY, currentDX, currentDY);
+			CvPlot* passThroughPlot = PlotOnLine(kMap, startX, startY, currentDX, currentDY, bGap);
 			if (!passThroughPlot || (fromLevel < passThroughPlot->seeThroughLevel() && (passThroughPlot->isRevealed(eTeam) || passThroughPlot->isAdjacentRevealed(eTeam))))
 				return false;
 
@@ -813,7 +845,7 @@ static bool CanMaybeSeeDisplacementPlot_Strict(int startX, int startY, int dx, i
 					// Look back to see if we were possibly blocked by the alternate route to this hex.
 					if (!straightThrough && lookbackDirection != -1)
 					{
-						CvPlot* passThroughPlot = PlotFromHexOffset(kMap, startX, startY, currentDX + ms_LookBackX[lookbackDirection], currentDY + ms_LookBackY[lookbackDirection]);
+						CvPlot* passThroughPlot = PlotOnLine(kMap, startX, startY, currentDX + ms_LookBackX[lookbackDirection], currentDY + ms_LookBackY[lookbackDirection], bGap);
 						if (!passThroughPlot || (fromLevel < passThroughPlot->seeThroughLevel() && (passThroughPlot->isRevealed(eTeam) || passThroughPlot->isAdjacentRevealed(eTeam))))
 						{
 							if (stepCount > STRICT_LOOSE_CUTOFF || ++iBlockedCount >= 2)
@@ -825,7 +857,7 @@ static bool CanMaybeSeeDisplacementPlot_Strict(int startX, int startY, int dx, i
 					if (currentDX == originalDX && currentDY == originalDY)
 						break;
 
-					CvPlot* passThroughPlot = PlotFromHexOffset(kMap, startX, startY, currentDX, currentDY);
+					CvPlot* passThroughPlot = PlotOnLine(kMap, startX, startY, currentDX, currentDY, bGap);
 					if (!passThroughPlot || (fromLevel < passThroughPlot->seeThroughLevel() && (passThroughPlot->isRevealed(eTeam) || passThroughPlot->isAdjacentRevealed(eTeam))))
 						return false;
 
@@ -843,7 +875,7 @@ static bool CanMaybeSeeDisplacementPlot_Strict(int startX, int startY, int dx, i
 			// Look back to see if we were possibly blocked by the alternate route to this hex.
 			if (!straightThrough && lookbackDirection != -1)
 			{
-				CvPlot* passThroughPlot = PlotFromHexOffset(kMap, startX, startY, currentDX + ms_LookBackX[lookbackDirection], currentDY + ms_LookBackY[lookbackDirection]);
+				CvPlot* passThroughPlot = PlotOnLine(kMap, startX, startY, currentDX + ms_LookBackX[lookbackDirection], currentDY + ms_LookBackY[lookbackDirection], bGap);
 				if (!passThroughPlot || (fromLevel < passThroughPlot->seeThroughLevel() && (passThroughPlot->isRevealed(eTeam) || passThroughPlot->isAdjacentRevealed(eTeam))))
 				{
 					if (stepCount > STRICT_LOOSE_CUTOFF || ++iBlockedCount >= 2)
@@ -855,7 +887,7 @@ static bool CanMaybeSeeDisplacementPlot_Strict(int startX, int startY, int dx, i
 			if (currentDX == originalDX && currentDY == originalDY)
 				break;
 
-			CvPlot* passThroughPlot = PlotFromHexOffset(kMap, startX, startY, currentDX, currentDY);
+			CvPlot* passThroughPlot = PlotOnLine(kMap, startX, startY, currentDX, currentDY, bGap);
 			if (!passThroughPlot || (fromLevel < passThroughPlot->seeThroughLevel() && (passThroughPlot->isRevealed(eTeam) || passThroughPlot->isAdjacentRevealed(eTeam))))
 				return false;
 
@@ -1148,7 +1180,13 @@ bool CvTargeting::CanMaybeSeeDisplacementPlot(int startX, int startY, int dx, in
 
 		// If over STRICT_LOOSE_CUTOFF away, any blockage past the STRICT_LOOSE_CUTOFF will result in not being able to target.
 		if (iHexDistanceBetweenPlots > STRICT_LOOSE_CUTOFF /*&& GC.getGame().isOption("STRICT_RANGE_TARGETING")*/)
-			return CanMaybeSeeDisplacementPlot_Strict(startX, startY, dx, dy, fromLevel, eTeam);
+		{
+			bool bGap = false;
+			if (CanMaybeSeeDisplacementPlot_Strict(startX, startY, dx, dy, fromLevel, eTeam, bGap))
+				return true;
+			return bGap && ReverseLineOverGap(kMap, *pPlot, startX, startY, dx, dy)
+				&& CanMaybeSeeDisplacementPlot_Strict(startX, startY, dx, dy, fromLevel, eTeam, bGap);
+		}
 		else
 			return CanMaybeSeeDisplacementPlot_Loose(startX, startY, dx, dy, fromLevel, eTeam);
 

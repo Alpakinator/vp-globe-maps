@@ -1,6 +1,7 @@
 // srv_fow_scene.cpp - the fog of war of the renderer inside server.exe (epic 0168, task 3954). Origin: srv_fow_scene.h.
 // Written 2026-11-14 for this repository (GPL-3.0-or-later).
 #include "srv_fow_scene.h"
+#include "c5r/globe/bend.h"
 #include "c5r/globe/globe.h"
 #include "srv_render_scene.h"
 #include "c5r/water/water.h"   // worldFromGrid: the world box bit-equal to the EXE's globals
@@ -208,6 +209,22 @@ public:
 		C5R_TRY(CellHr(dev->CreateRasterizerState(&r, &m_raster), "CreateRasterizerState (FOWCell)"));
 		return c5r::Status::Ok();
 	}
+	// a globe's: the unexplored plots in view, from all over the map
+	static void globeCells(const cf::MapInput& map, const cf::CloudWorld& world, std::vector<int32_t>& out)
+	{
+		for(int32_t y = 0; y < (int32_t)map.height; ++y)
+			for(int32_t x = 0; x < (int32_t)map.width; ++x)
+			{
+				if(map.states[(size_t)y * map.width + x] != cf::PlotState::Unexplored)
+					continue;
+				float c[2];
+				cf::hexToWorldXY(world, x, y, c);
+				if(c5r::globe::boxHidden(c[0] - 32, c[0] + 32, c[1] - 43, c[1] + 43, 0, kFowCellTop))
+					continue;
+				out.push_back(x);
+				out.push_back(y);
+			}
+	}
 	c5r::Status draw(ID3D11DeviceContext* ctx, const FowCellInput& in, FowCellStats* st)
 	{
 		if(st)
@@ -237,14 +254,23 @@ public:
 		ctx->GSSetShader(nullptr, nullptr, 0);
 		ctx->PSSetShader(m_ps, nullptr, 0);
 		ctx->VSSetConstantBuffers(0, 1, &m_cb);
+		// a globe: cut along the net's edges like the clouds, whose place they take, and not left out as what stands on ground
+		// never seen; the copies beside a cut have the other half
+		const bool round = c5r::globe::on();
+		c5r::globe::LayerScope layer(round ? c5r::globe::Layer::Veil : c5r::globe::layer());
 		std::vector<int32_t> cells;
 		for(uint32_t v = 0; v < g.numViews; ++v)
 		{
-			FowCellRange r;
-			C5R_TRY(FowCellRanges(g.map, g.views[v].viewProj, r));
 			cells.clear();
 			uint32_t dropped = 0;
-			FowCellList(g.map, r, cells, kCellCap, dropped);
+			if(round)
+				globeCells(g.map, in.world, cells);
+			else
+			{
+				FowCellRange r;
+				C5R_TRY(FowCellRanges(g.map, g.views[v].viewProj, r));
+				FowCellList(g.map, r, cells, kCellCap, dropped);
+			}
 			const uint32_t n = (uint32_t)(cells.size() / 2);
 			if(st)
 			{

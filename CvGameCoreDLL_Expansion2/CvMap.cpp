@@ -931,6 +931,7 @@ CvMap::CvMap()
 	, m_pGlobe(NULL)
 	, m_bGlobeFarView(false)
 	, m_iGlobeFarViewTurn(-1)
+	, m_iGiantTradeDistanceMod(0)
 	, m_bFreshFromSave(false)
 	, m_paiNumResource()
 	, m_paiNumResourceOnLand()
@@ -1192,6 +1193,7 @@ namespace
 {
 	int s_iPendingGlobeN = 0;
 	int s_iPlannedGlobeN = 0;
+	const double BESIDE_BORDER = 1e-8;	// in turns: far more than any rounding, far less than a column
 	// The map stream has no version of its own, and the save version is set by the game's header, which the EXE may
 	// read after the map. So a globe marks itself in the stream: the bottom latitude, always -90..90 otherwise, is
 	// written as GLOBE_LATITUDE_MARK - (1000 * layout + N). The layout is the way the tiles lie in the grid: 0, the net of
@@ -1251,6 +1253,14 @@ bool CvMap::initGlobe(int iN)
 	initGlobeGhosts();
 	m_bGlobeFarView = false;
 	m_iGlobeFarViewTurn = -1;
+	m_iGiantTradeDistanceMod = 0;
+	if (iN == CvGlobeTopology::MAX_N)
+	{
+		// the World Shape "Giant" is this large whatever world size was chosen, so trade reaches as far as on the largest size
+		Database::SingleResult kHuge;
+		if (DB.SelectAt(kHuge, "Worlds", "Type", "WORLDSIZE_HUGE"))
+			m_iGiantTradeDistanceMod = kHuge.GetInt("TradeRouteDistanceMod");
+	}
 	VP64_RENDER_EVENT(VP64_RENDER_EVENT_GLOBE, -1, iN, 0, 0, 0);
 	return true;
 }
@@ -1352,6 +1362,15 @@ bool CvMap::PlanGlobe(CvMapInitData& kData)
 	return true;
 }
 
+void CvMap::EndGlobePlan()
+{
+	if (s_iPlannedGlobeN == 0)
+		return;
+	s_iPlannedGlobeN = 0;
+	if (!m_pGlobe)
+		recalculateAreas();	// it stayed flat, so nothing meets over the poles
+}
+
 int CvMap::GetPlannedGlobe()
 {
 	return s_iPlannedGlobeN;
@@ -1387,7 +1406,9 @@ int CvMap::flatPlotUnder(const GlobeNet::Vec& kDirection, int iTurned, int iTopL
 {
 	const double fRows = iTopLatitude > iBottomLatitude ? (double)m_iGridHeight / (iTopLatitude - iBottomLatitude) : 0;
 	const double fLatitude = asin(kDirection.z < -1 ? -1.0 : kDirection.z > 1 ? 1.0 : kDirection.z) * 180.0 / GlobeNet::PI;
-	const double fLongitude = atan2(kDirection.y, kDirection.x) / (2 * GlobeNet::PI);
+	// Many cells stand exactly above the border of two columns. There the last bit of atan2, not the same on every machine, would
+	// choose the ground, and the players of a network game would get different worlds: look a hair beside the border.
+	const double fLongitude = atan2(kDirection.y, kDirection.x) / (2 * GlobeNet::PI) + BESIDE_BORDER;
 	const int iY = range((int)floor((fLatitude - iBottomLatitude) * fRows), 0, m_iGridHeight - 1);
 	// odd rows stand half a hex to the east
 	const int iX = (int)floor((fLongitude + 1) * m_iGridWidth + ((iY & 1) ? 0.0 : 0.5)) + iTurned;
@@ -1418,7 +1439,6 @@ void CvMap::globePlotsInView(double fX, double fY, const GlobeView& kView, std::
 	GlobeNet::Vec kEast = GlobeNet::vec(-kUp.y, kUp.x, 0);
 	kEast = GlobeNet::dot(kEast, kEast) < 1e-16 ? GlobeNet::vec(0, 1, 0) : GlobeNet::unit(kEast);
 	const GlobeNet::Vec kNorth = GlobeNet::cross(kUp, kEast);
-	const double fRadius = GlobeNet::radius(iN);
 
 	// the camera's place: where all three of its coordinates are 0
 	const double (*m)[3] = kView.m;
@@ -1431,7 +1451,11 @@ void CvMap::globePlotsInView(double fX, double fY, const GlobeView& kView, std::
 		return;
 	const double fEyeX = -(m[3][0] * k12.x + m[3][1] * k20.x + m[3][2] * k01.x) / fDet;
 	const double fEyeY = -(m[3][0] * k12.y + m[3][1] * k20.y + m[3][2] * k01.y) / fDet;
-	const double fEyeZ = -(m[3][0] * k12.z + m[3][1] * k20.z + m[3][2] * k01.z) / fDet + fRadius;
+	const double fHeight = -(m[3][0] * k12.z + m[3][1] * k20.z + m[3][2] * k01.z) / fDet;
+	// on the larger ball a place has the same way and distance from the point looked at, so a smaller angle
+	const double fBall = kView.pfnBall(iN, fHeight);
+	const double fRadius = GlobeNet::radius(iN) * fBall;
+	const double fEyeZ = fHeight + fRadius;
 	const double fAway = sqrt(fEyeX * fEyeX + fEyeY * fEyeY + fEyeZ * fEyeZ);
 	const double HALF_HEX = 32.0;
 	const double fHorizon = fAway > fRadius ? cos(acos(fRadius / fAway) + HALF_HEX / fRadius) : -1.0;
@@ -1439,7 +1463,15 @@ void CvMap::globePlotsInView(double fX, double fY, const GlobeView& kView, std::
 	for (int iCell = 0; iCell < iCells; iCell++)
 	{
 		const GlobeNet::Vec& p = s_vkMiddle[iCell];
-		const double e = GlobeNet::dot(p, kEast), n = GlobeNet::dot(p, kNorth), u = GlobeNet::dot(p, kUp);
+		double e = GlobeNet::dot(p, kEast), n = GlobeNet::dot(p, kNorth), u = GlobeNet::dot(p, kUp);
+		const double fSide = sqrt(e * e + n * n);
+		if (fBall != 1 && fSide > 1e-12)
+		{
+			const double fAngle = atan2(fSide, u) / fBall;
+			e *= sin(fAngle) / fSide;
+			n *= sin(fAngle) / fSide;
+			u = cos(fAngle);
+		}
 		if (e * fEyeX + n * fEyeY + u * fEyeZ < fHorizon * fAway)
 			continue;
 		const double x = e * fRadius, y = n * fRadius, z = (u - 1) * fRadius;
@@ -1591,7 +1623,7 @@ bool CvMap::becomeGlobe(int iN)
 		viCostRow.push_back(range((int)floor((m_pGlobe->latitude(iCell) - iBottom) * fRows), 0, m_iGridHeight - 1));
 		double x, y, z;
 		m_pGlobe->position(iCell, x, y, z);
-		vfCostX.push_back((atan2(y, x) / (2 * GlobeNet::PI) + 1) * m_iGridWidth);
+		vfCostX.push_back((atan2(y, x) / (2 * GlobeNet::PI) + BESIDE_BORDER + 1) * m_iGridWidth);
 		viCost.push_back(1);
 	}
 	int iTurned = 0;
@@ -1619,6 +1651,8 @@ bool CvMap::becomeGlobe(int iN)
 		{
 			pPlot->setPlotType(PLOT_OCEAN, false, false);
 			pPlot->setTerrainType(TERRAIN_OCEAN, false, false);
+			// again: a river desert, while some of its river was still there, took flood plains above instead of none
+			pPlot->setFeatureType(NO_FEATURE);
 			continue;
 		}
 		GlobeNet::Vec kDirection;
@@ -2702,6 +2736,13 @@ int CvMap::maxPlotDistance()
 }
 
 //	--------------------------------------------------------------------------------
+int CvMap::getTradeRouteDistanceMod() const
+{
+	const int iMod = getWorldInfo().getTradeRouteDistanceMod();
+	return m_pGlobe ? max(iMod, m_iGiantTradeDistanceMod) : iMod;
+}
+
+//	--------------------------------------------------------------------------------
 int CvMap::getLandPlots()
 {
 	return m_iLandPlots;
@@ -3064,6 +3105,19 @@ void CvMap::Read(FDataStream& kStream)
 
 	gDLL->DoMapSetup(numPlots());
 	m_bFreshFromSave = true;
+
+	// release 1 left whole landmasses of a globe without a style of ground; where a script styles the plots itself, none has one
+	if (isGlobe())
+	{
+		spreadContinentStyles();
+		for (int iPlot = 0; iPlot < numPlots(); iPlot++)
+		{
+			CvPlot* pPlot = plotByIndexUnchecked(iPlot);
+			CvLandmass* pLandmass = getLandmassById(pPlot->getLandmass());
+			if (pLandmass && pLandmass->GetContinentType() != 0 && pPlot->GetContinentType() == 0)
+				pPlot->SetContinentType(pLandmass->GetContinentType());
+		}
+	}
 
 	if (MOD_EVENTS_TERRAFORMING)
 		GAMEEVENTINVOKE_HOOK(GAMEEVENT_TerraformingMap, TERRAFORMINGEVENT_LOAD, 1);
@@ -3661,6 +3715,37 @@ void CvMap::DoPlaceNaturalWonders()
 }
 
 //	--------------------------------------------------------------------------------
+// Globe: the styles of the landmasses that have one spread over the neighbours, and a landmass without takes the first to reach it
+void CvMap::spreadContinentStyles()
+{
+	vector<char> vcStyle(numPlots(), 0);
+	vector<int> viQueue;
+	for (int iPlot = 0; iPlot < numPlots(); iPlot++)
+	{
+		CvLandmass* pLandmass = getLandmassById(plotByIndexUnchecked(iPlot)->getLandmass());
+		if (!pLandmass || pLandmass->GetContinentType() == 0)
+			continue;
+		vcStyle[iPlot] = pLandmass->GetContinentType();
+		viQueue.push_back(iPlot);
+	}
+	for (size_t iNext = 0; iNext < viQueue.size(); iNext++)
+	{
+		const int iPlot = viQueue[iNext];
+		CvLandmass* pLandmass = getLandmassById(plotByIndexUnchecked(iPlot)->getLandmass());
+		if (pLandmass && !pLandmass->isWater() && pLandmass->GetContinentType() == 0)
+			pLandmass->SetContinentType(vcStyle[iPlot]);
+		CvPlot** apNeighbors = getNeighborsUnchecked(iPlot);
+		for (int iDir = 0; iDir < NUM_DIRECTION_TYPES; iDir++)
+		{
+			if (!apNeighbors[iDir] || vcStyle[apNeighbors[iDir]->GetPlotIndex()] != 0)
+				continue;
+			vcStyle[apNeighbors[iDir]->GetPlotIndex()] = vcStyle[iPlot];
+			viQueue.push_back(apNeighbors[iDir]->GetPlotIndex());
+		}
+	}
+}
+
+//	--------------------------------------------------------------------------------
 void CvMap::DefaultContinentStamper()
 {
 	const int iNumContinentTypes = 4;
@@ -3713,6 +3798,14 @@ void CvMap::DefaultContinentStamper()
 			iNumLargeContinents++;
 	}
 
+	// A globe's landmass has no middle in the grid: the mean of its columns and rows can be a void plot, or lie far from its land
+	if (isGlobe())
+	{
+		for (int i = 0; i < iNumLargeContinents; i++)
+			getLandmassById(iLargeContinentsID[i])->SetContinentType((char)iLargeContinentsArtStyle[i]);
+		spreadContinentStyles();
+	}
+
 	int iLargeContinentsX[iNumContinentTypes] = {0,0,0,0};
 	int iLargeContinentsY[iNumContinentTypes] = {0,0,0,0};
 	for(int i=0; i < iNumLargeContinents; i++)
@@ -3722,8 +3815,8 @@ void CvMap::DefaultContinentStamper()
 		iLargeContinentsY[i] = pLandmass->GetCentroidY();
 	}
 
-	// for all landmasses in the game
-	for(pLoopMass = firstLandmass(&iLoop); pLoopMass != NULL; pLoopMass = nextLandmass(&iLoop))
+	// for all landmasses in the game (on a globe it is done)
+	for(pLoopMass = isGlobe() ? NULL : firstLandmass(&iLoop); pLoopMass != NULL; pLoopMass = nextLandmass(&iLoop))
 	{
 		int iX = pLoopMass->GetCentroidX();
 		int iY = pLoopMass->GetCentroidY();
