@@ -524,6 +524,10 @@ const char kSmooth[] =
 	"{\n"
 	"    float2 size;\n"
 	"    if (paged) size = p.count * p.each; else sheet.GetDimensions(size.x, size.y);\n"
+	// one and the same place for every pixel (or no picture at all): there is nothing to take a mean of, the EXE's own reading
+	"    float4 own;\n"
+	"    [branch] if (paged) own = Texel(table, st, sheet, ss, p, uv); else own = sheet.Sample(ss, uv);\n"
+	"    if (all(g * size < 0.01)) return own;\n"
 	"    const float2 at = uv * size, h = clamp(g * size, 0.001, 7.0) * 0.5;\n"
 	"    float2 from = at - h, to = at + h;\n"
 	"    from = abs(from - round(from)) < 0.002 ? round(from) : from;\n"
