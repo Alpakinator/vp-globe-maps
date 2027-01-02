@@ -2338,6 +2338,10 @@ ICvGameContext1* Boot()
 		ProxyCrashFilter::SetLogSink(&LogCrashLine);  // ticket 5785: the ring's lines first, then the filter's
 		Log("boot: %s", line);
 	}
+	{
+		std::string line;
+		if (ProxySession::GuardTerrainCap(ProxySession::Widen(g_cfg.proxyDir), &line)) Log("boot: %s", ProxyReport::Scrub(line).c_str());
+	}
 	if (!FileExists(g_cfg.serverExe))
 	{
 		SetFail("server-start", "server-missing", "server_exe " + g_cfg.serverExe + ": no such file");

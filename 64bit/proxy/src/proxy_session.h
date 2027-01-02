@@ -141,7 +141,7 @@ bool ConfigIniPath(std::wstring* out);
 // vp64helper popup --report <dir> [--options <ini>] (a stock session) and vp64helper failed --pid <EXE pid> --report <dir>
 // --options <ini> (a D33 session, D125: it waits for the EXE to end, restores config.ini, sets failed=1, shows the
 // popup); --options names vpproxy.ini, whose handin= replaces the default hand-in line, D122). verb = L"popup" or
-// L"failed --pid <pid>" (VerbFor). No --options when optionsIni is empty.
+// L"failed --pid <pid>" (VerbFor). No --report and no --options when they are empty.
 std::wstring HelperCommandLine(const std::wstring& helper, const std::wstring& verb, const std::wstring& reportDir,
                                const std::wstring& optionsIni);
 // The verb for a session: L"popup" (stock) or L"failed --pid <pid> [--config \"<config.ini>\"]" (D33: the config.ini the
@@ -152,6 +152,12 @@ std::wstring VerbFor(bool d33, unsigned long pid, const std::wstring& configIni 
 // not).
 bool StartHelper(const std::wstring& proxyDir, const std::wstring& verb, const std::wstring& reportDir,
                  const std::wstring& optionsIni, std::string* line);
+// At Terrain Detail Minimum the EXE makes as many small terrain textures as Terrain64Chunks says, and its texture table
+// runs out. The installer caps that line at 16, but a file made anew (deleted, another prefix, no game started before
+// the install) has 4096 again. So every boot looks, and has the helper put the cap back ("terrain-cap on", which keeps the
+// player's value). The EXE has read the file by then: it counts from the next start. True when the helper was asked.
+bool GuardTerrainCap(const std::wstring& proxyDir, std::string* line);
+bool TerrainUncapped(const std::string& text);
 
 // ================================================================================================ the session rule
 // Decisions D119 and D125 (issue 3523; the Architect's section 1): a failure of the 64-bit path in a D33 session (any

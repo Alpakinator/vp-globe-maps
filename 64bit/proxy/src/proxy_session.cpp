@@ -757,7 +757,8 @@ std::wstring HelperCommandLine(const std::wstring& helper, const std::wstring& v
 	// A trailing backslash before the closing quote would escape it (CommandLineToArgvW): the folder has none.
 	std::wstring dir = reportDir;
 	while (!dir.empty() && (dir[dir.size() - 1] == L'\\' || dir[dir.size() - 1] == L'/')) dir.erase(dir.size() - 1);
-	std::wstring cmd = L"\"" + helper + L"\" " + verb + L" --report \"" + dir + L"\"";
+	std::wstring cmd = L"\"" + helper + L"\" " + verb;
+	if (!dir.empty()) cmd += L" --report \"" + dir + L"\"";
 	if (!optionsIni.empty()) cmd += L" --options \"" + optionsIni + L"\"";
 	return cmd;
 }
@@ -814,6 +815,49 @@ bool StartHelper(const std::wstring& proxyDir, const std::wstring& verb, const s
 	_snprintf_s(m, sizeof(m), _TRUNCATE, "pid %lu (%s)", pi.dwProcessId,
 	            breakaway ? "out of the EXE's job" : "the EXE's job allows no breakaway: inside it");
 	*line = "helper: started " + Utf8(cmd) + ": " + m;
+	return true;
+}
+
+// ================================================================================================ the texture table's guard
+bool TerrainUncapped(const std::string& text)
+{
+	bool inside = false;
+	for (size_t at = 0; at < text.size();)
+	{
+		size_t end = text.find('\n', at);
+		if (end == std::string::npos) end = text.size();
+		std::string line = text.substr(at, end - at);
+		at = end + 1;
+		const size_t first = line.find_first_not_of(" \t\r\xEF\xBB\xBF");
+		if (first == std::string::npos) continue;
+		line = line.substr(first, line.find_last_not_of(" \t\r") + 1 - first);
+		if (line[0] == '[') { inside = _stricmp(line.c_str(), "[GraphicsDetailSettings]") == 0; continue; }
+		const size_t eq = line.find('=');
+		if (!inside || line[0] == ';' || line[0] == '#' || eq == std::string::npos) continue;
+		const std::string key = line.substr(0, line.find_last_not_of(" \t", eq ? eq - 1 : 0) + 1);
+		if (_stricmp(key.c_str(), "Terrain64Chunks") == 0) return atoi(line.c_str() + eq + 1) > 16;
+	}
+	return false;
+}
+
+bool GuardTerrainCap(const std::wstring& proxyDir, std::string* line)
+{
+	std::wstring ini;
+	if (!ConfigIniPath(&ini)) return false;
+	ini = ini.substr(0, ini.find_last_of(L"\\/") + 1) + L"GraphicsSettingsDX11.ini";
+	const HANDLE h = CreateFileW(ini.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+	                             OPEN_EXISTING, 0, NULL);
+	if (h == INVALID_HANDLE_VALUE) return false;
+	std::string text(64 * 1024, '\0');     // the helper edits no larger file
+	DWORD got = 0;
+	const BOOL ok = ReadFile(h, &text[0], (DWORD)text.size(), &got, NULL);
+	CloseHandle(h);
+	text.resize(ok ? got : 0);
+	if (!TerrainUncapped(text)) return false;
+	std::string started;
+	StartHelper(proxyDir, L"terrain-cap on --graphics \"" + ini + L"\"", std::wstring(), std::wstring(), &started);
+	*line = "GraphicsSettingsDX11.ini has Terrain64Chunks above 16: at Terrain Detail Minimum the game's table of textures "
+	        "runs out and the interface's icons are empty or black; 16 from the next start on; " + started;
 	return true;
 }
 
