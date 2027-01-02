@@ -466,6 +466,190 @@ function GlobeMaps.MendPoles()
 	print(string.format("Globe: %d cells made anew at the north pole, %d at the south pole", north, south));
 end
 
+-------------------------------------------------------------------------------
+-- The twelve pentagons have five neighbours, which is bad for cities and for bonuses between tiles, so land leans away from
+-- them. The sea eats its way into the land around each, farther the nearer the pentagon and the softer the ground (chance);
+-- then coasts far from all pentagons grow by the same area. No cell changes that would cut a landmass in two, join two, or
+-- open or close a sea, so ground too far from any sea stays. The two pentagons at the poles are left alone: cities are rare
+-- there, and MendPole has made that ground. Runs before rivers, start places and resources.
+-------------------------------------------------------------------------------
+local LEAN_STRENGTH = 4;  -- how many steps the sea can come inland at a pentagon, through ground of middling softness
+local LEAN_FULL, LEAN_END = 1, 5;  -- full strength up to this distance, none from this one on
+local GROW_FROM = 5;  -- new land at least this far from every pentagon
+local GROW_LATITUDE = 62;  -- and no nearer to a pole than this
+local SEA_CELLS = 10;  -- the game calls less than this a lake
+
+function GlobeMaps.LeanFromPentagons()
+	local rand = Map.Rand;
+	local width, height = Map.GetGridSize();
+	local cells, at = {}, {};
+	for _, plot in Plots() do
+		local x, y = plot:GetX(), plot:GetY();
+		if not Map.IsVoidPlot(x, y) then
+			local px, py, pz = Map.GetGlobeCellPosition(x, y);
+			local c = { plot = plot, index = plot:GetPlotIndex(), x = x, y = y, px = px, py = py, pz = pz,
+			            land = not plot:IsWater(), ice = plot:GetFeatureType() == FeatureTypes.FEATURE_ICE, near = {} };
+			cells[#cells + 1] = c;
+			at[c.index] = c;
+		end
+	end
+	local frontier = {};
+	for _, c in ipairs(cells) do
+		local sum = 0;
+		for dir = 0, DirectionTypes.NUM_DIRECTION_TYPES - 1 do  -- clockwise
+			local other = Map.PlotDirection(c.x, c.y, dir);
+			if other then
+				local o = at[other:GetPlotIndex()];
+				c.near[#c.near + 1] = o;
+				sum = sum + (o.px - c.px) * (o.px - c.px) + (o.py - c.py) * (o.py - c.py) + (o.pz - c.pz) * (o.pz - c.pz);
+			end
+		end
+		c.area = sum / #c.near * (#c.near / 6);
+		if #c.near == 5 and math.abs(c.pz) < 0.9 then
+			c.far = 0;
+			frontier[#frontier + 1] = c;
+		end
+	end
+	-- steps to the nearest of these pentagons
+	local k = 1;
+	while frontier[k] do
+		local c = frontier[k];
+		for _, o in ipairs(c.near) do
+			if not o.far then
+				o.far = c.far + 1;
+				frontier[#frontier + 1] = o;
+			end
+		end
+		k = k + 1;
+	end
+
+	-- may this cell change from land to sea, or back, without cutting or joining anything: what it joins must touch it on one
+	-- side only, along at least two cells, and what it leaves too
+	local function Smooth(c)
+		local changes, others, n = 0, 0, #c.near;
+		for i = 1, n do
+			if c.near[i].land ~= c.near[i % n + 1].land then changes = changes + 1; end
+			if c.near[i].land ~= c.land then others = others + 1; end
+		end
+		return changes == 2 and others >= 2;
+	end
+
+	-- lakes stay lakes: they neither grow into round ones at the pentagons nor are filled elsewhere
+	for _, c in ipairs(cells) do
+		if not c.land and not c.water then
+			local queue, i = { c }, 1;
+			c.water = queue;
+			while queue[i] do
+				for _, o in ipairs(queue[i].near) do
+					if not o.land and not o.water then
+						o.water = queue;
+						queue[#queue + 1] = o;
+					end
+				end
+				i = i + 1;
+			end
+		end
+	end
+	local function Sea(c) return not c.land and #c.water >= SEA_CELLS; end
+
+	local softness = Fractal.Create(width, height, 4, Map.GetFractalFlags(), -1, -1);
+	local edges = Fractal.Create(width, height, 3, Map.GetFractalFlags(), -1, -1);
+	-- each cell's way from the nearest cell of the other kind, through all ground on it
+	local function Ways(land, wanted)
+		local list = {};
+		for _, c in ipairs(cells) do
+			c.way = nil;
+			if c.land ~= land then
+				if c.land or Sea(c) then c.way = 0; end
+			elseif wanted(c) then
+				c.hard = 0.4 + 1.2 * softness:GetHeight(c.x, c.y) / 255;
+				list[#list + 1] = c;
+			end
+		end
+		for _ = 1, 8 do
+			for _, c in ipairs(list) do
+				for _, o in ipairs(c.near) do
+					if o.way and (not c.way or o.way + c.hard < c.way) then c.way = o.way + c.hard; end
+				end
+			end
+		end
+		return list;
+	end
+
+	local taken, given, lost, won = 0, 0, 0, 0;
+	local function Sink(c)
+		local plot = c.plot;
+		c.land = false;
+		for _, o in ipairs(c.near) do c.water = c.water or o.water; end  -- the sea beside it
+		plot:SetFeatureType(FeatureTypes.NO_FEATURE, -1);
+		plot:SetPlotType(PlotTypes.PLOT_OCEAN, false, false);
+		plot:SetTerrainType(TerrainTypes.TERRAIN_COAST, false, false);
+		taken, lost = taken + c.area, lost + 1;
+	end
+	local function Rise(c)
+		-- the ground goes on from a neighbour
+		local plot, from = c.plot, {};
+		for _, o in ipairs(c.near) do
+			if o.land then from[#from + 1] = o.plot; end
+		end
+		local source = from[1 + rand(#from, "Globe coast")];
+		local plotType, feature = source:GetPlotType(), source:GetFeatureType();
+		c.land = true;
+		plot:SetFeatureType(FeatureTypes.NO_FEATURE, -1);
+		plot:SetPlotType(plotType == PlotTypes.PLOT_MOUNTAIN and PlotTypes.PLOT_HILLS or plotType, false, false);
+		plot:SetTerrainType(source:GetTerrainType(), false, false);
+		if (feature == FeatureTypes.FEATURE_FOREST or feature == FeatureTypes.FEATURE_JUNGLE or feature == FeatureTypes.FEATURE_MARSH) and
+		   plot:CanHaveFeature(feature) then
+			plot:SetFeatureType(feature, -1);
+		end
+		given, won = given + c.area, won + 1;
+	end
+
+	-- the sea comes in
+	local list = Ways(true, function(c) return c.far <= LEAN_END; end);
+	local soft = {};
+	for _, c in ipairs(list) do
+		local far = c.far + 2 * (edges:GetHeight(c.x, c.y) / 255 - 0.5);
+		local reach = LEAN_STRENGTH * math.min(1, math.max(0, (LEAN_END - far) / (LEAN_END - LEAN_FULL)));
+		if c.way and c.way < reach then soft[#soft + 1] = c; end
+	end
+	local function ByWay(a, b)
+		if a.way ~= b.way then return a.way < b.way; end
+		return a.index < b.index;
+	end
+	table.sort(soft, ByWay);
+	repeat
+		local before = lost;
+		for _, c in ipairs(soft) do
+			if c.land and Smooth(c) then Sink(c); end
+		end
+	until lost == before;
+
+	-- and the coasts elsewhere go out
+	local highest = math.sin(math.rad(GROW_LATITUDE));
+	list = Ways(false, function(c) return c.far >= GROW_FROM and not c.ice and math.abs(c.pz) < highest and Sea(c); end);
+	local shallow = {};
+	for _, c in ipairs(list) do
+		if c.way then shallow[#shallow + 1] = c; end
+	end
+	table.sort(shallow, ByWay);
+	repeat
+		local before = won;
+		for _, c in ipairs(shallow) do
+			if given >= taken then break; end
+			if not c.land and Smooth(c) then Rise(c); end
+		end
+	until won == before or given >= taken;
+	for _, c in ipairs(cells) do
+		if c.land then
+			for _, o in ipairs(c.near) do
+				if o.plot:GetTerrainType() == TerrainTypes.TERRAIN_OCEAN then o.plot:SetTerrainType(TerrainTypes.TERRAIN_COAST, false, false); end
+			end
+		end
+	end
+	print(string.format("Globe: %d cells near the pentagons became sea, %d cells at other coasts became land", lost, won));
+end
+
 -- GenerateMap calls this when the land and its features are done
 function GlobeMaps.Finish()
 	local n = Map.GetPlannedGlobe and Map.GetPlannedGlobe() or 0;
@@ -479,6 +663,7 @@ function GlobeMaps.Finish()
 	print(string.format("The map is a globe now: GP(%d,0)", n));
 	GlobeMaps.TeachDistances();
 	GlobeMaps.MendPoles();
+	GlobeMaps.LeanFromPentagons();
 	Map.RecalculateAreas();
 	GlobeMaps.AddRivers();
 	-- flood plains follow rivers, so they are chosen again
