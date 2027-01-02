@@ -272,7 +272,9 @@ void side(float2 a, float2 b, float2 c, float2 pa, float2 pb, float2 pc) {
 }
 #endif
 
-void put(inout TriangleStream<O> s, V v, P p, float4 cut, float3 fade) {
+// One corner as it is handed on. Only main() writes to the stream: Wine's shader compiler (since vkd3d of late 2026) refuses
+// a stream that a function takes, when it is called in a branch.
+O made(V v, P p, float4 cut, float3 fade) {
     O o;
     o.v = v;
 #if GRID
@@ -293,14 +295,15 @@ void put(inout TriangleStream<O> s, V v, P p, float4 cut, float3 fade) {
 #if !SCREEN
     o.cut = cut;
 #endif
-    s.Append(o);
+    return o;
 }
 
 #if VEIL
 // One side's part of a triangle the cut goes through; h: how far on that side each corner is. The new corners lie on the
 // sphere right on the cut, where the other side has its own. Cut out of the bent triangle instead, the two sides would end
 // on two chords, a hair apart, and what is seen through shows that as a line.
-void half_(inout TriangleStream<O> s, V a, V b, V c, float strip, float3 h, float3 e, float3 f) {
+// The corners in the order of the strip; true: there are four.
+bool half_(out O o0, out O o1, out O o2, out O o3, V a, V b, V c, float strip, float3 h, float3 e, float3 f) {
     const bool3 on = h > 0;
     const bool one = (on.x ? 1 : 0) + (on.y ? 1 : 0) + (on.z ? 1 : 0) == 1;
     // turned until the corner that is alone comes first, or, if two are on this side, last
@@ -311,22 +314,23 @@ void half_(inout TriangleStream<O> s, V a, V b, V c, float strip, float3 h, floa
     const float pr = h.x / (h.x - h.z);
     const V vpr = part(p, r, pr);
     const P ppr = place(vpr.POS, strip, true), pp = place(p.POS, strip, true);
-    put(s, p, pp, float4(e.x, f.x, 1, pp.front), 0);
+    o0 = made(p, pp, float4(e.x, f.x, 1, pp.front), 0);
     if (one) {
         const float pq = h.x / (h.x - h.y);
         const V vpq = part(p, q, pq);
         const P ppq = place(vpq.POS, strip, true);
-        put(s, vpq, ppq, float4(lerp(e.x, e.y, pq), lerp(f.x, f.y, pq), 1, ppq.front), 0);
-        put(s, vpr, ppr, float4(lerp(e.x, e.z, pr), lerp(f.x, f.z, pr), 1, ppr.front), 0);
+        o1 = made(vpq, ppq, float4(lerp(e.x, e.y, pq), lerp(f.x, f.y, pq), 1, ppq.front), 0);
+        o2 = made(vpr, ppr, float4(lerp(e.x, e.z, pr), lerp(f.x, f.z, pr), 1, ppr.front), 0);
+        o3 = o2;
     } else {
         const float qr = h.y / (h.y - h.z);
         const V vqr = part(q, r, qr);
         const P pq = place(q.POS, strip, true), pqr = place(vqr.POS, strip, true);
-        put(s, q, pq, float4(e.y, f.y, 1, pq.front), 0);
-        put(s, vpr, ppr, float4(lerp(e.x, e.z, pr), lerp(f.x, f.z, pr), 1, ppr.front), 0);
-        put(s, vqr, pqr, float4(lerp(e.y, e.z, qr), lerp(f.y, f.z, qr), 1, pqr.front), 0);
+        o1 = made(q, pq, float4(e.y, f.y, 1, pq.front), 0);
+        o2 = made(vpr, ppr, float4(lerp(e.x, e.z, pr), lerp(f.x, f.z, pr), 1, ppr.front), 0);
+        o3 = made(vqr, pqr, float4(lerp(e.y, e.z, qr), lerp(f.y, f.z, qr), 1, pqr.front), 0);
     }
-    s.RestartStrip();
+    return !one;
 }
 #endif
 
@@ -378,9 +382,9 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
         const float3 f = (qr - (j + 2) * N) / wide, h = 2 * j * N + 2 * N - x2;      // 0..1 over the strip; to the gap's middle
         if (max(max(f.x, f.y), f.z) <= 0 || min(min(f.x, f.y), f.z) >= 1 || max(max(h.x, h.y), h.z) <= 0) return;
         a = place(i[0].POS, j - 1, true); b = place(i[1].POS, j - 1, true); c = place(i[2].POS, j - 1, true);
-        put(s, i[0], a, float4(f.x, 1 - f.x, h.x, y.x), float3(1 - f.x, h.x, y.x * 2));
-        put(s, i[1], b, float4(f.y, 1 - f.y, h.y, y.y), float3(1 - f.y, h.y, y.y * 2));
-        put(s, i[2], c, float4(f.z, 1 - f.z, h.z, y.z), float3(1 - f.z, h.z, y.z * 2));
+        s.Append(made(i[0], a, float4(f.x, 1 - f.x, h.x, y.x), float3(1 - f.x, h.x, y.x * 2)));
+        s.Append(made(i[1], b, float4(f.y, 1 - f.y, h.y, y.y), float3(1 - f.y, h.y, y.y * 2)));
+        s.Append(made(i[2], c, float4(f.z, 1 - f.z, h.z, y.z), float3(1 - f.z, h.z, y.z * 2)));
         s.RestartStrip();
         return;
     }
@@ -403,9 +407,9 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
         const float3 up = float3(la.y, lb.y, lc.y) - 2 * N;
         const bool across = min(min(up.x, up.y), up.z) < 0;
         if (across) {
-            put(s, i[0], a, float4(-up.x, 1, 1, a.front), 0);
-            put(s, i[1], b, float4(-up.y, 1, 1, b.front), 0);
-            put(s, i[2], c, float4(-up.z, 1, 1, c.front), 0);
+            s.Append(made(i[0], a, float4(-up.x, 1, 1, a.front), 0));
+            s.Append(made(i[1], b, float4(-up.y, 1, 1, b.front), 0));
+            s.Append(made(i[2], c, float4(-up.z, 1, 1, c.front), 0));
             s.RestartStrip();
         }
 #endif
@@ -418,15 +422,23 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
 #else
 #if VEIL
             const float3 e = q - j * N + room, f = across ? up : (j + 3) * N - qr + room, h = x2 - axis;
-            if (both) half_(s, i[0], i[1], i[2], j, h, e, f); else
+            if (both) {
+                O o0, o1, o2, o3;
+                const bool four = half_(o0, o1, o2, o3, i[0], i[1], i[2], j, h, e, f);
+                s.Append(o0);
+                s.Append(o1);
+                s.Append(o2);
+                if (four) s.Append(o3);
+                s.RestartStrip();
+            } else
 #else
             const float3 e = q - j * N + room, f = (j + 3) * N - qr + room, h = x2 - axis;
 #endif
 #endif
             {
-                put(s, i[0], a, float4(e.x, f.x, h.x, a.front), 0);
-                put(s, i[1], b, float4(e.y, f.y, h.y, b.front), 0);
-                put(s, i[2], c, float4(e.z, f.z, h.z, c.front), 0);
+                s.Append(made(i[0], a, float4(e.x, f.x, h.x, a.front), 0));
+                s.Append(made(i[1], b, float4(e.y, f.y, h.y, b.front), 0));
+                s.Append(made(i[2], c, float4(e.z, f.z, h.z, c.front), 0));
                 s.RestartStrip();
             }
         }
@@ -439,15 +451,23 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
 #else
 #if VEIL
             const float3 e = (j + 2) * N - qr + room, f = across ? up : q - (j - 1) * N + room, h = axis - x2;
-            if (both) half_(s, i[0], i[1], i[2], j - 1, h, e, f); else
+            if (both) {
+                O o0, o1, o2, o3;
+                const bool four = half_(o0, o1, o2, o3, i[0], i[1], i[2], j - 1, h, e, f);
+                s.Append(o0);
+                s.Append(o1);
+                s.Append(o2);
+                if (four) s.Append(o3);
+                s.RestartStrip();
+            } else
 #else
             const float3 e = (j + 2) * N - qr + room, f = q - (j - 1) * N + room, h = axis - x2;
 #endif
 #endif
             {
-                put(s, i[0], a, float4(e.x, f.x, h.x, a.front), 0);
-                put(s, i[1], b, float4(e.y, f.y, h.y, b.front), 0);
-                put(s, i[2], c, float4(e.z, f.z, h.z, c.front), 0);
+                s.Append(made(i[0], a, float4(e.x, f.x, h.x, a.front), 0));
+                s.Append(made(i[1], b, float4(e.y, f.y, h.y, b.front), 0));
+                s.Append(made(i[2], c, float4(e.z, f.z, h.z, c.front), 0));
                 s.RestartStrip();
             }
         }
@@ -485,7 +505,7 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
                     const int row = r + 1 - (j & 1), at = j / 2;
                     const float3 w = float3(n - row, at, row - at) / n;
                     const float3 p = pa * w.x + pb * w.y + pc * w.z;
-                    put(s, mixed(i[0], i[1], i[2], w), beside(on, x, y, p.xy - mid, p.z), 1, 0);
+                    s.Append(made(mixed(i[0], i[1], i[2], w), beside(on, x, y, p.xy - mid, p.z), 1, 0));
                 }
                 s.RestartStrip();
             }
@@ -528,9 +548,9 @@ void main(triangle V i[3], inout TriangleStream<O> s) {
 #endif
         }
     }
-    put(s, i[0], a, a.front, 0);
-    put(s, i[1], b, b.front, 0);
-    put(s, i[2], c, c.front, 0);
+    s.Append(made(i[0], a, a.front, 0));
+    s.Append(made(i[1], b, b.front, 0));
+    s.Append(made(i[2], c, c.front, 0));
     s.RestartStrip();
 }
 )";
