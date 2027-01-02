@@ -475,13 +475,15 @@ end
 -------------------------------------------------------------------------------
 local LEAN_STRENGTH = 4;  -- how many steps the sea can come inland at a pentagon, through ground of middling softness
 local LEAN_FULL, LEAN_END = 1, 5;  -- full strength up to this distance, none from this one on
-local GROW_FROM = 5;  -- new land at least this far from every pentagon
+local LEAN_SIZE = 17;  -- on a globe smaller than GP(17,0) all this shrinks with it: the rest of the world has less room for the land
 local GROW_LATITUDE = 62;  -- and no nearer to a pole than this
 local SEA_CELLS = 10;  -- the game calls less than this a lake
 
 function GlobeMaps.LeanFromPentagons()
 	local rand = Map.Rand;
 	local width, height = Map.GetGridSize();
+	local size = math.min(1, Map.GetGlobeSize() / LEAN_SIZE);
+	local strength, leanEnd = LEAN_STRENGTH * size, math.max(LEAN_FULL + 1, LEAN_END * size);
 	local cells, at = {}, {};
 	for _, plot in Plots() do
 		local x, y = plot:GetX(), plot:GetY();
@@ -606,11 +608,11 @@ function GlobeMaps.LeanFromPentagons()
 	end
 
 	-- the sea comes in
-	local list = Ways(true, function(c) return c.far <= LEAN_END; end);
+	local list = Ways(true, function(c) return c.far <= leanEnd; end);
 	local soft = {};
 	for _, c in ipairs(list) do
 		local far = c.far + 2 * (edges:GetHeight(c.x, c.y) / 255 - 0.5);
-		local reach = LEAN_STRENGTH * math.min(1, math.max(0, (LEAN_END - far) / (LEAN_END - LEAN_FULL)));
+		local reach = strength * math.min(1, math.max(0, (leanEnd - far) / (leanEnd - LEAN_FULL)));
 		if c.way and c.way < reach then soft[#soft + 1] = c; end
 	end
 	local function ByWay(a, b)
@@ -627,7 +629,7 @@ function GlobeMaps.LeanFromPentagons()
 
 	-- and the coasts elsewhere go out
 	local highest = math.sin(math.rad(GROW_LATITUDE));
-	list = Ways(false, function(c) return c.far >= GROW_FROM and not c.ice and math.abs(c.pz) < highest and Sea(c); end);
+	list = Ways(false, function(c) return c.far >= leanEnd and not c.ice and math.abs(c.pz) < highest and Sea(c); end);
 	local shallow = {};
 	for _, c in ipairs(list) do
 		if c.way then shallow[#shallow + 1] = c; end
